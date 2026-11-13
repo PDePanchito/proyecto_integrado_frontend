@@ -7,8 +7,11 @@
     "build": "react-router build",
     "dev": "react-router dev",
     "start": "react-router-serve ./build/server/index.js",
-    "lint": "eslint --fix",
-    "typecheck": "react-router typegen && tsc"
+    "lint": "eslint . --max-warnings=0",
+    "typecheck": "react-router typegen && tsc",
+    "lint:fix": "eslint . --fix",
+    "test": "vitest run",
+    "test:watch": "vitest"
   },
   "dependencies": {
     "@heroui/react": "3.2.7",
@@ -32,7 +35,11 @@
     "@eslint/js": "9.25.1",
     "@react-router/dev": "8.4.0",
     "@react-router/fs-routes": "8.4.0",
-    "@tailwindcss/vite": "4.1.11",
+    "@tailwindcss/vite": "4.3.3",
+    "@testing-library/dom": "10.4.2",
+    "@testing-library/jest-dom": "7.0.1",
+    "@testing-library/react": "16.3.3",
+    "@testing-library/user-event": "14.6.10",
     "@types/node": "22.10.7",
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
@@ -45,13 +52,15 @@
     "eslint-plugin-react": "7.37.5",
     "eslint-plugin-react-hooks": "5.2.0",
     "globals": "16.0.0",
+    "jsdom": "31.0.0",
     "lightningcss": "1.33.0",
     "tailwindcss": "4.3.3",
     "typescript": "5.6.3",
-    "vite": "8.3.1"
+    "vite": "8.3.1",
+    "vitest": "5.1.0"
   },
   "engines": {
-    "node": ">=22.0.0"
+    "node": ">=22.22.2"
   },
   "packageManager": "yarn@1.22.22"
 }

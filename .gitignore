@@ -5,6 +5,6 @@ node_modules
 .env
 .react-router/
 pnpm-lock.yaml
-yarn.lock
 package-lock.json
 bun.lockb
+coverage/
