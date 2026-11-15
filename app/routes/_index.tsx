@@ -1,64 +1,32 @@
-import type { MetaFunction } from "react-router";
-import { Button } from "@heroui/react";
+import { Link, type MetaFunction } from "react-router";
+import { profiles } from "../features/navigation/role-navigation";
 
-import { GithubIcon } from "components/icons";
-import { subtitle, title } from "components/primitives";
-import { siteConfig } from "config/site";
-
-export const meta: MetaFunction = () => {
-  return [
-    { title: "HeroUI + React Router App" },
-    { name: "description", content: "Welcome to HeroUI!" },
-  ];
-};
+export const meta: MetaFunction = () => [{ title: "Inicio · Omega FYAG" }];
 
 export default function Index() {
+  if (!import.meta.env.DEV) {
+    return (
+      <section>
+        <h1 className="text-3xl font-semibold">Frío y Agroindustria</h1>
+        <p className="mt-3 text-muted">El acceso a la plataforma estará disponible cuando se habilite el inicio de sesión.</p>
+      </section>
+    );
+  }
+
   return (
-    <section className="flex flex-col items-center justify-center gap-4 py-8 md:py-10">
-      <div className="inline-block max-w-lg justify-center text-center">
-        <span className={title()}>Make&nbsp;</span>
-        <span className={title({ color: "blue" })}>beautiful&nbsp;</span>
-        <br />
-        <span className={title()}>
-          websites regardless of your design experience.
-        </span>
-        <div className={subtitle({ class: "mt-4" })}>
-          Beautiful, fast and modern React UI library.
-        </div>
-      </div>
-
-      <div className="flex gap-3">
-        <Button
-          className="rounded-full"
-          variant="primary"
-          onPress={() =>
-            window.open(siteConfig.links.docs, "_blank", "noopener,noreferrer")
-          }
-        >
-          Documentation
-        </Button>
-        <Button
-          className="rounded-full"
-          variant="tertiary"
-          onPress={() =>
-            window.open(siteConfig.links.github, "_blank", "noopener,noreferrer")
-          }
-        >
-          <GithubIcon size={20} />
-          GitHub
-        </Button>
-      </div>
-
-      <div className="mt-8">
-        <div className="flex items-center gap-2 rounded-xl bg-surface px-4 py-2 shadow-surface">
-          <pre className="font-mono text-sm font-medium">
-            Get started by editing{" "}
-            <code className="inline h-fit whitespace-nowrap rounded-sm bg-accent/20 px-2 py-1 font-mono text-sm font-normal text-accent">
-              app/routes/_index.tsx
-            </code>
-          </pre>
-        </div>
-      </div>
+    <section>
+      <h1 className="text-3xl font-semibold tracking-tight">Perfiles de ejemplo</h1>
+      <p className="mt-3 text-muted">Elige un perfil para probar su navegación sin iniciar sesión.</p>
+      <ul className="mt-6 grid gap-3 sm:grid-cols-2">
+        {Object.entries(profiles).map(([role, profile]) => (
+          <li key={role}>
+            <Link to={`/vista-previa/${role}/${profile.sections[0]}`}
+              className="flex min-h-16 items-center justify-between rounded-xl border border-separator bg-surface px-5 py-3 font-semibold hover:border-accent focus-visible:outline-2 focus-visible:outline-focus">
+              {profile.label}<span aria-hidden="true">→</span>
+            </Link>
+          </li>
+        ))}
+      </ul>
     </section>
   );
 }
