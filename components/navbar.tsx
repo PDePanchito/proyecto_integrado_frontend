@@ -84,7 +84,6 @@ export const Navbar = () => {
           >
             <GithubIcon className="text-muted" />
           </Link>
-          <ThemeSwitch />
           <div className="hidden lg:flex">{searchInput}</div>
           <div className="hidden md:flex">
             <Button
@@ -98,6 +97,7 @@ export const Navbar = () => {
           </div>
         </div>
 
+        <ThemeSwitch />
         <div className="flex items-center gap-2 sm:hidden">
           <Link
             aria-label="Github"
@@ -107,7 +107,6 @@ export const Navbar = () => {
           >
             <GithubIcon className="text-muted" />
           </Link>
-          <ThemeSwitch />
           <button
             aria-expanded={isMenuOpen}
             aria-label="Toggle menu"

@@ -6,6 +6,7 @@ import { LabeledField } from "../../app/components/labeled-field";
 import { CollectionFeedback } from "../../app/components/collection-feedback";
 import { RecordTable } from "../../app/components/record-table";
 import { ConfirmAction } from "../../app/components/confirm-action";
+import { ThemeSwitch } from "../../components/theme-switch";
 import "../../app/tailwind.css";
 
 const jobs = [
@@ -56,11 +57,15 @@ function Preview() {
 
   return (
     <main className="mx-auto grid max-w-3xl gap-6 px-4 py-8 text-foreground sm:px-8">
-      <header>
-        <p className="text-sm font-medium text-teal-800">Omega · Datos ficticios</p>
-        <h1 className="mt-1 text-3xl font-semibold">Obras de ejemplo</h1>
+      <header className="flex items-center justify-between gap-3">
+        <div>
+          <p className="text-sm font-semibold text-accent">FYAG · Omega</p>
+          <h1 className="mt-1 text-3xl font-semibold">Obras de ejemplo</h1>
+          <p className="mt-1 text-sm text-muted">Datos ficticios</p>
+        </div>
+        <ThemeSwitch />
       </header>
-      <Form className="grid gap-3" onSubmit={event => {
+      <Form className="grid gap-3 rounded-2xl bg-surface p-4 shadow-surface" onSubmit={event => {
         event.preventDefault();
         const term = query.trim();
         if (term.length === 1) {
@@ -74,18 +79,22 @@ function Preview() {
           onChange={value => { setQuery(value); setError(""); }} />
         <div className="flex flex-wrap gap-2">
           <Button type="submit" className="min-h-11">Aplicar filtro</Button>
-          <ConfirmAction trigger="Limpiar filtro" title="¿Limpiar el filtro?"
-            description="Se borrará la búsqueda y volverás a ver todas las obras de ejemplo."
-            confirmLabel="Limpiar" onConfirm={reset} />
+          <Button variant="secondary" className="min-h-11" onPress={reset}>Limpiar filtro</Button>
         </div>
       </Form>
-      <section aria-label="Resultados">{results()}</section>
-      <section aria-label="Simulación" className="border-t border-gray-200 pt-4">
+      <section aria-label="Resultados" className="grid gap-2">
+        {state === "list" && <h2 className="font-semibold">{rows.length === 1 ? "1 obra" : `${rows.length} obras`}</h2>}
+        {results()}
+      </section>
+      <section aria-label="Simulación" className="border-t border-separator pt-4">
         <h2 className="mb-2 font-semibold">Simular estados</h2>
         <div className="flex flex-wrap gap-2">
           <Button variant="secondary" className="min-h-11" onPress={() => setState("loading")}>Ver carga</Button>
           <Button variant="secondary" className="min-h-11" onPress={() => setState("error")}>Ver error</Button>
           <Button variant="secondary" className="min-h-11" onPress={() => setState("list")}>Ver resultados</Button>
+          <ConfirmAction trigger="Probar confirmación" title="¿Limpiar el filtro?"
+            description="Se borrará la búsqueda y volverás a ver todas las obras de ejemplo."
+            confirmLabel="Limpiar" onConfirm={reset} />
         </div>
       </section>
     </main>

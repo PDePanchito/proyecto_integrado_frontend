@@ -8,3 +8,5 @@ Run `yarn preview:components` and open the local URL printed by Vite. The exampl
 - Use `ConfirmAction` for a decision that needs confirmation. Describe the consequence, give the confirm button a specific verb, and perform the action in `onConfirm`. For a server mutation, the caller owns the pending, success and failure states.
 
 Apply `.omega-theme` to the document element for the field palette, including dialogs. Place route entry points in `app/routes/`, keep feature-specific behavior beside the feature in `app/features/`, and import shared controls from `app/components/`. Keep synthetic examples in `examples/`. Test observable behavior with Testing Library and check the real screen at mobile and desktop sizes.
+
+The light theme uses the FYAG site’s navy header (`#001C38`), quote button (`#001765`), active navigation (`#1F32A7`) and project-card gray (`#F4F4F4`). The dark theme adds lighter accents for contrast. The theme menu follows the device by default and remembers an explicit choice. [Company palette reference](https://frioyagroindustria.cl/)

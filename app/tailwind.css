@@ -5,11 +5,35 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Apply the field palette to the document so portaled dialogs inherit it. */
+/* FYAG website colors: header navy, quote-button blue, active-link blue and project-card gray. */
 .omega-theme {
-  --accent: #075e59;
+  color-scheme: light;
+  --background: #f4f4f4;
+  --foreground: #001c38;
+  --accent: #001765;
   --accent-foreground: white;
-  --focus: #075e59;
+  --focus: #1f32a7;
+  --field-border: #64748b;
+
   --muted: #535860;
   --danger: #ad1934;
+}
+.omega-theme.dark {
+  color-scheme: dark;
+  --background: #091827;
+  --foreground: #f2f6fb;
+  --surface: #14283d;
+  --overlay: #1c3046;
+  --field-background: #172c41;
+  --accent: #b6caff;
+  --accent-foreground: #001765;
+  --focus: #9edaff;
+  --field-border: #7890a7;
+
+  --muted: #b7c7d8;
+  --danger: #ffabba;
+}
+.omega-theme body {
+  background: var(--background);
+  color: var(--foreground);
 }

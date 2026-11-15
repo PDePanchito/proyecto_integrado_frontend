@@ -1,39 +1,22 @@
-import { FC, useCallback } from "react";
-import { useTheme } from "@heroui/react";
-import { clsx } from "clsx";
+import { Button, Dropdown, useTheme } from "@heroui/react";
 
-import { MoonFilledIcon, SunFilledIcon } from "components/icons";
+const choices = { system: "Usar tema del dispositivo", light: "Tema claro", dark: "Tema oscuro" };
 
-export interface ThemeSwitchProps {
-  className?: string;
-}
-
-export const ThemeSwitch: FC<ThemeSwitchProps> = ({ className }) => {
-  const { resolvedTheme, setTheme } = useTheme("light");
-
-  const isLight = resolvedTheme === "light";
-
-  const toggleTheme = useCallback(() => {
-    setTheme(isLight ? "dark" : "light");
-  }, [isLight, setTheme]);
-
-  if (!resolvedTheme) {
-    return <div aria-hidden className="h-6 w-6" />;
-  }
-
+export function ThemeSwitch() {
+  const { theme, setTheme } = useTheme("system");
   return (
-    <button
-      aria-label={`Switch to ${isLight ? "dark" : "light"} mode`}
-      className={clsx(
-        "px-px transition-opacity hover:opacity-80 cursor-pointer",
-        "inline-flex items-center justify-center",
-        "w-auto h-auto bg-transparent border-none rounded-lg",
-        className,
-      )}
-      onClick={toggleTheme}
-      type="button"
-    >
-      {isLight ? <MoonFilledIcon size={22} /> : <SunFilledIcon size={22} />}
-    </button>
+    <Dropdown>
+      <Button variant="secondary" className="min-h-11" aria-label="Elegir tema">Tema</Button>
+      <Dropdown.Popover>
+        <Dropdown.Menu aria-label="Apariencia" selectionMode="single"
+          selectedKeys={[theme]} onAction={key => setTheme(String(key))}>
+          {Object.entries(choices).map(([key, label]) => (
+            <Dropdown.Item key={key} id={key} textValue={label} className="min-h-11">
+              {label}<Dropdown.ItemIndicator />
+            </Dropdown.Item>
+          ))}
+        </Dropdown.Menu>
+      </Dropdown.Popover>
+    </Dropdown>
   );
-};
+}
