@@ -1,11 +1,9 @@
-import type { ReactNode } from "react";
 import { Table } from "@heroui/react";
-
-type Column<T> = { id: string; label: string; render: (row: T) => ReactNode };
+import type { RecordTableColumns } from "./record-table.types";
 
 type Props<T extends { id: string }> = {
   label: string;
-  columns: readonly [Column<T>, ...Column<T>[]];
+  columns: RecordTableColumns<T>;
   rows: readonly T[];
 };
 
