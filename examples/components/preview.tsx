@@ -5,6 +5,7 @@ import { I18nProvider } from "react-aria-components";
 import { LabeledField } from "../../app/components/labeled-field";
 import { CollectionFeedback } from "../../app/components/collection-feedback";
 import { RecordTable } from "../../app/components/record-table";
+import type { RecordTableColumns } from "../../app/components/record-table.types";
 import { ConfirmAction } from "../../app/components/confirm-action";
 import { ThemeSwitch } from "../../components/theme-switch";
 import "../../app/tailwind.css";
@@ -12,6 +13,11 @@ import "../../app/tailwind.css";
 const jobs = [
   { id: "OB-001", name: "Cámara de frío norte", area: "Chillán" },
   { id: "OB-002", name: "Mantenimiento de equipos de refrigeración de la planta sur", area: "Chillán Viejo" },
+];
+
+const jobColumns: RecordTableColumns<(typeof jobs)[number]> = [
+  { id: "name", label: "Obra", render: job => job.name },
+  { id: "area", label: "Comuna", render: job => job.area },
 ];
 
 function Preview() {
@@ -47,10 +53,7 @@ function Preview() {
       <RecordTable
         label="Obras de ejemplo"
         rows={rows}
-        columns={[
-          { id: "name", label: "Obra", render: job => job.name },
-          { id: "area", label: "Comuna", render: job => job.area },
-        ]}
+        columns={jobColumns}
       />
     );
   }
