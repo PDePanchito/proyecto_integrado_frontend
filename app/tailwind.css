@@ -1,4 +1,15 @@
 @import "tailwindcss";
 @import "@heroui/styles";
+@source "./components";
+
 
 @custom-variant dark (&:is(.dark *));
+
+/* Apply the field palette to the document so portaled dialogs inherit it. */
+.omega-theme {
+  --accent: #075e59;
+  --accent-foreground: white;
+  --focus: #075e59;
+  --muted: #535860;
+  --danger: #ad1934;
+}

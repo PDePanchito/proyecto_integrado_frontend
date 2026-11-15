@@ -6,6 +6,7 @@
   "scripts": {
     "build": "react-router build",
     "dev": "react-router dev",
+    "preview:components": "vite --config examples/components/vite.config.ts",
     "start": "react-router-serve ./build/server/index.js",
     "lint": "eslint . --max-warnings=0",
     "typecheck": "react-router typegen && tsc",
