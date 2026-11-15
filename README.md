@@ -1,10 +1,10 @@
 # React Router & HeroUI Template
 
-This is a template for creating applications using [React Router v7](https://reactrouter.com/) and [HeroUI v3](https://heroui.com/).
+This is a template for creating applications using [React Router v8](https://reactrouter.com/) and [HeroUI v3](https://heroui.com/).
 
 ## Technologies Used
 
-- [React Router v7](https://reactrouter.com/)
+- [React Router v8](https://reactrouter.com/)
 - [HeroUI v3](https://heroui.com/)
 - [Tailwind CSS v4](https://tailwindcss.com/)
 - [Tailwind Variants](https://tailwind-variants.org)
@@ -19,33 +19,43 @@ To clone the project, run the following command:
 git clone https://github.com/heroui-inc/react-router-template.git
 ```
 
+### Runtime
+
+Use Node.js 22.23.5 (`nvm use`) and Yarn Classic 1.22.22.
+
 ### Install dependencies
 
 ```bash
-pnpm install
+yarn install --frozen-lockfile
 ```
 
 ### Run the development server
 
 ```bash
-pnpm dev
+yarn dev
 ```
 
 ### Build for production
 
 ```bash
-pnpm build
-pnpm start
+yarn build
+yarn start
 ```
 
 ### Type checking
 
 ```bash
-pnpm typecheck
+yarn typecheck
 ```
 
 ### Linting
 
 ```bash
-pnpm lint
+yarn lint
+```
+
+### Tests
+
+```bash
+yarn test
 ```
