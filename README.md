@@ -21,7 +21,7 @@ git clone https://github.com/heroui-inc/react-router-template.git
 
 ### Runtime
 
-Use Node.js 22.23.5 (`nvm use`) and Yarn Classic 1.22.22.
+Use the Node.js LTS release pinned in `.nvmrc` and Yarn Classic 1.22.22. Run `nvm install` and `nvm use` from this directory. If Yarn is missing after switching Node versions, run `npm install --global yarn@1.22.22`.
 
 ### Install dependencies
 
