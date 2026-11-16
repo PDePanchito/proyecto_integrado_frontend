@@ -1,32 +1,22 @@
 import {
+  isRouteErrorResponse,
+  Link,
   Links,
   Meta,
   Outlet,
   Scripts,
   ScrollRestoration,
+  useRouteError,
 } from "react-router";
-import type { LinksFunction } from "react-router";
+import { I18nProvider } from "react-aria-components";
 
 import { DefaultLayout } from "components/default-layout";
 
 import "./tailwind.css";
 
-export const links: LinksFunction = () => [
-  { rel: "preconnect", href: "https://fonts.googleapis.com" },
-  {
-    rel: "preconnect",
-    href: "https://fonts.gstatic.com",
-    crossOrigin: "anonymous",
-  },
-  {
-    rel: "stylesheet",
-    href: "https://fonts.googleapis.com/css2?family=Inter:ital,opsz,wght@0,14..32,100..900;1,14..32,100..900&display=swap",
-  },
-];
-
 export function Layout({ children }: { children: React.ReactNode }) {
   return (
-    <html className="omega-theme" lang="en" suppressHydrationWarning>
+    <html className="omega-theme" lang="es-CL" suppressHydrationWarning>
       <head>
         <meta charSet="utf-8" />
         <meta name="viewport" content="width=device-width, initial-scale=1" />
@@ -34,7 +24,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
         <Links />
       </head>
       <body>
-        {children}
+        <I18nProvider locale="es-CL">{children}</I18nProvider>
         <ScrollRestoration />
         <Scripts />
       </body>
@@ -46,6 +36,20 @@ export default function App() {
   return (
     <DefaultLayout>
       <Outlet />
+    </DefaultLayout>
+  );
+}
+
+export function ErrorBoundary() {
+  const error = useRouteError();
+  const missing = isRouteErrorResponse(error) && error.status === 404;
+  const title = missing ? "Página no encontrada" : "No se pudo cargar la página";
+  return (
+    <DefaultLayout>
+      <title>{`${title} · Omega`}</title>
+      <h1 className="text-3xl font-semibold">{title}</h1>
+      <p className="my-3 text-muted">{missing ? "Revisa la dirección o vuelve al inicio." : "Vuelve al inicio e intenta abrir la página otra vez."}</p>
+      <Link className="inline-flex min-h-11 items-center text-accent underline" to="/">Volver al inicio</Link>
     </DefaultLayout>
   );
 }

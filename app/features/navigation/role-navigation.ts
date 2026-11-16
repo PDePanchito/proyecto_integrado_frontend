@@ -1,0 +1,41 @@
+const sections = {
+  summary: ["Resumen", "Revisa el avance operativo y financiero de las obras."],
+  jobs: ["Obras", "Consulta las obras correspondientes a tu ámbito de trabajo."],
+  corrections: ["Correcciones", "Revisa solicitudes de corrección sobre movimientos confirmados."],
+  users: ["Usuarios", "Consulta los accesos que puedes administrar."],
+  office: ["Oficina", "Consulta documentos de compra y venta."],
+  collections: ["Cobros", "Revisa las cuentas por cobrar y sus pagos."],
+  inventory: ["Inventario", "Consulta artículos y existencias en bodega."],
+  movements: ["Movimientos", "Revisa entradas, salidas y devoluciones de bodega."],
+  search: ["Búsqueda por QR", "Localiza un artículo por su código QR."],
+  team: ["Mi equipo", "Consulta las asignaciones de tu equipo técnico."],
+  sheets: ["Hojas de servicio", "Consulta las hojas de servicio de las obras a tu cargo."],
+  day: ["Mi jornada", "Consulta las tareas asignadas para tu jornada."],
+  assigned: ["Mis obras", "Consulta las obras que tienes asignadas."],
+  service: ["Registrar servicio", "Registra el trabajo realizado en una de tus obras."],
+  records: ["Registros autorizados", "Consulta los registros disponibles para tu perfil de lectura."],
+} as const;
+
+type Section = keyof typeof sections;
+type Profile = { label: string; sections: readonly [Section, ...Section[]] };
+
+export const profiles = {
+  management: { label: "Gerencia", sections: ["summary", "jobs", "corrections", "users"] },
+  finance: { label: "Administración y finanzas", sections: ["office", "jobs", "collections", "users"] },
+  warehouse: { label: "Bodega", sections: ["inventory", "movements", "search"] },
+  supervisor: { label: "Supervisión", sections: ["team", "jobs", "sheets"] },
+  technician: { label: "Técnico", sections: ["day", "assigned", "sheets", "service"] },
+  reader: { label: "Solo lectura", sections: ["records"] },
+} as const satisfies Record<string, Profile>;
+
+export type NavigationRole = keyof typeof profiles;
+
+export function isNavigationRole(value: string): value is NavigationRole {
+  return Object.hasOwn(profiles, value);
+}
+
+export function destinations(role: NavigationRole) {
+  return profiles[role].sections.map(id => ({
+    id, label: sections[id][0], description: sections[id][1],
+  }));
+}
