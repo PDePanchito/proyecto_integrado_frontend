@@ -26,7 +26,26 @@ export function login(username: string, password: string, signal: AbortSignal) {
   });
 }
 
-export function readSession(origin: string, headers: Headers, signal: AbortSignal) {
-  const request = createHttpClient({ baseUrl: new URL("/api/", origin).href, translateError: translateSessionError });
-  return request("auth/session", { ...options, headers, signal, action: "comprobar tu sesión" });
+export type SessionView = ReturnType<typeof decodeSession>;
+
+function browserClient() {
+  return createHttpClient({ baseUrl: new URL("/api/", window.location.origin).href, translateError: translateSessionError });
+}
+
+export function readSession(signal: AbortSignal) {
+  return browserClient()("auth/session", { ...options, signal, action: "comprobar tu sesión" });
+}
+
+const mutation = { method: "POST", headers: { "X-Omega-Request": "1" } } as const;
+
+export function recordActivity(signal: AbortSignal) {
+  return browserClient()("auth/session/activity", { ...options, ...mutation, signal, action: "actualizar tu sesión" });
+}
+
+export function logout(signal: AbortSignal) {
+  return browserClient()("auth/logout", { ...options, ...mutation, signal, action: "cerrar sesión",
+    decode: (body, status) => {
+      if (status !== 204 || body !== undefined) throw new Error("Expected an empty logout response");
+    },
+  });
 }

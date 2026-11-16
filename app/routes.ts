@@ -2,7 +2,8 @@ import { index, route, type RouteConfig } from "@react-router/dev/routes";
 
 export default [
   index("routes/_index.tsx"),
-  ...(process.env.NODE_ENV === "development"
+  route("panel/:section", "features/navigation/protected-route.tsx"),
+  ...(process.env.NODE_ENV === "development" && process.env.OMEGA_LOGIN_ENABLED !== "true"
     ? [route("vista-previa/:role/:section?", "features/navigation/preview-route.tsx")]
     : []),
 ] satisfies RouteConfig;
