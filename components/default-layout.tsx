@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router";
+import { ConnectionNotice } from "../app/features/connectivity/connection-notice";
 import { ThemeSwitch } from "./theme-switch";
 
 export function DefaultLayout({ children }: { children: ReactNode }) {
@@ -17,7 +18,10 @@ export function DefaultLayout({ children }: { children: ReactNode }) {
           <ThemeSwitch />
         </div>
       </header>
-      <main id="contenido" tabIndex={-1} className="mx-auto max-w-5xl px-4 py-8 sm:px-8 md:py-12">{children}</main>
+      <main id="contenido" tabIndex={-1} className="mx-auto max-w-5xl px-4 py-8 sm:px-8 md:py-12">
+        <ConnectionNotice />
+        {children}
+      </main>
     </div>
   );
 }

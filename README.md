@@ -1,6 +1,6 @@
-# React Router & HeroUI Template
+# Omega FYAG frontend
 
-This is a template for creating applications using [React Router v8](https://reactrouter.com/) and [HeroUI v3](https://heroui.com/).
+Omega is the web and mobile frontend for Frío y Agroindustria. It uses React Router and HeroUI.
 
 ## Technologies Used
 
@@ -16,7 +16,8 @@ This is a template for creating applications using [React Router v8](https://rea
 To clone the project, run the following command:
 
 ```bash
-git clone https://github.com/heroui-inc/react-router-template.git
+git clone https://github.com/PDePanchito/proyecto_integrado_frontend.git
+cd proyecto_integrado_frontend
 ```
 
 ### Runtime
@@ -41,6 +42,8 @@ yarn dev
 yarn build
 yarn start
 ```
+
+See the [mobile installation guide](docs/mobile-installation.md) for home-screen installation and connection-loss testing. For new screens, see [role navigation](docs/role-navigation.md) and [shared components](docs/shared-components.md).
 
 ### Type checking
 
