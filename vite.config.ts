@@ -7,6 +7,10 @@ export default defineConfig({
     reactRouter(),
     tailwindcss(),
   ],
+  server: {
+    proxy: process.env.OMEGA_LOGIN_ENABLED === "true"
+      ? { "^/api/": { target: process.env.OMEGA_API_ORIGIN ?? "http://127.0.0.1:3000" } } : undefined,
+  },
   resolve: {
     tsconfigPaths: true,
   },

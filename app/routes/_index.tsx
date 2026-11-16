@@ -1,9 +1,13 @@
-import { Link, type MetaFunction } from "react-router";
+import { Link, useRouteLoaderData, type MetaFunction } from "react-router";
+import type { loader } from "../root";
+import { SessionEntry } from "../features/auth/session-entry";
 import { profiles } from "../features/navigation/role-navigation";
 
 export const meta: MetaFunction = () => [{ title: "Inicio · Omega FYAG" }];
 
 export default function Index() {
+  const access = useRouteLoaderData<typeof loader>("root");
+  if (access && access.state !== "disabled") return <SessionEntry access={access} />;
   if (!import.meta.env.DEV) {
     return (
       <section>

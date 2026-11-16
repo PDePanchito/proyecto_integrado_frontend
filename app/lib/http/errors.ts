@@ -14,20 +14,21 @@ export class AppError extends Error {
   constructor(
     public readonly code: string,
     action: string,
-    detail: ErrorDetail,
+    detail: ErrorDetail | string,
     public readonly status?: number,
     public readonly requestId?: string,
   ) {
-    super(`No se pudo ${action}: ${detail.reason}. ${detail.recovery}`);
+    super(typeof detail === "string" ? detail : `No se pudo ${action}: ${detail.reason}. ${detail.recovery}`);
     this.name = "AppError";
   }
 }
 
 // An API adapter may map documented codes or legacy messages to curated Spanish.
 // Never return raw server text, stack traces, or unvalidated parameters here.
-export type ErrorTranslator = (body: unknown) => ErrorDetail | undefined;
+export type ErrorTranslator = (body: unknown, status: number) => AppError | ErrorDetail | undefined;
 
-export function responseError(response: Response, action: string, translated?: ErrorDetail) {
+export function responseError(response: Response, action: string, translated?: AppError | ErrorDetail) {
+  if (translated instanceof AppError) return translated;
   const rawId = response.headers.get("x-request-id");
   const requestId = rawId && /^[a-zA-Z0-9_-]{1,80}$/.test(rawId) ? rawId : undefined;
   const detail = translated ?? statusDetails[response.status] ?? {

@@ -35,8 +35,12 @@ export function createHttpClient({ baseUrl, fetcher = fetch, timeoutMs = 15_000,
       const response = await fetcher(url, {
         credentials: "omit", ...init, redirect: "error", signal: controller.signal,
       });
-      const body: unknown = response.status === 204 ? undefined : await response.json().catch(() => undefined);
-      if (!response.ok) throw responseError(response, action, translateError?.(body));
+      const body: unknown = response.status === 204 ? undefined : await response.json().catch((error: unknown) => {
+        // Keep HTTP failure status even when a proxy returns HTML or an incomplete error body.
+        if (response.ok && !(error instanceof SyntaxError)) throw error;
+        return undefined;
+      });
+      if (!response.ok) throw responseError(response, action, translateError?.(body, response.status));
       try {
         if (body === undefined && response.status !== 204) throw new Error("Missing JSON");
         return decode(body);
