@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useLayoutEffect, useRef } from "react";
 import { Link, redirect, useLoaderData, type LoaderFunctionArgs, type MetaFunction } from "react-router";
 import { destinations, isNavigationRole, profiles } from "./role-navigation";
 import { WorkspaceNavigation } from "./workspace-navigation";
@@ -20,7 +20,7 @@ export const meta: MetaFunction<typeof loader> = ({ loaderData: data }) => [
 export default function NavigationPreview() {
   const { role, current } = useLoaderData<typeof loader>();
   const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => { heading.current?.focus(); }, [role, current.id]);
+  useLayoutEffect(() => { heading.current?.focus(); }, [role, current.id]);
 
   return (
     <>
