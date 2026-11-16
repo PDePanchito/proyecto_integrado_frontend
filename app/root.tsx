@@ -1,7 +1,7 @@
 import {
   isRouteErrorResponse,
   data,
-  type LoaderFunctionArgs,
+  useLoaderData,
   Link,
   Links,
   Meta,
@@ -14,13 +14,18 @@ import { I18nProvider } from "react-aria-components";
 
 import { DefaultLayout } from "components/default-layout";
 
-import { loadSession } from "./features/auth/session.server";
+import { SessionBoundary } from "./features/auth/session-boundary";
+import { loginMode } from "./features/auth/session.server";
 import "./tailwind.css";
 
 export const headers = () => ({ "Cache-Control": "private, no-store" });
 
-export async function loader({ request }: LoaderFunctionArgs) {
-  return data(await loadSession(request), { headers: headers() });
+export function loader({ request }: { request: Request }) {
+  const mode = loginMode();
+  if (mode === "disabled" && new URL(request.url).pathname.startsWith("/panel/")) {
+    throw new Response(null, { status: 404, headers: headers() });
+  }
+  return data(mode, { headers: headers() });
 }
 
 export function Layout({ children }: { children: React.ReactNode }) {
@@ -46,9 +51,12 @@ export function Layout({ children }: { children: React.ReactNode }) {
 }
 
 export default function App() {
+  const mode = useLoaderData<typeof loader>();
   return (
     <DefaultLayout>
-      <Outlet />
+      {mode === "enabled" && <SessionBoundary />}
+      {mode === "disabled" && <Outlet />}
+      {mode === "unavailable" && <h1>El acceso a Omega no está disponible. Contacta a la persona administradora.</h1>}
     </DefaultLayout>
   );
 }

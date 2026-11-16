@@ -1,13 +1,11 @@
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
-import { SessionEntry } from "./session-entry";
+import { LoginForm } from "./session-entry";
 
 afterEach(() => vi.unstubAllGlobals());
 function showLogin() {
-  const router = createMemoryRouter([{ path: "/", element: <SessionEntry access={{ state: "anonymous" }} /> }]);
-  render(<RouterProvider router={router} />);
+  render(<LoginForm confirm={vi.fn()} />);
   return { user: userEvent.setup(), username: screen.getByLabelText(/Usuario/), password: screen.getByLabelText(/Contraseña/),
     submit: screen.getByRole("button", { name: "Iniciar sesión" }) };
 }

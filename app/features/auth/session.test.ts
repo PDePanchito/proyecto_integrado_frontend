@@ -1,10 +1,9 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { loadSession } from "./session.server";
-import { login } from "./session";
+import { loginMode } from "./session.server";
+import { login, logout, readSession, recordActivity } from "./session";
 
 const view = { user: { id: 41, displayName: "Técnica de prueba", role: "technician" },
   idleExpiresAt: "2026-11-16T12:30:00Z", expiresAt: "2026-11-16T20:00:00Z" };
-const request = new Request("https://untrusted.example/", { headers: { Cookie: "other=private; __Host-omega_session=test-only" } });
 function respond(body: unknown, status = 200) {
   vi.stubEnv("OMEGA_LOGIN_ENABLED", "true");
   vi.stubEnv("OMEGA_API_ORIGIN", "https://api.example");
@@ -14,30 +13,33 @@ function respond(body: unknown, status = 200) {
 }
 afterEach(() => { vi.unstubAllGlobals(); vi.unstubAllEnvs(); });
 
-it("loads only from the configured upstream and forwards only the session cookie", async () => {
+it("reads the session once from the app origin with browser-managed cookies", async () => {
   const fetcher = respond({ ...view, secret: "not part of the view" });
-  await expect(loadSession(request)).resolves.toEqual({ state: "authenticated", session: view });
+  await expect(readSession(new AbortController().signal)).resolves.toEqual(view);
   expect(fetcher).toHaveBeenCalledTimes(1);
-  const [url, init] = fetcher.mock.calls[0];
-  expect(String(url)).toBe("https://api.example/api/auth/session");
-  expect(Object.fromEntries(new Headers(init?.headers))).toEqual({ cookie: "__Host-omega_session=test-only" });
-  expect(init).toMatchObject({ cache: "no-store", credentials: "same-origin", redirect: "error" });
+  expect(fetcher).toHaveBeenCalledWith(new URL("/api/auth/session", window.location.origin), expect.objectContaining({
+    credentials: "same-origin", cache: "no-store", redirect: "error",
+  }));
 });
-it("does not read session data when disabled", async () => {
-  const fetcher = respond(view);
+
+it("leaves session handling disabled unless explicitly enabled", () => {
   vi.stubEnv("OMEGA_LOGIN_ENABLED", "");
-  expect(await loadSession(request)).toEqual({ state: "disabled" });
-  expect(fetcher).not.toHaveBeenCalled();
+  expect(loginMode()).toBe("disabled");
 });
-it.each([
-  [401, { code: "SESSION_REQUIRED" }, "anonymous"],
-  [401, { code: "UNEXPECTED" }, "unavailable"],
-  [503, {}, "unavailable"],
-  [200, { ...view, user: { ...view.user, role: "invented" } }, "unavailable"],
-  [200, { ...view, idleExpiresAt: "never" }, "unavailable"],
-] as const)("separates missing sessions from failed lookups: %s %j", async (status, body, state) => {
-  respond(body, status);
-  expect((await loadSession(request)).state).toBe(state);
+
+it("sends cookie-authenticated mutations with the required origin check header", async () => {
+  const fetcher = respond(view);
+  const signal = new AbortController().signal;
+  await recordActivity(signal);
+  fetcher.mockResolvedValueOnce(new Response(null, { status: 204 }));
+  await logout(signal);
+  for (const path of ["auth/session/activity", "auth/logout"]) {
+    expect(fetcher).toHaveBeenCalledWith(new URL("/api/" + path, window.location.origin), expect.objectContaining({
+      method: "POST", credentials: "same-origin", cache: "no-store", headers: { "X-Omega-Request": "1" },
+    }));
+  }
+  fetcher.mockResolvedValueOnce(Response.json(view));
+  await expect(logout(signal)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
 });
 it("posts only the credential pair to the browser origin without altering the password", async () => {
   const fetcher = respond(view);
@@ -52,19 +54,8 @@ it("fails closed without a configured upstream on a hosted site", async () => {
   const fetcher = respond(view);
   vi.stubEnv("NODE_ENV", "production");
   vi.stubEnv("OMEGA_API_ORIGIN", undefined);
-  expect((await loadSession(request)).state).toBe("unavailable");
+  expect(loginMode()).toBe("unavailable");
   expect(fetcher).not.toHaveBeenCalled();
-});
-
-it("distinguishes an unreachable upstream from an anonymous session or device connectivity", async () => {
-  respond(view).mockRejectedValue(new TypeError("Connection refused"));
-  expect(await loadSession(request)).toEqual({ state: "unavailable",
-    message: "Omega no pudo conectarse al servicio de acceso. Vuelve a intentarlo en unos minutos." });
-});
-
-it("does not interpret rejected credentials on a session lookup as a login failure", async () => {
-  respond({ code: "INVALID_CREDENTIALS" }, 401);
-  expect(await loadSession(request)).toMatchObject({ state: "unavailable", message: expect.stringContaining("No pudimos verificar el acceso.") });
 });
 
 it("recognizes a lost connection while receiving a successful response body", async () => {

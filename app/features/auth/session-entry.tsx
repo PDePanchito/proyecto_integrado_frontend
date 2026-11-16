@@ -1,41 +1,10 @@
 import { Button } from "@heroui/react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { useRevalidator } from "react-router";
 import { LabeledField } from "../../components/labeled-field";
 import { login } from "./session";
 import { LoginFailure, required, sessionErrorMessage, type FieldErrors } from "./session-errors";
-import type { loadSession } from "./session.server";
 
-type Access = Exclude<Awaited<ReturnType<typeof loadSession>>, { state: "disabled" }>;
-
-export function SessionEntry({ access }: { access: Access }) {
-  const { revalidate, state } = useRevalidator();
-  const heading = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    if (access.state === "authenticated") heading.current?.focus();
-    if (access.state !== "unavailable") return;
-    const retry = () => { void revalidate(); };
-    window.addEventListener("online", retry);
-    return () => window.removeEventListener("online", retry);
-  }, [access.state, revalidate]);
-  return (
-    <section className="mx-auto max-w-md rounded-2xl border border-separator bg-surface p-5 sm:p-8">
-      <p className="mb-2 text-sm font-semibold text-muted">Frío y Agroindustria</p>
-      <h1 ref={heading} tabIndex={-1} className="text-3xl font-semibold tracking-tight">
-        {access.state === "anonymous" ? "Iniciar sesión" : access.state === "authenticated" ? "Sesión iniciada" : "Sesión sin verificar"}
-      </h1>
-      {access.state === "anonymous" ? <LoginForm confirm={revalidate} /> :
-        access.state === "unavailable" ? <>
-          <p role="alert" className="my-4">{access.message}</p>
-          <Button className="min-h-11" onPress={() => void revalidate()} isDisabled={state === "loading"}>
-            {state === "loading" ? "Verificando…" : "Volver a intentar"}
-          </Button>
-        </> : <p className="mt-3">Tu acceso a Omega está confirmado.</p>}
-    </section>
-  );
-}
-
-function LoginForm({ confirm }: { confirm: () => Promise<void> }) {
+export function LoginForm({ confirm }: { confirm: () => Promise<void> }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [fields, setFields] = useState<FieldErrors>({});

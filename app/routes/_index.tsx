@@ -1,13 +1,12 @@
-import { Link, useRouteLoaderData, type MetaFunction } from "react-router";
-import type { loader } from "../root";
-import { SessionEntry } from "../features/auth/session-entry";
+import { Link, Navigate, useOutletContext, type MetaFunction } from "react-router";
+import type { SessionView } from "../features/auth/session";
 import { profiles } from "../features/navigation/role-navigation";
 
 export const meta: MetaFunction = () => [{ title: "Inicio · Omega FYAG" }];
 
 export default function Index() {
-  const access = useRouteLoaderData<typeof loader>("root");
-  if (access && access.state !== "disabled") return <SessionEntry access={access} />;
+  const session = useOutletContext<SessionView | undefined>();
+  if (session) return <Navigate replace to={`/panel/${profiles[session.user.role].sections[0]}`} />;
   if (!import.meta.env.DEV) {
     return (
       <section>

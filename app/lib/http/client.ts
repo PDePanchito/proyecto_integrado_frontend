@@ -8,7 +8,7 @@ type ClientOptions = {
 };
 type RequestOptions<T> = Omit<RequestInit, "signal" | "redirect"> & {
   action: string;
-  decode: (body: unknown) => T;
+  decode: (body: unknown, status: number) => T;
   signal?: AbortSignal;
 };
 
@@ -43,7 +43,7 @@ export function createHttpClient({ baseUrl, fetcher = fetch, timeoutMs = 15_000,
       if (!response.ok) throw responseError(response, action, translateError?.(body, response.status));
       try {
         if (body === undefined && response.status !== 204) throw new Error("Missing JSON");
-        return decode(body);
+        return decode(body, response.status);
       } catch {
         throw new AppError("INVALID_RESPONSE", action, {
           reason: "la respuesta del servidor no tiene el formato esperado",
