@@ -1,5 +1,7 @@
 import {
   isRouteErrorResponse,
+  data,
+  type LoaderFunctionArgs,
   Link,
   Links,
   Meta,
@@ -12,7 +14,14 @@ import { I18nProvider } from "react-aria-components";
 
 import { DefaultLayout } from "components/default-layout";
 
+import { loadSession } from "./features/auth/session.server";
 import "./tailwind.css";
+
+export const headers = () => ({ "Cache-Control": "private, no-store" });
+
+export async function loader({ request }: LoaderFunctionArgs) {
+  return data(await loadSession(request), { headers: headers() });
+}
 
 export function Layout({ children }: { children: React.ReactNode }) {
   return (

@@ -12,7 +12,7 @@ export function DefaultLayout({ children }: { children: ReactNode }) {
       <header className="border-b border-separator bg-surface">
         <div className="mx-auto flex min-h-16 max-w-5xl items-center justify-between gap-4 px-4 sm:px-8">
           <Link to="/" aria-label="Omega FYAG, inicio" className="flex min-h-11 items-center gap-2 font-semibold">
-            <span aria-hidden="true" className="grid size-9 place-items-center rounded-lg bg-accent text-xl text-accent-foreground">Ω</span>
+            <img alt="" src="/icons/omega-192.png" width={36} height={36} className="rounded-lg" />
             Omega FYAG
           </Link>
           <ThemeSwitch />
