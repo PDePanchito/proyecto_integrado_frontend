@@ -1,0 +1,247 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { afterEach, expect, it, vi } from "vitest";
+import { sessionCheckEvent } from "../auth/session-runtime";
+import { AuditHistory } from "./audit-history";
+
+const uuid = (index: number) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
+const accounts = { items: [{ id: 12, displayName: "Bodega Demo" }, { id: 7, displayName: "Gerencia Demo" }], total: 2, limit: 100, offset: 0 };
+const events = [
+  {
+    id: uuid(1), occurredAt: "2026-11-26T21:27:05.000Z", actor: { kind: "system" }, module: "inventory",
+    action: "count.authorize", entity: "count", outcome: "success", record: { kind: "count", id: 9, label: null },
+    related: [{ kind: "warehouse", id: 1, label: "Bodega Central" }, { kind: "item", id: 3, label: "ART-003" },
+      { kind: "movement", id: 410, label: "MOV-410" }],
+    details: { warehouseId: 1, itemId: 3, status: "authorized", adjustmentMovementId: 410 },
+  },
+  {
+    id: uuid(2), occurredAt: "2026-11-26T20:15:00.000Z", actor: { kind: "user", id: 12, displayName: "Bodega Demo" },
+    module: "inventory", action: "movement.create", entity: "movement", outcome: "success",
+    record: { kind: "movement", id: 403, label: "MOV-403" },
+    related: [{ kind: "warehouse", id: 1, label: "Bodega Central" }, { kind: "job", id: 5, label: "OBR-005" },
+      { kind: "item", id: 1, label: "ART-001" }, { kind: "item", id: 2, label: "ART-002" }, { kind: "item", id: 3, label: "ART-003" }],
+    details: { type: "egreso_obra", warehouseId: 1, jobId: 5, reversesId: null, countId: null, lineCount: 5 },
+  },
+  {
+    id: uuid(3), occurredAt: "2026-11-25T13:00:00.000Z", actor: { kind: "user", id: 7, displayName: "Gerencia Demo" },
+    module: "clients", action: "client.update", entity: "client", outcome: "success", record: { kind: "client", id: 41, label: null },
+    related: [], details: { partyId: 41, versionBefore: 2, versionAfter: 3, changedFields: ["legalName", "contact.email"],
+      password: "no-mostrar", token: "secreto" },
+  },
+];
+const page = (items: unknown[] = events, total = items.length, offset = 0) => ({ items, total, limit: 20, offset });
+
+type Route = (url: URL) => Response | Promise<Response>;
+function serve(eventsRoute: Route = () => Response.json(page()), actorsRoute: Route = () => Response.json(accounts)) {
+  const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    void init;
+    const url = new URL(String(input));
+    if (url.pathname === "/api/audit/actors") return actorsRoute(url);
+    if (url.pathname === "/api/audit/events") return eventsRoute(url);
+    throw new TypeError(`Unexpected request to ${url.pathname}`);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  return fetcher;
+}
+const requested = (fetcher: ReturnType<typeof serve>, pathname: string) => fetcher.mock.calls
+  .map(([input]) => new URL(String(input))).filter(url => url.pathname === pathname)
+  .map(url => Object.fromEntries(url.searchParams));
+const eventQueries = (fetcher: ReturnType<typeof serve>) => requested(fetcher, "/api/audit/events");
+
+async function choose(user: ReturnType<typeof userEvent.setup>, label: RegExp, option: string) {
+  await user.click(screen.getByRole("button", { name: label }));
+  await user.click(await screen.findByRole("option", { name: option }));
+}
+
+afterEach(() => { vi.unstubAllGlobals(); });
+
+it("lists who did what, sets automatic operations apart and hides details outside the allowlist", async () => {
+  const fetcher = serve();
+  render(<AuditHistory />);
+  const grid = await screen.findByRole("grid", { name: "Historial de auditoría" });
+  const [, system, person, client] = within(grid).getAllByRole("row");
+  expect(within(system).getByText("Sistema")).toBeVisible();
+  expect(within(system).getByText("Proceso automático")).toBeVisible();
+  expect(within(system).getByText("Conteo autorizado")).toBeVisible();
+  expect(within(system).getByText("MOV-410")).toBeVisible();
+  expect(within(system).getByText("26-11-2026")).toBeVisible();
+  expect(within(system).getByText("18:27:05")).toBeVisible();
+  expect(within(person).getByText("Bodega Demo")).toBeVisible();
+  expect(within(person).queryByText("Sistema")).not.toBeInTheDocument();
+  expect(within(person).getByText("Salida a obra")).toBeVisible();
+  expect(within(person).getByText("ART-001, ART-002, ART-003 y 2 más")).toBeVisible();
+  expect(within(client).getByText("Razón social, Correo de contacto")).toBeVisible();
+  expect(within(client).getByText("N.º 41")).toBeVisible();
+  expect(grid).not.toHaveTextContent(/no-mostrar|secreto/);
+  expect(screen.getByText("Mostrando 1–3 de 3 operaciones.")).toBeVisible();
+  expect(eventQueries(fetcher)).toEqual([{ limit: "20", offset: "0" }]);
+  expect(fetcher.mock.calls.every(([, init]) => init?.credentials === "same-origin" && init.cache === "no-store")).toBe(true);
+});
+
+it("sends the chosen filters as whole days in Chilean time", async () => {
+  const fetcher = serve();
+  const user = userEvent.setup();
+  render(<AuditHistory />);
+  await screen.findByRole("grid");
+  await user.type(screen.getByLabelText("Desde"), "2026-11-01");
+  await user.type(screen.getByLabelText("Hasta"), "2026-11-26");
+  await choose(user, /Responsable/, "Bodega Demo");
+  await choose(user, /Acción/, "Movimiento de inventario");
+  await choose(user, /Tipo de movimiento/, "Salida a obra");
+  await choose(user, /Tipo de registro/, "Movimiento");
+  await user.type(screen.getByLabelText("N.º de registro"), "MOV-403");
+  await user.click(screen.getByRole("button", { name: "Buscar" }));
+  await waitFor(() => expect(eventQueries(fetcher)).toHaveLength(2));
+  expect(eventQueries(fetcher)[1]).toEqual({
+    from: "2026-11-01T03:00:00Z", to: "2026-11-27T03:00:00Z", actor: "12", action: "movement.create",
+    movementType: "egreso_obra", entity: "movement", recordId: "403", limit: "20", offset: "0",
+  });
+});
+
+it("filters the operations the system performed automatically", async () => {
+  const fetcher = serve();
+  const user = userEvent.setup();
+  render(<AuditHistory />);
+  await screen.findByRole("grid");
+  await choose(user, /Responsable/, "Sistema (procesos automáticos)");
+  await user.click(screen.getByRole("button", { name: "Buscar" }));
+  await waitFor(() => expect(eventQueries(fetcher).at(-1)).toEqual({ actor: "system", limit: "20", offset: "0" }));
+});
+
+it("explains invalid filters next to the field and does not query", async () => {
+  const fetcher = serve();
+  const user = userEvent.setup();
+  render(<AuditHistory />);
+  await screen.findByRole("grid");
+  const record = screen.getByLabelText("N.º de registro");
+  await user.type(record, "41");
+  await user.click(screen.getByRole("button", { name: "Buscar" }));
+  expect(record).toHaveAttribute("aria-invalid", "true");
+  expect(record).toHaveAccessibleDescription(/Selecciona el tipo de registro para buscar por número/);
+  expect(record).toHaveFocus();
+  await user.type(screen.getByLabelText("Desde"), "2026-11-26");
+  await user.type(screen.getByLabelText("Hasta"), "2026-11-01");
+  await user.click(screen.getByRole("button", { name: "Buscar" }));
+  const to = screen.getByLabelText("Hasta");
+  expect(to).toHaveAccessibleDescription(/La fecha final debe ser igual o posterior a la inicial/);
+  expect(to).toHaveFocus();
+  expect(eventQueries(fetcher)).toHaveLength(1);
+});
+
+const movements = (count: number) => Array.from({ length: count }, (_, index) => ({
+  ...events[1], id: uuid(index + 10), record: { kind: "movement", id: 500 + index, label: `MOV-${500 + index}` },
+}));
+
+it("pages through 20 operations at a time and moves focus to the results", async () => {
+  const many = movements(45);
+  const fetcher = serve(url => {
+    const offset = Number(url.searchParams.get("offset"));
+    return Response.json(page(many.slice(offset, offset + 20), many.length, offset));
+  });
+  const user = userEvent.setup();
+  render(<AuditHistory />);
+  const pages = await screen.findByRole("navigation", { name: "Páginas del historial" });
+  expect(screen.getByText("Mostrando 1–20 de 45 operaciones.")).toBeVisible();
+  expect(within(pages).getByRole("button", { name: "Página 1" })).toHaveAttribute("aria-current", "page");
+  await user.click(within(pages).getByRole("button", { name: "Siguiente" }));
+  expect(await screen.findByText("Mostrando 21–40 de 45 operaciones.")).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Operaciones registradas" })).toHaveFocus();
+  expect(within(pages).getByRole("button", { name: "Página 2" })).toHaveAttribute("aria-current", "page");
+  await user.click(within(pages).getByRole("button", { name: "Página 3" }));
+  expect(await screen.findByText("Mostrando 41–45 de 45 operaciones.")).toBeVisible();
+  expect(within(pages).getByRole("button", { name: "Siguiente" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Actualizar" }));
+  expect(await screen.findByText("Mostrando 1–20 de 45 operaciones.")).toBeVisible();
+  expect(eventQueries(fetcher).map(query => query.offset)).toEqual(["0", "20", "40", "0"]);
+});
+
+it("explains a page past the end instead of claiming that the history is empty", async () => {
+  const many = movements(45);
+  serve(url => {
+    const offset = Number(url.searchParams.get("offset"));
+    return Response.json(page(offset === 0 ? many.slice(0, 20) : [], many.length, offset));
+  });
+  const user = userEvent.setup();
+  render(<AuditHistory />);
+  const pages = await screen.findByRole("navigation", { name: "Páginas del historial" });
+  await user.click(within(pages).getByRole("button", { name: "Siguiente" }));
+  expect(await screen.findByText("Esta página ya no tiene operaciones")).toBeVisible();
+  expect(screen.queryByText("Aún no hay operaciones registradas")).not.toBeInTheDocument();
+  expect(screen.queryByRole("grid")).not.toBeInTheDocument();
+});
+
+it.each([
+  ["a profile without permission", () => Response.json({ code: "FORBIDDEN" }, { status: 403 }),
+    "Tu perfil no tiene permiso para consultar el historial de auditoría.", false],
+  ["a filter the server rejects", () => Response.json({ code: "VALIDATION_FAILED", details: [{ field: "query.to", code: "OUT_OF_RANGE" }] }, { status: 400 }),
+    "La fecha final debe ser posterior a la inicial.", false],
+  ["an unavailable audit store", () => Response.json({ code: "AUDIT_UNAVAILABLE" }, { status: 503 }),
+    "El historial no está disponible en este momento. Inténtalo más tarde.", true],
+  ["a server failure", () => new Response("<html></html>", { status: 500 }),
+    "No pudimos cargar el historial. Inténtalo más tarde.", true],
+  ["an unexpected response", () => Response.json(page([{ ...events[0], id: "no-es-uuid" }])),
+    "Omega recibió una respuesta inesperada del historial. Inténtalo más tarde.", true],
+  ["a lost connection", () => Promise.reject(new TypeError("Failed to fetch")),
+    "No pudimos conectar con Omega. Revisa tu conexión e inténtalo de nuevo.", true],
+] as const)("explains %s in Spanish", async (_, failure, message, retry) => {
+  serve(failure);
+  render(<AuditHistory />);
+  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  expect(screen.queryByRole("grid")).not.toBeInTheDocument();
+  expect(screen.queryAllByRole("button", { name: "Reintentar" })).toHaveLength(retry ? 1 : 0);
+});
+
+it("retries after a temporary failure", async () => {
+  let attempts = 0;
+  serve(() => (++attempts === 1 ? Response.json({ code: "AUDIT_UNAVAILABLE" }, { status: 503 }) : Response.json(page())));
+  const user = userEvent.setup();
+  render(<AuditHistory />);
+  await user.click(await screen.findByRole("button", { name: "Reintentar" }));
+  expect(await screen.findByRole("grid", { name: "Historial de auditoría" })).toBeVisible();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+});
+
+it("asks the session boundary to verify the session when the API reports that it ended", async () => {
+  serve(() => Response.json({ code: "SESSION_REQUIRED" }, { status: 401 }));
+  const check = vi.fn();
+  window.addEventListener(sessionCheckEvent, check);
+  try {
+    render(<AuditHistory />);
+    expect(await screen.findByRole("alert")).toHaveTextContent("Tu sesión terminó. Inicia sesión de nuevo para continuar.");
+    expect(check).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument();
+  } finally {
+    window.removeEventListener(sessionCheckEvent, check);
+  }
+});
+
+it("distinguishes an empty history from a search without results", async () => {
+  const fetcher = serve(() => Response.json(page([], 0)));
+  const user = userEvent.setup();
+  render(<AuditHistory />);
+  expect(await screen.findByText("Aún no hay operaciones registradas")).toBeVisible();
+  await choose(user, /Módulo/, "Clientes");
+  await user.click(screen.getByRole("button", { name: "Buscar" }));
+  expect(await screen.findByText("Sin resultados para estos filtros")).toBeVisible();
+  expect(eventQueries(fetcher).at(-1)).toEqual({ module: "clients", limit: "20", offset: "0" });
+});
+
+it("loads every page of people for the Responsable filter and survives when they are unavailable", async () => {
+  const people = Array.from({ length: 101 }, (_, index) => ({ id: index + 1, displayName: `Persona ${String(index + 1).padStart(3, "0")}` }));
+  const fetcher = serve(undefined, url => {
+    const offset = Number(url.searchParams.get("offset"));
+    return Response.json({ items: people.slice(offset, offset + 100), total: people.length, limit: 100, offset });
+  });
+  const user = userEvent.setup();
+  const view = render(<AuditHistory />);
+  await screen.findByRole("grid");
+  await user.click(screen.getByRole("button", { name: /Responsable/ }));
+  expect(await screen.findByRole("option", { name: "Persona 101" })).toBeInTheDocument();
+  expect(requested(fetcher, "/api/audit/actors").map(query => query.offset)).toEqual(["0", "100"]);
+  view.unmount();
+
+  serve(undefined, () => Response.json({ code: "AUDIT_UNAVAILABLE" }, { status: 503 }));
+  render(<AuditHistory />);
+  expect(await screen.findByRole("grid")).toBeVisible();
+  expect(await screen.findByText(/No pudimos cargar la lista de responsables/)).toBeVisible();
+});
