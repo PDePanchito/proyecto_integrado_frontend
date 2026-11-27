@@ -1,0 +1,158 @@
+import type { AuditActor, AuditEvent, AuditReference } from "./audit-api";
+
+export const moduleLabels = { inventory: "Inventario", clients: "Clientes" } as const;
+export const entityLabels = {
+  warehouse: "Bodega", movement: "Movimiento", reversal_request: "Solicitud de reversa", count: "Conteo", client: "Cliente",
+} as const;
+export const actionLabels = {
+  "warehouse.create": "Creación de bodega",
+  "movement.create": "Movimiento de inventario",
+  "reversal.request": "Solicitud de reversa",
+  "reversal.authorize": "Reversa autorizada",
+  "reversal.reject": "Reversa rechazada",
+  "count.create": "Conteo registrado",
+  "count.authorize": "Conteo autorizado",
+  "count.reject": "Conteo rechazado",
+  "client.create": "Cliente creado",
+  "client.update": "Cliente actualizado",
+  "client.contact.update": "Contacto de cliente actualizado",
+  "client.delete": "Cliente eliminado",
+} as const;
+export const movementTypeLabels = {
+  ingreso_compra: "Ingreso por compra",
+  egreso_obra: "Salida a obra",
+  devolucion_obra: "Devolución de obra",
+  merma: "Merma",
+  reversa: "Reversa",
+  ajuste_conteo: "Ajuste por conteo",
+} as const;
+const referenceLabels = { ...entityLabels, job: "Obra", item: "Artículo" } as const;
+const clientFieldLabels = {
+  rut: "RUT",
+  legalName: "Razón social",
+  businessLine: "Giro",
+  "address.line": "Dirección",
+  "address.commune": "Comuna",
+  "address.region": "Región",
+  "address.postalCode": "Código postal",
+  "contact.name": "Nombre de contacto",
+  "contact.email": "Correo de contacto",
+  "contact.phone": "Teléfono de contacto",
+  "representative.name": "Nombre del representante",
+  "representative.rut": "RUT del representante",
+  paymentTerms: "Condiciones de pago",
+} as const;
+const failureReasons = { validation_failed: "Datos no válidos", permission_denied: "Sin permiso" } as const;
+
+export function labelOf(labels: Readonly<Record<string, string>>, value: unknown) {
+  return typeof value === "string" && Object.hasOwn(labels, value) ? labels[value] : undefined;
+}
+
+const positive = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+
+// Callers always show the record type next to this text, so the fallback is just the number.
+export function referenceText(reference: AuditReference) {
+  return reference.label ?? `N.º ${reference.id}`;
+}
+
+export function actorName(actor: AuditActor) {
+  if (actor.kind === "system") return "Sistema";
+  return actor.displayName ?? `Cuenta ${actor.id}`;
+}
+
+const timeZone = "America/Santiago";
+const dateFormat = new Intl.DateTimeFormat("es-CL", { timeZone, day: "2-digit", month: "2-digit", year: "numeric" });
+const timeFormat = new Intl.DateTimeFormat("es-CL", { timeZone, hour: "2-digit", minute: "2-digit", second: "2-digit", hourCycle: "h23" });
+
+export function formatOccurredAt(value: string) {
+  const instant = new Date(value);
+  return { date: dateFormat.format(instant), time: timeFormat.format(instant) };
+}
+
+export type EventDescription = {
+  operation: string;
+  variant?: string;
+  failure?: string;
+  record?: { kind: string; text: string };
+  details: [term: string, value: string][];
+};
+
+// Only these allowlisted terms are rendered; any other detail the API may add stays hidden.
+export function describeEvent(event: AuditEvent): EventDescription {
+  const { details: data, related } = event;
+  const details: [string, string][] = [];
+  const add = (term: string, value: string | undefined) => { if (value) details.push([term, value]); };
+  const reference = (kind: string, id: unknown) => positive(id)
+    ? referenceText(related.find(item => item.kind === kind && item.id === id) ?? { kind, id, label: null })
+    : undefined;
+  const versions = positive(data.versionBefore) && positive(data.versionAfter)
+    ? `de ${data.versionBefore} a ${data.versionAfter}` : undefined;
+  const place = () => {
+    add("Bodega", reference("warehouse", data.warehouseId));
+    add("Artículo", reference("item", data.itemId));
+  };
+
+  switch (event.action) {
+    case "warehouse.create":
+      if (event.outcome === "failure") add("Motivo", labelOf(failureReasons, data.reason));
+      break;
+    case "movement.create": {
+      add("Bodega", reference("warehouse", data.warehouseId));
+      add("Obra", reference("job", data.jobId));
+      add("Movimiento revertido", reference("movement", data.reversesId));
+      add("Conteo", reference("count", data.countId));
+      const items = related.filter(item => item.kind === "item").map(referenceText);
+      const lines = positive(data.lineCount) ? Math.max(data.lineCount, items.length) : items.length;
+      const rest = lines - items.length;
+      if (items.length) add(lines === 1 ? "Artículo" : "Artículos", `${items.join(", ")}${rest > 0 ? ` y ${rest} más` : ""}`);
+      break;
+    }
+    case "reversal.request":
+      add("Movimiento", reference("movement", data.movementId));
+      if (data.status === "pending") add("Estado", "Pendiente de autorización");
+      break;
+    case "reversal.authorize":
+      add("Movimiento", reference("movement", data.movementId));
+      add("Movimiento de reversa", reference("movement", data.reversalMovementId));
+      break;
+    case "reversal.reject":
+      add("Movimiento", reference("movement", data.movementId));
+      break;
+    case "count.create":
+      place();
+      if (data.status === "pending") add("Resultado", "Con diferencia, pendiente de autorización");
+      if (data.status === "closed") add("Resultado", "Sin diferencias, conteo cerrado");
+      break;
+    case "count.authorize":
+      place();
+      add("Movimiento de ajuste", reference("movement", data.adjustmentMovementId));
+      break;
+    case "count.reject":
+      place();
+      break;
+    case "client.create":
+      add("Versión", positive(data.version) ? String(data.version) : undefined);
+      break;
+    case "client.update":
+    case "client.contact.update": {
+      const fields = Array.isArray(data.changedFields) ? data.changedFields : [];
+      const names = new Set(fields.map(field => labelOf(clientFieldLabels, field) ?? "Otro campo"));
+      add("Campos modificados", [...names].join(", "));
+      add("Versión", versions);
+      break;
+    }
+    case "client.delete":
+      add("Versión", versions);
+      break;
+  }
+
+  return {
+    operation: labelOf(actionLabels, event.action) ?? "Operación no reconocida",
+    variant: event.action === "movement.create" ? labelOf(movementTypeLabels, data.type) : undefined,
+    failure: event.outcome === "failure" ? "Intento rechazado" : undefined,
+    record: event.record
+      ? { kind: labelOf(referenceLabels, event.record.kind) ?? "Registro", text: referenceText(event.record) }
+      : undefined,
+    details,
+  };
+}

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { Link, useOutletContext, useParams } from "react-router";
+import { AuditHistory } from "../audit/audit-history";
 import type { SessionView } from "../auth/session";
 import { destinations, profiles } from "./role-navigation";
 import { WorkspaceNavigation } from "./workspace-navigation";
@@ -23,6 +24,7 @@ export default function ProtectedSection() {
       <h1 className="text-3xl font-semibold tracking-tight" ref={heading} tabIndex={-1}>{current?.label ?? "Acceso restringido"}</h1>
       <p className="mt-3">{current?.description ?? "Tu perfil no tiene permiso para realizar esta acción. Solicita acceso a la persona administradora."}</p>
       {!current && <Link className="mt-3 inline-flex min-h-11 items-center text-accent underline" to="/">Volver al inicio</Link>}
+      {current?.id === "audit" && <AuditHistory />}
     </section>
   </div>;
 }
