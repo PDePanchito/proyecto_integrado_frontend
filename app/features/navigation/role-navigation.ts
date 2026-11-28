@@ -1,4 +1,5 @@
 const sections = {
+  clients: ["Clientes", "Consulta las fichas de clientes y sus contactos."],
   summary: ["Resumen", "Revisa el avance operativo y financiero de las obras."],
   jobs: ["Obras", "Consulta las obras correspondientes a tu ámbito de trabajo."],
   corrections: ["Correcciones", "Revisa solicitudes de corrección sobre movimientos confirmados."],
@@ -20,8 +21,8 @@ type Section = keyof typeof sections;
 type Profile = { label: string; sections: readonly [Section, ...Section[]] };
 
 export const profiles = {
-  management: { label: "Gerencia", sections: ["summary", "jobs", "corrections", "users"] },
-  finance: { label: "Administración y finanzas", sections: ["office", "jobs", "collections", "users"] },
+  management: { label: "Gerencia", sections: ["summary", "clients", "jobs", "corrections", "users"] },
+  finance: { label: "Administración y finanzas", sections: ["office", "clients", "jobs", "collections", "users"] },
   warehouse: { label: "Bodega", sections: ["inventory", "movements", "search"] },
   supervisor: { label: "Supervisión", sections: ["team", "jobs", "sheets"] },
   technician: { label: "Técnico", sections: ["day", "assigned", "sheets", "service"] },

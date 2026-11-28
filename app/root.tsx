@@ -22,7 +22,7 @@ export const headers = () => ({ "Cache-Control": "private, no-store" });
 
 export function loader({ request }: { request: Request }) {
   const mode = loginMode();
-  if (mode === "disabled" && new URL(request.url).pathname.startsWith("/panel/")) {
+  if (mode === "disabled" && /^\/(panel|clients)(\/|$)/.test(new URL(request.url).pathname)) {
     throw new Response(null, { status: 404, headers: headers() });
   }
   return data(mode, { headers: headers() });
