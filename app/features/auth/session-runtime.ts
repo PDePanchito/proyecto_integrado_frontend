@@ -192,6 +192,7 @@ export class SessionRuntime {
     }, options);
     for (const event of ["pointerdown", "keydown", "input", "popstate"])
       window.addEventListener(event, this.interaction, options);
+    window.addEventListener("omega:session-required", () => this.expire(), options);
     window.addEventListener("offline", this.offline, options);
     window.addEventListener("online", resume, options);
     const maskBeforeSnapshot = () => flushSync(this.suspend);
