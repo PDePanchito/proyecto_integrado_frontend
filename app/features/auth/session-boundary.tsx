@@ -1,8 +1,15 @@
-import { Button } from "@heroui/react";
+import { Button, Spinner } from "@heroui/react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Navigate, Outlet, useLocation } from "react-router";
 import { LoginForm } from "./session-entry";
 import { SessionRuntime } from "./session-runtime";
+
+function SessionLoading() {
+  return <div role="status" className="flex min-h-64 flex-col items-center justify-center gap-4 rounded-2xl border border-separator bg-surface p-6">
+    <Spinner aria-hidden="true" className="motion-reduce:animate-none" />
+    <p className="text-sm font-medium text-muted">Cargando…</p>
+  </div>;
+}
 
 export function SessionBoundary() {
   const [runtime] = useState(() => new SessionRuntime());
@@ -20,19 +27,23 @@ export function SessionBoundary() {
   if (access.state === "active") {
     const { session, suspended } = access;
     return <>
-      <div hidden={suspended} key={session.user.id + ":" + session.user.role + ":" + session.expiresAt}>
+      <div hidden={Boolean(suspended)} key={session.user.id + ":" + session.user.role + ":" + session.expiresAt}>
         <Outlet context={session} />
       </div>
-      {suspended && <p role="status">Comprobando tu sesión. Necesitas conexión para continuar.</p>}
+      {suspended === "checking" && <SessionLoading />}
+      {suspended === "offline" && <p role="status">Conéctate a internet para continuar.</p>}
       <Button data-logout className="mt-5 min-h-11" variant="secondary" onPress={() => void runtime.signOut()}>Cerrar sesión</Button>
     </>;
   }
+  if (access.state === "checking") return <>
+    <SessionLoading />
+    <noscript>Activa JavaScript para comprobar tu sesión.</noscript>
+  </>;
   if (access.state === "anonymous" && access.message && pathname !== "/") return <Navigate to="/" replace />;
-  const title = { anonymous: "Iniciar sesión", checking: "Comprobando tu sesión", unavailable: "Sesión sin verificar", logout: "Cierre de sesión" }[access.state];
+  const title = { anonymous: "Iniciar sesión", unavailable: "Sesión sin verificar", logout: "Cierre de sesión" }[access.state];
   return <section className="mx-auto max-w-md rounded-2xl border border-separator bg-surface p-5 sm:p-8">
     <p className="mb-2 text-sm font-semibold text-muted">Frío y Agroindustria</p>
     <h1 className="text-3xl font-semibold tracking-tight" ref={heading} tabIndex={-1}>{title}</h1>
-    {access.state === "checking" && <noscript>Activa JavaScript para comprobar tu sesión.</noscript>}
     {"message" in access && access.message && <p className="mt-4" role="status">{access.message}</p>}
     {access.state === "anonymous" && <LoginForm confirm={runtime.confirmLogin} />}
     {(access.state === "unavailable" || access.state === "logout") &&

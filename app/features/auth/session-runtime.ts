@@ -10,7 +10,7 @@ const checking = { state: "checking" } as const;
 
 type Access = typeof checking
   | { state: "anonymous"; message?: string }
-  | { state: "active"; session: SessionView; suspended: boolean }
+  | { state: "active"; session: SessionView; suspended: false | "checking" | "offline" }
   | { state: "unavailable"; message: string }
   | { state: "logout"; busy: boolean; message: string };
 
@@ -61,9 +61,9 @@ export class SessionRuntime {
     return localStorage.getItem(pendingKey) !== null;
   }
 
-  private suspend = () => {
+  private suspend = (reason: "checking" | "offline" = "checking") => {
     this.request?.abort();
-    if (this.access.state === "active") this.show({ ...this.access, suspended: true });
+    if (this.access.state === "active") this.show({ ...this.access, suspended: reason });
   };
 
   private async lookup(activity: boolean) {
@@ -73,7 +73,7 @@ export class SessionRuntime {
     try {
       const session = await (activity ? recordActivity : readSession)(controller.signal);
       if (controller.signal.aborted || this.pendingLogout()) return;
-      this.show({ state: "active", session, suspended: document.hidden || !navigator.onLine });
+      this.show({ state: "active", session, suspended: !navigator.onLine ? "offline" : document.hidden ? "checking" : false });
       if (activity) this.channel?.postMessage("changed");
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -112,7 +112,7 @@ export class SessionRuntime {
   };
 
   private offline = () => {
-    this.suspend();
+    this.suspend("offline");
     if (this.access.state !== "active" && this.access.state !== "anonymous" && this.access.state !== "logout")
       this.show({ state: "unavailable", message: "Tu dispositivo está sin conexión. Conéctate a internet para verificar tu sesión." });
   };
