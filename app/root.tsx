@@ -1,4 +1,5 @@
 import {
+  type LoaderFunctionArgs,
   isRouteErrorResponse,
   data,
   useLoaderData,
@@ -15,13 +16,13 @@ import { I18nProvider } from "react-aria-components";
 import { DefaultLayout } from "components/default-layout";
 
 import { SessionBoundary } from "./features/auth/session-boundary";
-import { loginMode } from "./features/auth/session.server";
+import { loginMode, runtimeSettingsContext } from "./features/auth/session.server";
 import "./tailwind.css";
 
 export const headers = () => ({ "Cache-Control": "private, no-store" });
 
-export function loader({ request }: { request: Request }) {
-  const mode = loginMode();
+export function loader({ request, context }: LoaderFunctionArgs) {
+  const mode = loginMode(context.get(runtimeSettingsContext));
   if (mode === "disabled" && /^\/(panel|clients)(\/|$)/.test(new URL(request.url).pathname)) {
     throw new Response(null, { status: 404, headers: headers() });
   }
