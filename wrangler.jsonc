@@ -1,0 +1,12 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "fyag-omega-frontend",
+  "main": "./workers/app.ts",
+  "compatibility_date": "2026-11-28",
+  "workers_dev": true,
+  "preview_urls": false,
+  "vars": {
+    "OMEGA_LOGIN_ENABLED": "true",
+    "OMEGA_API_ORIGIN": "https://fyag-omega-backend.onrender.com"
+  }
+}

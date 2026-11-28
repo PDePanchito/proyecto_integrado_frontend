@@ -64,3 +64,13 @@ it("recognizes a lost connection while receiving a successful response body", as
   })));
   await expect(login("demo", "x", new AbortController().signal)).rejects.toMatchObject({ code: "NETWORK" });
 });
+
+
+it("uses request-scoped Worker bindings without falling back to another environment", () => {
+  vi.stubEnv("OMEGA_LOGIN_ENABLED", "true");
+  vi.stubEnv("OMEGA_API_ORIGIN", "https://node.example");
+  expect(loginMode({})).toBe("disabled");
+  expect(loginMode({ OMEGA_LOGIN_ENABLED: "true" })).toBe("unavailable");
+  expect(loginMode({ OMEGA_LOGIN_ENABLED: "true", OMEGA_API_ORIGIN: "https://worker.example" })).toBe("enabled");
+  expect(loginMode({ OMEGA_LOGIN_ENABLED: "false" })).toBe("disabled");
+});
