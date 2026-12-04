@@ -1,14 +1,15 @@
 import { afterEach, expect, it, vi } from "vitest";
 import {
-  getClient, listClients, listClientsForSelector, saveClient, deleteClient, clientError, ClientFailure,
-  clientSearchUnavailableNotice, isClientSearchUnsupported, resetClientSearchCapability,
+  getClient, listClients, saveClient, deleteClient, clientError, ClientFailure, listClientsForSelector,
+  clientSearchUnavailableNotice, clientSelectorError, isClientSearchUnsupported, resetClientSearchCapability,
 } from "./client-api";
+import { AppError } from "../../lib/http/errors";
 import { clientFixture as client } from "./client.fixtures";
 
 const signal = () => new AbortController().signal;
 afterEach(() => {
-  vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
   resetClientSearchCapability();
 });
 it("uses limit/offset only and rejects pagination overflow before transport", async () => {
@@ -76,330 +77,302 @@ it.each([[409, "VERSION_CONFLICT", "actualizó"], [409, "CLIENT_IN_USE", "asocia
   },
 );
 
-const clientPage = (offset = 0) => ({ items: [client], total: offset + 1, limit: 20, offset });
-const legacyDetail = { field: "query", code: "UNEXPECTED_PARAMETER" };
-const legacyFailure = () => Response.json({ code: "VALIDATION_FAILED", details: [legacyDetail] }, { status: 400 });
+it("creates a client with omitted nullable fields using the original POST DTO", async () => {
+  const input = {
+    rut: client.rut, legalName: client.legalName, businessLine: client.businessLine,
+    address: { line: client.address.line, commune: client.address.commune, region: client.address.region },
+    contact: { name: client.contact.name, email: client.contact.email },
+  };
+  const receipt = { ...client, version: 1 };
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(receipt, { status: 201 }));
+  vi.stubGlobal("fetch", fetcher);
+  // Exercise the wire-shaped caller that omits the form model's nullable keys.
+  await expect(saveClient(input as Parameters<typeof saveClient>[0], undefined, false, signal())).resolves.toEqual(receipt);
+  expect(fetcher).toHaveBeenCalledExactlyOnceWith(new URL("/api/clients", window.location.origin), {
+    credentials: "same-origin", cache: "no-store", redirect: "error", signal: expect.any(AbortSignal),
+    method: "POST", headers: { "Content-Type": "application/json", "X-Omega-Request": "1" },
+    body: JSON.stringify({ ...input, representative: null }),
+  });
+});
+
+const selectorPage = (record = client, offset = 0) => ({ items: [record], total: offset + 1, limit: 20, offset });
+const unsupported = { code: "VALIDATION_FAILED", details: [{ field: "query", code: "UNEXPECTED_PARAMETER" }] };
+const listOptions = { credentials: "same-origin", cache: "no-store", redirect: "error", signal: expect.any(AbortSignal) };
+const searchUrl = (search: string) => new URL(`/api/clients?${search}`, window.location.origin);
+
+it("sends only the encoded, trimmed search and standard GET options", async () => {
+  const body = selectorPage(client, 20);
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(body));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(listClients(2, signal(), "  A&B %_/é  ")).resolves.toEqual(body);
+  const url = searchUrl("limit=20&offset=20&q=A%26B+%25_%2F%C3%A9");
+  expect(fetcher).toHaveBeenCalledExactlyOnceWith(url, listOptions);
+  expect(new Request(url, fetcher.mock.calls[0][1]).method).toBe("GET");
+});
+
+it("returns an empty search page without marking search unsupported", async () => {
+  const emptyPage = { items: [], total: 0, limit: 20, offset: 0 };
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(emptyPage, { status: 200 }))
+    .mockResolvedValueOnce(Response.json(selectorPage()));
+  vi.stubGlobal("fetch", fetcher);
+
+  const result = await listClientsForSelector(1, signal(), "No match");
+
+  expect(fetcher).toHaveBeenCalledExactlyOnceWith(searchUrl("limit=20&offset=0&q=No+match"), listOptions);
+  expect(result).toEqual(emptyPage);
+  expect(isClientSearchUnsupported()).toBe(false);
+});
+
+it("retries an unsupported search once, caches the capability, and resets it", async () => {
+  const body = selectorPage();
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(unsupported, { status: 400 }))
+    .mockResolvedValueOnce(Response.json(body))
+    .mockResolvedValueOnce(Response.json(body))
+    .mockResolvedValueOnce(Response.json(body));
+  vi.stubGlobal("fetch", fetcher);
+  expect(isClientSearchUnsupported()).toBe(false);
+  await expect(listClients(1, signal(), "a")).resolves.toEqual({ ...body, searchUnsupported: true });
+  expect(isClientSearchUnsupported()).toBe(true);
+  expect(clientSearchUnavailableNotice).toBe("Búsqueda no disponible. Recorre las páginas para elegir un cliente.");
+  await expect(listClientsForSelector(1, signal(), "b")).resolves.toEqual({ ...body, searchUnsupported: true });
+  resetClientSearchCapability();
+  await expect(listClientsForSelector(1, signal(), "c")).resolves.toEqual(body);
+  expect(fetcher.mock.calls).toEqual([
+    [searchUrl("limit=20&offset=0&q=a"), listOptions], [searchUrl("limit=20&offset=0"), listOptions],
+    [searchUrl("limit=20&offset=0"), listOptions], [searchUrl("limit=20&offset=0&q=c"), listOptions],
+  ]);
+});
+
+it("preserves the requested offset for fallback and cached client browsing", async () => {
+  const lastClient = { ...client, id: 21, legalName: "Client 21" };
+  const secondPage = selectorPage(lastClient, 20);
+  const thirdPage = { items: [], total: 21, limit: 20, offset: 40 };
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(unsupported, { status: 400 }))
+    .mockResolvedValueOnce(Response.json(secondPage))
+    .mockResolvedValueOnce(Response.json(thirdPage));
+  vi.stubGlobal("fetch", fetcher);
+
+  await expect(listClientsForSelector(2, signal(), "Client")).resolves.toEqual({ ...secondPage, searchUnsupported: true });
+  expect(fetcher.mock.calls).toEqual([
+    [searchUrl("limit=20&offset=20&q=Client"), listOptions],
+    [searchUrl("limit=20&offset=20"), listOptions],
+  ]);
+
+  await expect(listClientsForSelector(3, signal(), "Client")).resolves.toEqual({ ...thirdPage, searchUnsupported: true });
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect(fetcher).toHaveBeenNthCalledWith(3, searchUrl("limit=20&offset=40"), listOptions);
+});
 
 it.each([
-  ["search", "timeout"], ["fallback", "timeout"],
-  ["search", "caller cancellation"], ["fallback", "caller cancellation"],
-] as const)("handles a stalled %s 401 body on %s", async (mode, interruption) => {
-  vi.useFakeTimers();
-  const controller = new AbortController();
-  const response = new Response(null, { status: 401 });
-  const fetcher = vi.fn<typeof fetch>();
-  if (mode === "fallback") fetcher.mockResolvedValueOnce(legacyFailure());
-  fetcher.mockImplementationOnce(async (_url, init) => {
-    vi.spyOn(response, "json").mockImplementation(() => new Promise((_resolve, reject) => {
-      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
-    }));
-    return response;
-  });
+  [403, unsupported, "a"], [400, unsupported, undefined], [400, { code: "BAD_REQUEST" }, "a"],
+  [400, null, "a"], [400, { code: "VALIDATION_FAILED" }, "a"],
+  [400, { ...unsupported, details: [null] }, "a"],
+  [400, { ...unsupported, details: [{ field: "query.q", code: "UNEXPECTED_PARAMETER" }] }, "a"],
+  [400, { ...unsupported, details: [{ field: "query", code: "INVALID_FORMAT" }] }, "a"],
+  [400, { ...unsupported, details: [...unsupported.details, { field: "query.limit", code: "OUT_OF_RANGE" }] }, "a"],
+] as const)("does not retry selector HTTP %s with %j and q=%s", async (status, body, q) => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(body, { status }));
   vi.stubGlobal("fetch", fetcher);
+  await expect(listClientsForSelector(1, signal(), q)).rejects.toMatchObject({ status });
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(isClientSearchUnsupported()).toBe(false);
+});
+
+it("does not retry a second unsupported response from the unfiltered fallback", async () => {
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(unsupported, { status: 400 }));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(listClientsForSelector(1, signal(), "a")).rejects.toMatchObject({ status: 400, code: "VALIDATION_FAILED" });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it.each([
+  ["i\u0307pek", "İpek"], ["ışık", "IŞIK"], ["STRASSE", "Straße"],
+])("accepts the database's search match for %s in %s", async (q, legalName) => {
+  const body = selectorPage({ ...client, legalName });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(body)));
+  await expect(listClientsForSelector(1, signal(), q)).resolves.toEqual(body);
+});
+
+it.each([200, 201, 202, 203, 204, 205, 206, 207, 208, 226])("only accepts selector success status 200, received %s", async status => {
+  const body = selectorPage();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(status === 204 || status === 205
+    ? new Response(null, { status }) : Response.json(body, { status })));
+  const pending = listClientsForSelector(1, signal());
+  if (status === 200) await expect(pending).resolves.toEqual(body);
+  else await expect(pending).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each([0, 1.5, 107374184])("rejects invalid selector page %s before fetch", async page => {
+  const fetcher = vi.fn();
+  vi.stubGlobal("fetch", fetcher);
+  await expect(listClientsForSelector(page, signal())).rejects.toMatchObject({ status: 400 });
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it.each(["   ", "a\u0000b", "🔧".repeat(101)])("rejects invalid selector search %j before fetch", async q => {
+  const fetcher = vi.fn();
+  vi.stubGlobal("fetch", fetcher);
+  await expect(listClientsForSelector(1, signal(), q)).rejects.toMatchObject({ fields: { "query.q": expect.any(String) } });
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it.each(["a", "🔧".repeat(100)])("sends a selector term of %s at the length boundary", async q => {
+  const body = selectorPage();
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(body));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(listClientsForSelector(1, signal(), q)).resolves.toEqual(body);
+  expect((fetcher.mock.calls[0][0] as URL).searchParams.get("q")).toBe(q);
+});
+
+it.each([
+  [401, "Tu sesión terminó.", 1], [403, "no tienes permiso", 0],
+  [413, "La solicitud es demasiado grande", 0], [429, "límite de solicitudes", 0],
+] as const)("keeps stalled selector HTTP %s during caller and internal deadlines", async (status, message, events) => {
+  vi.useFakeTimers();
   const listener = vi.fn();
   window.addEventListener("omega:session-required", listener);
   try {
-    const result = listClients(1, controller.signal, "Aromos").catch((error: unknown) => error);
-    await vi.advanceTimersByTimeAsync(0);
-    expect(response.json).toHaveBeenCalledOnce();
-    expect(fetcher.mock.calls.map(([url]) => new URL(String(url)).search)).toEqual(mode === "fallback"
-      ? ["?limit=20&offset=0&q=Aromos", "?limit=20&offset=0"] : ["?limit=20&offset=0&q=Aromos"]);
-    if (interruption === "timeout") {
-      await vi.advanceTimersByTimeAsync(15_000);
-      expect(await result).toMatchObject({ status: 401, code: "HTTP_401" });
-      expect(listener).toHaveBeenCalledOnce();
-    } else {
-      controller.abort();
-      expect(await result).toMatchObject({ name: "AbortError" });
-      expect(listener).not.toHaveBeenCalled();
+    for (const kind of ["caller", "internal"] as const) {
+      listener.mockClear();
+      const controller = new AbortController();
+      const cancel = vi.fn();
+      const stream = new ReadableStream({ cancel });
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(stream, { status })));
+      const pending = listClientsForSelector(1, controller.signal).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(stream.locked).toBe(true);
+      if (kind === "caller") controller.abort(new DOMException("Deadline", "TimeoutError"));
+      else await vi.advanceTimersByTimeAsync(15_000);
+      const error = await pending;
+      expect(error).toMatchObject({ status, code: `HTTP_${status}` });
+      expect(clientSelectorError(error)).toContain(message);
+      expect(listener).toHaveBeenCalledTimes(events);
+      expect(cancel).toHaveBeenCalledOnce();
+      expect(stream.locked).toBe(false);
     }
   } finally {
     window.removeEventListener("omega:session-required", listener);
   }
 });
 
-it("accepts zero-offset UTC timestamps and preserves existing client fields on search", async () => {
-  const record = { ...client, createdAt: "2026-12-01T10:15:00+00:00", deletedAt: null, rutKey: "legacy" };
-  const page = { ...clientPage(), items: [record] };
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(page)));
-  await expect(listClients(1, signal(), "Aromos")).resolves.toEqual(page);
-});
-
-it.each(["2026-02-31T10:15:00Z", "2100-02-29T10:15:00+00:00"])("rejects an impossible search result timestamp %s", async createdAt => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ ...clientPage(), items: [{ ...client, createdAt }] })));
-  await expect(listClients(1, signal(), "Aromos")).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
-});
-
-it("rejects duplicate client IDs within a selector page", async () => {
-  const page = { ...clientPage(), items: [client, { ...client, legalName: "Otro cliente" }], total: 2 };
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(page)));
-  await expect(listClients(1, signal(), "Aromos")).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
-});
-
-it.each(["   ", "á".repeat(201), ` ${"á".repeat(200)}`, "Cliente\r\n"])("rejects invalid stored legal names in search results (%j)", async legalName => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ ...clientPage(), items: [{ ...client, legalName }] })));
-  await expect(listClients(1, signal(), "Aromos")).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
-});
-
-it("applies selector label checks to the fallback and subsequent cached browsing calls", async () => {
-  const invalidPage = { ...clientPage(), items: [{ ...client, legalName: "Cliente\r\n" }] };
-  const fetcher = vi.fn<typeof fetch>()
-    .mockResolvedValueOnce(legacyFailure())
-    .mockResolvedValueOnce(Response.json(invalidPage))
-    .mockResolvedValueOnce(Response.json(invalidPage))
-    .mockResolvedValueOnce(Response.json(invalidPage));
-  vi.stubGlobal("fetch", fetcher);
-
-  await expect(listClients(1, signal(), "Aromos")).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
-  await expect(listClients(1, signal(), "Pinos")).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
-  await expect(listClients(1, signal())).resolves.toEqual(invalidPage);
-  expect(fetcher.mock.calls.map(([url]) => new URL(String(url)).search)).toEqual([
-    "?limit=20&offset=0&q=Aromos", "?limit=20&offset=0", "?limit=20&offset=0", "?limit=20&offset=0",
-  ]);
-});
-
-it("accepts a search result with a 200-character legal name", async () => {
-  const page = { ...clientPage(), items: [{ ...client, legalName: "á".repeat(200) }] };
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(page)));
-  await expect(listClients(1, signal(), "Aromos")).resolves.toEqual(page);
-});
-
-it.each([1, 100])("sends a trimmed client search of %s characters and returns a full client page", async length => {
-  const term = ("á%_").repeat(length).slice(0, length);
-  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(clientPage()));
-  vi.stubGlobal("fetch", fetcher);
-  await expect(listClients(1, signal(), ` ${term} `)).resolves.toEqual(clientPage());
-  expect(fetcher).toHaveBeenCalledTimes(1);
-  expect(fetcher.mock.calls[0][0]).toEqual(new URL(`/api/clients?limit=20&offset=0&${new URLSearchParams({ q: term })}`, window.location.origin));
-  expect(fetcher.mock.calls[0][1]).toMatchObject({ credentials: "same-origin", cache: "no-store" });
-});
-
-it("trims trailing whitespace controls before validating and sending q", async () => {
-  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(clientPage()));
-  vi.stubGlobal("fetch", fetcher);
-  await expect(listClients(1, signal(), "acme\n")).resolves.toEqual(clientPage());
-  expect(new URL(String(fetcher.mock.calls[0][0])).search).toBe("?limit=20&offset=0&q=acme");
-});
-
-it.each([undefined, "Aromos"])("keeps the total on an empty beyond-end page with q=%j", async q => {
-  const page = { ...clientPage(20), total: 1, items: [] };
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(page)));
-  await expect(listClients(2, signal(), q)).resolves.toEqual(page);
-});
-
-it("rejects a client search page with items beyond the filtered total", async () => {
-  const page = { ...clientPage(20), total: 1 };
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(page)));
-  await expect(listClients(2, signal(), "Aromos")).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
-});
-
-it("rejects a selector page missing items within the filtered total", async () => {
-  const page = { ...clientPage(), total: 2 };
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(page)));
-  await expect(listClients(1, signal(), "Aromos")).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+it.each([401, 403, 413])("gives navigation precedence over a stalled selector HTTP %s", async status => {
+  const caller = new AbortController();
+  const cancel = vi.fn();
+  const stream = new ReadableStream({ cancel });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(stream, { status })));
+  const listener = vi.fn();
+  window.addEventListener("omega:session-required", listener);
+  try {
+    const pending = listClientsForSelector(1, caller.signal);
+    await vi.waitFor(() => expect(stream.locked).toBe(true));
+    caller.abort();
+    await expect(pending).rejects.toBe(caller.signal.reason);
+    expect(listener).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledOnce();
+  } finally {
+    window.removeEventListener("omega:session-required", listener);
+  }
 });
 
 it.each([
-  ["a short page", { ...clientPage(), total: 2 }],
-  ["duplicate IDs", { ...clientPage(), items: [client, client], total: 2 }],
-  ["a timestamp accepted by the legacy parser", { ...clientPage(), items: [{ ...client, createdAt: "2026-02-30T10:15:00Z" }] }],
-] as const)("preserves directory decoding for %s", async (_kind, page) => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(page)));
-  await expect(listClients(1, signal())).resolves.toEqual(page);
-});
-
-it("preserves the directory's acceptance of a decodable body with HTTP 201", async () => {
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(clientPage(), { status: 201 })));
-  await expect(listClients(1, signal())).resolves.toEqual(clientPage());
-});
-
-it("uses selector decoding on initial browse, search and cleared search", async () => {
-  const page = { ...clientPage(), items: [{ ...client, createdAt: "2026-12-01T10:15:00+00:00" }] };
-  const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json(page));
-  vi.stubGlobal("fetch", fetcher);
-
-  await expect(listClientsForSelector(1, signal())).resolves.toEqual(page);
-  await expect(listClientsForSelector(1, signal(), "Aromos")).resolves.toEqual(page);
-  await expect(listClientsForSelector(1, signal())).resolves.toEqual(page);
-  await expect(listClients(1, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
-  expect(fetcher.mock.calls.map(([url]) => new URL(String(url)).search)).toEqual([
-    "?limit=20&offset=0", "?limit=20&offset=0&q=Aromos", "?limit=20&offset=0", "?limit=20&offset=0",
-  ]);
+  [new AppError("TIMEOUT", "cargar", ""), "Omega tardó demasiado"],
+  [new DOMException("Deadline", "TimeoutError"), "Omega tardó demasiado"],
+  [new AppError("HTTP_504", "cargar", "", 504), "Omega tardó demasiado"],
+  [new AppError("NETWORK", "cargar", ""), "No pudimos conectar"],
+  [new AppError("INVALID_RESPONSE", "cargar", ""), "formato esperado"],
+  [new AppError("HTTP_404", "cargar", "", 404), "No pudimos cargar la lista"],
+  [new AppError("HTTP_500", "cargar", "", 500), "El servidor no pudo"],
+  [new Error("private"), "No pudimos completar la solicitud"],
+] as const)("formats selector failure %s in Spanish", (error, message) => {
+  expect(clientSelectorError(error)).toContain(message);
 });
 
 it.each([
-  ["HTTP 201", clientPage(), 201],
-  ["a legacy legal name", { ...clientPage(), items: [{ ...client, legalName: "á".repeat(201) }] }, 200],
-] as const)("rejects %s during unfiltered selector browsing and search while preserving directory decoding", async (_kind, page, status) => {
-  vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockImplementation(async () => Response.json(page, { status })));
+  [null, 418, "inesperada"],
+  [{ code: "VALIDATION_FAILED" }, 400, "campos indicados"],
+  [{ code: "VALIDATION_FAILED", details: [{ field: "legalName", code: "FUTURE" }] }, 400, "valor"],
+  [{ code: "FUTURE" }, 415, "formato enviado"],
+] as const)("keeps inherited client feedback for %j at HTTP %s", async (body, status, message) => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(body, { status })));
+  const error = await saveClient(client, undefined, false, signal()).catch((failure: unknown) => failure);
+  expect(error).toMatchObject({ status });
+  const feedback = error instanceof ClientFailure && error.fields.legalName || clientError(error);
+  expect(feedback).toContain(message);
+});
+
+it("keeps the inherited client save status check and formatter", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(client, { status: 200 })));
+  const error = await saveClient(client, undefined, false, signal()).catch((failure: unknown) => failure);
+  expect(error).toMatchObject({ code: "INVALID_RESPONSE" });
+  expect(clientError(error)).toContain("Consulta el listado antes de repetir un cambio");
+});
+
+const maxClientFields = {
+  ...client,
+  legalName: "🔧".repeat(200), businessLine: "b".repeat(200), paymentTerms: "p".repeat(500),
+  address: { line: "l".repeat(250), commune: "c".repeat(100), region: "r".repeat(100), postalCode: "p".repeat(20) },
+  contact: { name: "n".repeat(150), email: "e".repeat(254 - "@example.test".length) + "@example.test", phone: "+123456789012345" },
+  representative: { name: "n".repeat(150), rut: client.rut },
+};
+
+it("accepts the selector's maximum-length client fields and compatible extensions", async () => {
+  const body = selectorPage({ ...maxClientFields, address: { ...maxClientFields.address, note: { label: "Demo" } } } as typeof client);
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(body)));
+  await expect(listClientsForSelector(1, signal())).resolves.toEqual(body);
+});
+
+it.each([
+  { legalName: maxClientFields.legalName + "a" },
+  { businessLine: maxClientFields.businessLine + "a" },
+  { paymentTerms: maxClientFields.paymentTerms + "a" },
+  { address: { ...maxClientFields.address, line: maxClientFields.address.line + "a" } },
+  { address: { ...maxClientFields.address, commune: maxClientFields.address.commune + "a" } },
+  { address: { ...maxClientFields.address, region: maxClientFields.address.region + "a" } },
+  { address: { ...maxClientFields.address, postalCode: maxClientFields.address.postalCode + "a" } },
+  { contact: { ...maxClientFields.contact, name: maxClientFields.contact.name + "a" } },
+  { contact: { ...maxClientFields.contact, email: "a" + maxClientFields.contact.email } },
+  { contact: { ...maxClientFields.contact, phone: maxClientFields.contact.phone + "1" } },
+  { contact: { ...client.contact, email: null, phone: null } },
+  { representative: { ...maxClientFields.representative, name: maxClientFields.representative.name + "a" } },
+  { representative: { ...maxClientFields.representative, rut: "invalid" } },
+  { createdAt: "2026-11-31T12:00:00Z" },
+  { updatedAt: "2026-11-25T12:00:00Z" },
+])("rejects an invalid stored selector field %j", async invalid => {
+  const body = selectorPage({ ...client, ...invalid });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(body)));
   await expect(listClientsForSelector(1, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
-  await expect(listClientsForSelector(1, signal(), "Aromos")).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
-  await expect(listClients(1, signal())).resolves.toEqual(page);
-});
-
-it("retries the exact legacy error once, reports unfiltered searches per call and resets capability", async () => {
-  const fetcher = vi.fn<typeof fetch>()
-    .mockResolvedValueOnce(legacyFailure())
-    .mockResolvedValueOnce(Response.json(clientPage(20)))
-    .mockResolvedValueOnce(Response.json(clientPage(40)))
-    .mockResolvedValueOnce(Response.json(clientPage()))
-    .mockResolvedValueOnce(Response.json(clientPage()));
-  vi.stubGlobal("fetch", fetcher);
-  await expect(listClients(2, signal(), " Aromos ")).resolves.toEqual({ ...clientPage(20), searchUnsupported: true });
-  expect(isClientSearchUnsupported()).toBe(true);
-  expect(clientSearchUnavailableNotice).toBe("Búsqueda no disponible. Recorre las páginas para elegir un cliente.");
-  await expect(listClients(3, signal(), "pinos")).resolves.toEqual({ ...clientPage(40), searchUnsupported: true });
-  await expect(listClients(1, signal())).resolves.toEqual(clientPage());
-  resetClientSearchCapability();
-  expect(isClientSearchUnsupported()).toBe(false);
-  await expect(listClients(1, signal(), "pinos")).resolves.toEqual(clientPage());
-  expect(fetcher.mock.calls.map(([url]) => new URL(String(url)).search)).toEqual([
-    "?limit=20&offset=20&q=Aromos", "?limit=20&offset=20", "?limit=20&offset=40", "?limit=20&offset=0",
-    "?limit=20&offset=0&q=pinos",
-  ]);
-});
-
-it.each(["", "  ", "a".repeat(101), "A\0B", "ac\u0007me"])("rejects invalid supplied q %j before transport even with cached fallback", async term => {
-  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(legacyFailure()).mockResolvedValueOnce(Response.json(clientPage()));
-  vi.stubGlobal("fetch", fetcher);
-  await expect(listClients(1, signal(), term)).rejects.toMatchObject({ fields: { "query.q": expect.any(String) } });
-  expect(fetcher).not.toHaveBeenCalled();
-  await listClients(1, signal(), "Aromos");
-  expect(isClientSearchUnsupported()).toBe(true);
-  await expect(listClients(1, signal(), term)).rejects.toMatchObject({ fields: { "query.q": expect.any(String) } });
-  expect(fetcher).toHaveBeenCalledTimes(2);
-});
-
-it("preserves a genuine query.q validation error with search feedback", async () => {
-  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
-    code: "VALIDATION_FAILED", message: "private server text", details: [{ field: "query.q", code: "OUT_OF_RANGE" }],
-  }, { status: 400 }));
-  vi.stubGlobal("fetch", fetcher);
-  await expect(listClients(1, signal(), "Aromos")).rejects.toMatchObject({
-    code: "VALIDATION_FAILED", status: 400,
-    message: "No pudimos cargar los clientes. Revisa los filtros indicados y vuelve a intentarlo.",
-    fields: { "query.q": "Usa como máximo 100 caracteres para buscar clientes." },
-  });
-  expect(fetcher).toHaveBeenCalledTimes(1);
-  expect(isClientSearchUnsupported()).toBe(false);
 });
 
 it.each([
-  [400, { code: "BAD_REQUEST", details: [legacyDetail] }],
-  [400, { code: "VALIDATION_FAILED", details: [{ field: "query", code: "INVALID_TYPE" }] }],
-  [400, { code: "VALIDATION_FAILED", details: [{ field: "query.q", code: "UNEXPECTED_PARAMETER" }] }],
-  [400, { code: "VALIDATION_FAILED", details: [legacyDetail, { field: "query.limit", code: "OUT_OF_RANGE" }] }],
-  [400, { code: "VALIDATION_FAILED", details: [{ ...legacyDetail, value: "Aromos" }] }],
-  [400, { code: "VALIDATION_FAILED", details: [legacyDetail], message: "private server text" }],
-  [401, { code: "SESSION_REQUIRED" }],
-  [403, { code: "FORBIDDEN" }],
-  [500, { code: "VALIDATION_FAILED", details: [legacyDetail] }],
-] as const)("does not retry unrelated HTTP %s errors on client searches (%j)", async (status, body) => {
-  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(body, { status }));
-  vi.stubGlobal("fetch", fetcher);
-  await expect(listClients(1, signal(), "Aromos")).rejects.toMatchObject({ status });
-  expect(fetcher).toHaveBeenCalledTimes(1);
-  expect(isClientSearchUnsupported()).toBe(false);
-});
-
-it("matches client search feedback to documented field and code pairs without falling back", async () => {
-  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
-    code: "VALIDATION_FAILED",
-    details: [
-      legacyDetail,
-      { field: "query.limit", code: "OUT_OF_RANGE" },
-      { field: "query.offset", code: "INVALID_FORMAT" },
-      { field: "query.limit", code: "DUPLICATE" },
-      { field: "query.q", code: "FUTURE_CODE" },
-      { field: "rut", code: "DUPLICATE" },
-      { field: "query.page", code: "OUT_OF_RANGE" },
-    ],
-  }, { status: 400 }));
-  vi.stubGlobal("fetch", fetcher);
-  const error = await listClients(1, signal(), "Aromos").catch((failure: unknown) => failure);
-  expect(error).toBeInstanceOf(ClientFailure);
-  expect((error as ClientFailure).fields).toEqual({
-    query: "La solicitud contiene campos no permitidos. Actualiza la página e inténtalo de nuevo.",
-    "query.limit": "Selecciona una página y un tamaño de lista válidos.",
-    "query.offset": "Revisa el formato de este campo.",
-  });
-  expect(fetcher).toHaveBeenCalledTimes(1);
-  expect(isClientSearchUnsupported()).toBe(false);
-});
-
-it("keeps pagination feedback on unfiltered browsing without attaching search errors", async () => {
+  { ...client, id: 9 },
+  { ...client, id: 9, partyId: 6 },
+])("rejects duplicate client identities in the selector", async duplicate => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
-    code: "VALIDATION_FAILED",
-    details: [
-      { field: "query.limit", code: "INVALID_TYPE" },
-      { field: "query.q", code: "REQUIRED" },
-    ],
-  }, { status: 400 })));
-  const error = await listClients(1, signal()).catch((failure: unknown) => failure);
-  expect(error).toBeInstanceOf(ClientFailure);
-  expect((error as ClientFailure).fields).toEqual({ "query.limit": "Revisa el tipo de dato de este campo." });
+    ...selectorPage(), items: [client, duplicate], total: 2,
+  })));
+  await expect(listClientsForSelector(1, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
 });
 
-it("does not retry a failed legacy fallback or a request without q", async () => {
-  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(legacyFailure())
-    .mockResolvedValueOnce(legacyFailure()).mockResolvedValueOnce(legacyFailure());
+it("translates selector session expiry once and respects navigation from its listener", async () => {
+  const caller = new AbortController();
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ code: "SESSION_REQUIRED" }, { status: 401 }))
+    .mockResolvedValueOnce(Response.json({ code: "SESSION_REQUIRED" }, { status: 401 }));
   vi.stubGlobal("fetch", fetcher);
-  await expect(listClients(1, signal())).rejects.toMatchObject({ status: 400, code: "VALIDATION_FAILED" });
-  expect(fetcher).toHaveBeenCalledTimes(1);
-  expect(isClientSearchUnsupported()).toBe(false);
-  await expect(listClients(1, signal(), "Aromos")).rejects.toMatchObject({ status: 400, code: "VALIDATION_FAILED" });
-  expect(fetcher).toHaveBeenCalledTimes(3);
-  expect(isClientSearchUnsupported()).toBe(true);
-});
-
-it("does not retry or cache the fallback when the search was cancelled", async () => {
-  const controller = new AbortController();
-  const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => {
-    controller.abort();
-    return legacyFailure();
-  });
-  vi.stubGlobal("fetch", fetcher);
-  await expect(listClients(1, controller.signal, "Aromos")).rejects.toMatchObject({ name: "AbortError" });
-  expect(fetcher).toHaveBeenCalledTimes(1);
-  expect(isClientSearchUnsupported()).toBe(false);
-});
-
-it.each(["unfiltered", "search", "fallback", "cached browse"] as const)("discards a successful %s page after cancellation", async mode => {
-  const controller = new AbortController();
-  const fetcher = vi.fn<typeof fetch>();
-  if (mode === "fallback" || mode === "cached browse") fetcher.mockResolvedValueOnce(legacyFailure());
-  if (mode === "cached browse") fetcher.mockResolvedValueOnce(Response.json(clientPage()));
-  fetcher.mockImplementationOnce(async () => {
-    controller.abort();
-    return Response.json(clientPage());
-  });
-  vi.stubGlobal("fetch", fetcher);
-  if (mode === "cached browse") await listClients(1, signal(), "Aromos");
-  const pending = mode === "unfiltered" ? listClients(1, controller.signal) : listClients(1, controller.signal, "Aromos");
-  await expect(pending).rejects.toMatchObject({ name: "AbortError" });
-  expect(fetcher).toHaveBeenCalledTimes(mode === "cached browse" ? 3 : mode === "fallback" ? 2 : 1);
-});
-
-it.each([undefined, "Aromos"])("skips client list transport for an already cancelled request with q=%j", async q => {
-  const controller = new AbortController();
-  controller.abort();
-  const fetcher = vi.fn<typeof fetch>();
-  vi.stubGlobal("fetch", fetcher);
-  await expect(listClients(1, controller.signal, q)).rejects.toMatchObject({ name: "AbortError" });
-  expect(fetcher).not.toHaveBeenCalled();
-});
-
-it("does not retry a client search after the network fails", async () => {
-  const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new TypeError("network down"));
-  vi.stubGlobal("fetch", fetcher);
-  await expect(listClients(1, signal(), "Aromos")).rejects.toMatchObject({ code: "NETWORK" });
-  expect(fetcher).toHaveBeenCalledTimes(1);
-  expect(isClientSearchUnsupported()).toBe(false);
-});
-
-it("requires exactly 200 on client selector lists", async () => {
-  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(clientPage(), { status: 201 }));
-  vi.stubGlobal("fetch", fetcher);
-  await expect(listClients(1, signal(), "Aromos")).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
-  expect(fetcher).toHaveBeenCalledTimes(1);
+  const listener = vi.fn();
+  window.addEventListener("omega:session-required", listener);
+  try {
+    const error = await listClientsForSelector(1, signal()).catch((failure: unknown) => failure);
+    expect(error).toMatchObject({ status: 401, code: "SESSION_REQUIRED" });
+    expect(listener).toHaveBeenCalledOnce();
+    listener.mockImplementationOnce(() => caller.abort());
+    await expect(listClientsForSelector(1, caller.signal)).rejects.toBeDefined();
+    expect(caller.signal.aborted).toBe(true);
+    expect(listener).toHaveBeenCalledTimes(2);
+  } finally {
+    window.removeEventListener("omega:session-required", listener);
+  }
 });

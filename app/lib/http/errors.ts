@@ -23,10 +23,6 @@ export class AppError extends Error {
   }
 }
 
-export function isTimeoutError(error: unknown) {
-  return typeof error === "object" && error !== null && "name" in error && error.name === "TimeoutError";
-}
-
 // An API adapter may map documented codes or legacy messages to curated Spanish.
 // Never return raw server text, stack traces, or unvalidated parameters here.
 export type ErrorTranslator = (body: unknown, status: number) => AppError | ErrorDetail | undefined;
@@ -42,4 +38,8 @@ export function responseError(response: Response, action: string, translated?: A
     recovery: "Verifica el estado del registro antes de reintentar. Si continúa, solicita ayuda.",
   };
   return new AppError(`HTTP_${response.status}`, action, detail, response.status, requestId);
+}
+
+export function isTimeoutError(error: unknown) {
+  return (error as { name?: unknown } | null)?.name === "TimeoutError";
 }

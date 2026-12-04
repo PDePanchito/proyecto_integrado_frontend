@@ -1,3 +1,4 @@
+import { captureInput } from "../../lib/http/response-data";
 import type { CreateJobInput, ReplaceJobAssignmentsInput, UpdateJobInput } from "./job";
 
 export const maxInt32 = 2_147_483_647;
@@ -47,9 +48,13 @@ function trimmedText(raw: unknown, field: string, max: number, errors: Validatio
 }
 
 function body(input: unknown, allowed: readonly string[], errors: ValidationIssues) {
-  if (!isRecord(input)) errors.body = input === undefined ? "REQUIRED" : "INVALID_TYPE";
-  else if (Object.keys(input).some(key => !allowed.includes(key))) errors.body = "UNEXPECTED_PARAMETER";
-  return isRecord(input) ? input : {};
+  if (!isRecord(input)) {
+    errors.body = input === undefined ? "REQUIRED" : "INVALID_TYPE";
+    return {};
+  }
+  const fields = captureInput(input, allowed);
+  if (!fields) errors.body = "UNEXPECTED_PARAMETER";
+  return fields ?? {};
 }
 
 function id(raw: unknown, field: string, errors: ValidationIssues): number {
@@ -69,14 +74,15 @@ function technicians(raw: unknown, supervisorId: number, errors: ValidationIssue
     errors.technicianIds = raw === undefined ? "REQUIRED" : "INVALID_TYPE";
     return [];
   }
-  if (raw.length > 100) {
+  const length: unknown = raw.length;
+  if (!isInt32(length, 0) || length > 100) {
     errors.technicianIds = "OUT_OF_RANGE";
     return [];
   }
   const seen = new Set<number>();
-  return Array.from(raw, (value: unknown, index) => {
+  return Array.from({ length }, (_, index) => {
     const field = `technicianIds.${index}`;
-    const accountId = id(value, field, errors);
+    const accountId = id(Object.hasOwn(raw, index) ? raw[index] : undefined, field, errors);
     if (seen.has(accountId)) errors[field] = "DUPLICATE";
     else if (accountId === supervisorId && accountId > 0) errors[field] = "OUT_OF_RANGE";
     if (accountId > 0) seen.add(accountId);
@@ -94,6 +100,7 @@ function checkDates({ startDate, endDate }: JobDates, errors: ValidationIssues) 
 export function validateCreateJob(input: unknown): ValidationResult<CreateJobInput> {
   const errors: ValidationIssues = {};
   const raw = body(input, [...metadataFields, "jobCode", "supervisorId", "technicianIds"], errors);
+  if (errors.body === "UNEXPECTED_PARAMETER") return { errors };
   const jobCode = trimmedText(raw.jobCode, "jobCode", Infinity, errors) ?? "";
   if (!errors.jobCode && !jobCodePattern.test(jobCode)) errors.jobCode = "INVALID_FORMAT";
   const supervisorId = id(raw.supervisorId, "supervisorId", errors);
@@ -115,6 +122,7 @@ export function validateCreateJob(input: unknown): ValidationResult<CreateJobInp
 export function validateUpdateJob(input: unknown, currentDates?: JobDates): ValidationResult<UpdateJobInput> {
   const errors: ValidationIssues = {};
   const raw = body(input, ["version", ...metadataFields], errors);
+  if (errors.body === "UNEXPECTED_PARAMETER") return { errors };
   const value: UpdateJobInput = { version: id(raw.version, "version", errors) };
   for (const field of ["name", "location"] as const) {
     if (raw[field] !== undefined) value[field] = trimmedText(raw[field], field, field === "name" ? 200 : 500, errors) ?? "";
@@ -139,6 +147,7 @@ export function validateUpdateJob(input: unknown, currentDates?: JobDates): Vali
 export function validateJobAssignments(input: unknown): ValidationResult<ReplaceJobAssignmentsInput> {
   const errors: ValidationIssues = {};
   const raw = body(input, ["version", "supervisorId", "technicianIds"], errors);
+  if (errors.body === "UNEXPECTED_PARAMETER") return { errors };
   const supervisorId = id(raw.supervisorId, "supervisorId", errors);
   return validationResult({
     version: id(raw.version, "version", errors), supervisorId,

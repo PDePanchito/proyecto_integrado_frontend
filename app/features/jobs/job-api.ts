@@ -1,8 +1,11 @@
 import { createHttpClient } from "../../lib/http/client";
 import { AppError, isTimeoutError } from "../../lib/http/errors";
-import type { CreateJobInput, JobReadRole, JobsApi, JobStatus, OperationalJobDetail, ReplaceJobAssignmentsInput, UpdateJobInput } from "./job";
-import { decodeAgendaItem, decodeAssignableAccount, decodeJobDetail, decodeJobPage, decodeJobSummary } from "./job-decoders";
-import { JobFailure, jobValidationFailure, translateJobError, type JobEndpoint, type JobOperation } from "./job-errors";
+import { utcInstant } from "../../lib/http/response-data";
+import type { AssignableAccountFilters, AssignmentRole, CreateJobInput, JobReadRole, JobsApi, JobStatus, OperationalJobDetail, ReplaceJobAssignmentsInput, UpdateJobInput } from "./job";
+import {
+  captureJobSnapshot, decodeAgendaItem, decodeAssignablePage, decodeJobDetail, decodeRegisterPage, decodeScheduledPage,
+} from "./job-decoders";
+import { JobFailure, jobValidationFailure, translateJobError, type JobEndpoint } from "./job-errors";
 import { jobPageSize, serializeJobQuery } from "./job-query";
 import {
   isInt32, metadataFields, normalizeIdempotencyKey, validateCreateJob, validateJobAssignments, validateUpdateJob, type ValidationResult,
@@ -20,49 +23,93 @@ function matchesMetadata(job: OperationalJobDetail, payload: Omit<UpdateJobInput
     (payload.endDate === undefined || job.endDate === payload.endDate);
 }
 
-function matchesTeam(job: OperationalJobDetail, supervisorId: number, technicianIds: readonly number[]) {
-  const ids = new Set(technicianIds);
-  return job.supervisor.id === supervisorId && job.technicians.length === ids.size &&
-    job.technicians.every(technician => ids.has(technician.id));
+function matchesTeam(supervisor: number, technicians: readonly number[], supervisorId: number, technicianIds: readonly number[]) {
+  const remaining = new Set(technicianIds);
+  return supervisor === supervisorId && technicians.length === technicianIds.length &&
+    technicians.every(id => remaining.delete(id));
 }
 
-function throwIfJobAborted(signal: AbortSignal) {
-  if (signal.aborted) throw new DOMException("Request cancelled", "AbortError");
+type JobSnapshot = ReturnType<typeof captureSnapshot>;
+
+function matchesWrite(job: OperationalJobDetail, current: JobSnapshot, changed: boolean) {
+  const createdAt = utcInstant(current.createdAt);
+  const previousWrite = utcInstant(current.updatedAt);
+  const updatedAt = utcInstant(job.updatedAt);
+  return job.version === current.version + Number(changed) &&
+    job.jobCode === current.jobCode && job.status === current.status && job.closedAt === current.closedAt &&
+    job.budget === current.budget && utcInstant(job.createdAt) === createdAt &&
+    (changed ? updatedAt >= createdAt && updatedAt >= previousWrite : updatedAt === previousWrite);
 }
 
-function decodeUpdatedJob(body: unknown, id: number, submittedVersion: number) {
-  const job = decodeJobDetail(body, "management", id, "en_proceso");
-  // D3 PATCH, assignments and versions increments effective writes once and preserves the version of no-ops.
-  if (job.version !== submittedVersion && job.version !== submittedVersion + 1) throw new Error("Invalid job update version");
-  return job;
+// This stays with the lookup filters when a caller composes the request signal.
+const recoveryContext = Symbol("duplicate job recovery");
+type Recovery = { failure?: AppError };
+
+function writeNotSent() {
+  return new JobFailure("WRITE_NOT_SENT", undefined, {
+    message: "No se envió la solicitud. Puedes volver a intentarlo.", fields: {}, recovery: "retry",
+  });
+}
+
+function throwIfJobAborted(signal: AbortSignal, unsentWrite = false) {
+  if (!signal.aborted) return;
+  if (unsentWrite) throw writeNotSent();
+  if (isTimeoutError(signal.reason)) throw signal.reason;
+  throw new DOMException("Request cancelled", "AbortError");
+}
+
+function invalidSnapshot(): never {
+  throw new JobFailure("INVALID_JOB_SNAPSHOT", undefined, {
+    message: "Los datos de la obra no coinciden con la solicitud. Vuelve a cargar el detalle antes de guardar.",
+    fields: {}, recovery: "refresh-and-review",
+  });
+}
+
+function captureSnapshot(current: OperationalJobDetail, id: number) {
+  try {
+    return captureJobSnapshot(current, id);
+  } catch {
+    invalidSnapshot();
+  }
+}
+
+function receivedClientError(error: unknown): error is AppError {
+  if (!(error instanceof AppError)) return false;
+  const status = error.status;
+  return status !== undefined && status >= 400 && status < 500;
 }
 
 export function createJobsApi(options: Options = {}): JobsApi {
-  async function execute<T>(signal: AbortSignal, run: () => Promise<T>): Promise<T> {
-    throwIfJobAborted(signal);
+  async function execute<T>(signal: AbortSignal, run: () => Promise<T>, write = false, recovery?: Recovery): Promise<T> {
+    throwIfJobAborted(signal, write);
+    let result: T;
     try {
-      return await run();
+      result = await run();
     } catch (error) {
-      if (error instanceof AppError && error.status === 401 && (!signal.aborted || isTimeoutError(signal.reason))) {
-        window.dispatchEvent(new Event("omega:session-required"));
+      const received = error !== signal.reason && receivedClientError(error);
+      if (!received || !isTimeoutError(signal.reason)) throwIfJobAborted(signal);
+      if (received) {
+        if (recovery) recovery.failure = error;
+        if (error.status === 401) window.dispatchEvent(new Event("omega:session-required"));
+        if (!isTimeoutError(signal.reason)) throwIfJobAborted(signal);
       }
       throw error;
     }
+    throwIfJobAborted(signal);
+    return result;
   }
 
-  async function send<T>(path: string, endpoint: JobEndpoint, signal: AbortSignal, decode: (body: unknown) => T,
+  function send<T>(path: string, endpoint: JobEndpoint, signal: AbortSignal, decode: (body: unknown) => T,
     method = "GET", payload?: JobPayload, key?: string, validateResponse?: (decoded: T, response: Response) => void) {
-    const technicianCount = payload && "technicianIds" in payload ? payload.technicianIds?.length : undefined;
+    const technicianIds = payload && "technicianIds" in payload ? payload.technicianIds : undefined;
     const request = createHttpClient({
       ...options,
       baseUrl: new URL("/api/", window.location.origin).href,
-      translateError: (body, status) => translateJobError(body, status, endpoint, technicianCount),
+      translateError: (body, status) => translateJobError(body, status, endpoint, technicianIds),
     });
-    const pending = request(path, {
+    const init = {
       action: "completar la solicitud de obras",
-      method, signal, credentials: "same-origin", cache: "no-store", preserveClientErrorStatus: true,
-      preserveUnauthorizedOnCallerTimeout: true,
-      validateResponse,
+      method, signal, credentials: "same-origin", cache: "no-store",
       ...(payload && {
         headers: {
           "Content-Type": "application/json", "X-Omega-Request": "1",
@@ -70,27 +117,16 @@ export function createJobsApi(options: Options = {}): JobsApi {
         },
         body: JSON.stringify(payload),
       }),
-      decode: (body, status) => {
+      decode: (body: unknown, status: number) => {
         if (status !== (method === "POST" ? 201 : 200)) throw new Error("Invalid jobs response status");
         return decode(body);
       },
-    });
-    try {
-      const result = await pending;
-      if (!signal.aborted) return result;
-    } catch (error) {
-      if (!signal.aborted || (isTimeoutError(signal.reason) && error instanceof AppError && error.status === 401)) {
-        throw error;
-      }
-    }
-    const reason: unknown = signal.reason;
-    // D3 Concurrency and idempotency requires reconciliation when a dispatched write times out.
-    if (method !== "GET" && isTimeoutError(reason)) throw reason;
-    throw new DOMException("Request cancelled", "AbortError");
+    } as const;
+    return request(path, init, { preserveClientErrors: true, validateResponse });
   }
 
-  function validated<T>(result: ValidationResult<T>, operation: JobOperation): T {
-    if (result.errors) throw jobValidationFailure(result.errors, operation);
+  function validated<T>(result: ValidationResult<T>, endpoint: JobEndpoint): T {
+    if (result.errors) throw jobValidationFailure(result.errors, endpoint);
     return result.value;
   }
 
@@ -102,12 +138,14 @@ export function createJobsApi(options: Options = {}): JobsApi {
   }
 
   return {
-    listJobs: (filters, role, signal) => execute(signal, () => {
-      const requested = { ...filters };
-      const query = validated(serializeJobQuery("jobs", requested), "query");
-      return send(`jobs?${query.params}`, "jobs", signal,
-        body => decodeJobPage(body, query, item => decodeJobSummary(item, role, requested.status)));
-    }),
+    listJobs: (filters, role, signal) => {
+      const recovery = (filters as typeof filters & { [recoveryContext]?: Recovery })?.[recoveryContext];
+      return execute(signal, () => {
+        const query = validated(serializeJobQuery("jobs", filters), "jobs");
+        return send(`jobs?${query.params}`, "jobs", signal,
+          body => decodeRegisterPage(body, query, query.filters, role));
+      }, false, recovery);
+    },
     getJob: (id, role, signal) => execute(signal,
       () => send(jobPath(id), "read", signal, body => decodeJobDetail(body, role, id))),
     createJob: (input, idempotencyKey, signal) => execute(signal, () => {
@@ -117,60 +155,56 @@ export function createJobsApi(options: Options = {}): JobsApi {
         body => decodeJobDetail(body, "management", undefined, "en_proceso"), "POST", payload, key, (job, response) => {
           if (job.jobCode !== payload.jobCode || job.version !== 1 ||
               !matchesMetadata(job, { ...payload, description: payload.description ?? null }) ||
-              !matchesTeam(job, payload.supervisorId, payload.technicianIds ?? []) ||
+              !matchesTeam(job.supervisor.id, job.technicians.map(technician => technician.id), payload.supervisorId, payload.technicianIds ?? []) ||
               response.headers.get("Location") !== `/api/jobs/${job.id}`) {
             throw new Error("Invalid job creation receipt");
           }
         });
-    }),
+    }, true),
     updateJob: (id, input, signal, current) => execute(signal, () => {
       const path = jobPath(id);
-      const payload = validated(validateUpdateJob(input, current), "update");
+      const snapshot = captureSnapshot(current, id);
+      const payload = validated(validateUpdateJob(input, snapshot.metadata), "metadata");
       const { version, ...submitted } = payload;
-      const expected = { ...submitted };
-      let expectedVersion: number | undefined;
-      if (current) {
-        expected.startDate ??= current.startDate;
-        expected.endDate ??= current.endDate;
-        const stored = { ...current, clientId: current.client?.id };
-        const submittedFields = metadataFields.filter(field => submitted[field] !== undefined);
-        // D3 PATCH, assignments and versions increments effective writes once.
-        if (submittedFields.some(field => stored[field] !== undefined && stored[field] !== submitted[field])) {
-          expectedVersion = version + 1;
-        } else if (submittedFields.every(field => stored[field] !== undefined)) {
-          expectedVersion = version;
-        }
-      }
+      if (snapshot.version !== version) invalidSnapshot();
+      const stored = snapshot.metadata;
+      const expected = { ...stored, ...submitted };
+      const changed = metadataFields.some(field => expected[field] !== stored[field]);
       return send(path, "metadata", signal, body => {
-        const job = decodeUpdatedJob(body, id, version);
-        if (!matchesMetadata(job, expected) || (expectedVersion !== undefined && job.version !== expectedVersion)) {
+        const job = decodeJobDetail(body, "management", id, "en_proceso");
+        // The detail decoder verifies assignment roles. Linked display data can change independently.
+        if (!matchesWrite(job, snapshot, changed) || !matchesMetadata(job, expected) ||
+            !matchesTeam(job.supervisor.id, job.technicians.map(technician => technician.id), snapshot.supervisorId, snapshot.technicianIds)) {
           throw new Error("Invalid job metadata update");
         }
         return job;
       }, "PATCH", payload);
-    }),
-    replaceAssignments: (id, input, signal) => execute(signal, () => {
+    }, true),
+    replaceAssignments: (id, input, signal, current) => execute(signal, () => {
       const path = `${jobPath(id)}/assignments`;
-      const payload = validated(validateJobAssignments(input), "update");
+      const snapshot = captureSnapshot(current, id);
+      const payload = validated(validateJobAssignments(input), "assignments");
+      if (snapshot.version !== payload.version) invalidSnapshot();
+      const changed = !matchesTeam(snapshot.supervisorId, snapshot.technicianIds, payload.supervisorId, payload.technicianIds);
+      const expected = snapshot.metadata;
       return send(path, "assignments", signal, body => {
-        const job = decodeUpdatedJob(body, id, payload.version);
-        if (!matchesTeam(job, payload.supervisorId, payload.technicianIds)) {
+        const job = decodeJobDetail(body, "management", id, "en_proceso");
+        if (!matchesWrite(job, snapshot, changed) || !matchesMetadata(job, expected) ||
+            !matchesTeam(job.supervisor.id, job.technicians.map(technician => technician.id), payload.supervisorId, payload.technicianIds)) {
           throw new Error("Invalid job assignment replacement");
         }
         return job;
       }, "PUT", payload);
-    }),
-    listAssignableAccounts: (filters, signal) => execute(signal, () => {
-      const requested = { ...filters };
-      const query = validated(serializeJobQuery("accounts", requested), "query");
+    }, true),
+    listAssignableAccounts: <R extends AssignmentRole>(filters: AssignableAccountFilters<R>, signal: AbortSignal) => execute(signal, () => {
+      const query = validated(serializeJobQuery("accounts", filters), "accounts");
       return send(`jobs/assignable-accounts?${query.params}`, "accounts", signal,
-        body => decodeJobPage(body, query, item => decodeAssignableAccount(item, requested.role)));
+        body => decodeAssignablePage(body, query, query.filters.role as R));
     }),
     listAgenda: (filters, signal) => execute(signal, () => {
-      const requested = { ...filters };
-      const query = validated(serializeJobQuery("agenda", requested), "query");
+      const query = validated(serializeJobQuery("agenda", filters), "agenda");
       return send(`agenda?${query.params}`, "agenda", signal,
-        body => decodeJobPage(body, query, item => decodeAgendaItem(item, requested.status)));
+        body => decodeScheduledPage(body, query, query.filters, item => decodeAgendaItem(item, query.filters.status)));
     }),
   };
 }
@@ -181,17 +215,61 @@ export async function findJobByCode<R extends JobReadRole>(
   api: Pick<JobsApi, "listJobs">, code: string, role: R, signal: AbortSignal,
 ) {
   const jobCode = code.trim();
-  // D3 Agenda and form lookups requires explicit status even for the Concurrency and idempotency recovery query.
-  for (const status of recoveryStatuses) {
-    let offset = 0;
-    do {
-      throwIfJobAborted(signal);
-      const page = await api.listJobs({ status, q: jobCode, limit: jobPageSize, offset }, role, signal);
-      throwIfJobAborted(signal);
-      const match = page.items.find(job => job.jobCode === jobCode);
-      if (match) return match;
-      offset += page.limit;
-      if (offset >= page.total) break;
-    } while (isInt32(offset, 0));
+  throwIfJobAborted(signal);
+  const searchSignal = AbortSignal.any([signal]);
+  const recovery: Recovery = {};
+  let deadline: ReturnType<typeof setTimeout> | undefined;
+  let onAbort!: () => void;
+  const interruption = new Promise<never>((_resolve, reject) => {
+    onAbort = () => {
+      const cancel = () => {
+        if (isTimeoutError(signal.reason) && recovery.failure) {
+          reject(recovery.failure);
+          return;
+        }
+        try { throwIfJobAborted(signal); }
+        catch (error) { reject(error); }
+      };
+      // Let the transport settle a received response, independently of the adapter's forwarding latency.
+      // An adapter that never settles still loses the race on the next timer turn.
+      if (isTimeoutError(signal.reason)) deadline = setTimeout(cancel, 0);
+      else cancel();
+    };
+    searchSignal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    const match = await Promise.race([interruption, search()]);
+    throwIfJobAborted(signal);
+    return match;
+  } catch (error) {
+    if (!isTimeoutError(signal.reason) || !receivedClientError(error)) throwIfJobAborted(signal);
+    throw error;
+  } finally {
+    clearTimeout(deadline);
+    searchSignal.removeEventListener("abort", onAbort);
+  }
+
+  async function search() {
+    for (const status of recoveryStatuses) {
+      let offset = 0;
+      do {
+        throwIfJobAborted(signal);
+        const filters = { status, q: jobCode, limit: jobPageSize, offset };
+        recovery.failure = undefined;
+        const requestFilters = { ...filters, [recoveryContext]: recovery };
+        const result = await api.listJobs(requestFilters, role, searchSignal);
+        throwIfJobAborted(signal);
+        let page;
+        try {
+          page = decodeRegisterPage(result, filters, filters, role);
+        } catch {
+          throw new AppError("INVALID_RESPONSE", "buscar la obra", "La página de obras no tiene el formato esperado.");
+        }
+        const job = page.items.find(item => item.jobCode === jobCode);
+        if (job) return job;
+        offset += jobPageSize;
+        if (offset >= page.total) break;
+      } while (isInt32(offset, 0));
+    }
   }
 }

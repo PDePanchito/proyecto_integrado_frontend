@@ -1,5 +1,5 @@
-import { AppError } from "../../lib/http/errors";
-import { isRecord, type ValidationCode, type ValidationIssues } from "./job-validation";
+import { AppError, isTimeoutError } from "../../lib/http/errors";
+import { isInt32, isRecord, type ValidationCode, type ValidationIssues } from "./job-validation";
 
 export type JobOperation = "query" | "read" | "create" | "update";
 export type JobRecovery =
@@ -56,10 +56,19 @@ const validationFields: Record<JobEndpoint, Record<string, readonly ValidationCo
   assignments: { ...mutationBody, ...team, technicianIds: requiredId, version: requiredId },
 };
 
-function acceptsDetail(endpoint: JobEndpoint, field: string, code: ValidationCode, technicianCount: number) {
+function acceptsDetail(endpoint: JobEndpoint, field: string, code: ValidationCode, technicianIds: readonly number[]) {
   const slot = technicianPath.exec(field);
   if (slot && (endpoint === "create" || endpoint === "assignments")) {
-    return Number(slot[1]) < technicianCount && (code === "INVALID_TYPE" || code === "OUT_OF_RANGE" || code === "DUPLICATE");
+    const index = Number(slot[1]);
+    if (index >= technicianIds.length || !Object.hasOwn(technicianIds, index)) return false;
+    if (code === "INVALID_TYPE" || code === "OUT_OF_RANGE") return true;
+    if (code !== "DUPLICATE") return false;
+    const id = technicianIds[index];
+    if (!isInt32(id)) return false;
+    for (let prior = 0; prior < index; prior++) {
+      if (Object.hasOwn(technicianIds, prior) && technicianIds[prior] === id) return true;
+    }
+    return false;
   }
   const fields = validationFields[endpoint];
   return Object.hasOwn(fields, field) && fields[field].includes(code);
@@ -137,57 +146,65 @@ function requestFeedback(message: string, operation: JobOperation): JobFeedback 
   return { message, fields: {}, recovery: "retry" };
 }
 
-export function jobValidationFailure(issues: ValidationIssues, operation: JobOperation): JobFailure {
+export function jobValidationFailure(issues: ValidationIssues, endpoint: JobEndpoint): JobFailure {
   const fields = Object.fromEntries(Object.entries(issues).map(([field, code]) => [field, fieldMessage(field, code)]));
   // D3 rejects a version-only PATCH locally, before any request is sent.
-  if (operation === "update" && issues.body === "REQUIRED" && Object.keys(issues).length === 1) {
+  if (endpoint === "metadata" && issues.body === "REQUIRED") {
     fields.body = "Indica al menos un campo para actualizar.";
   }
-  const message = operation === "query" ? "Revisa los filtros indicados." : "Revisa los campos indicados antes de guardar.";
+  const message = operations[endpoint] === "query" ? "Revisa los filtros indicados." : "Revisa los campos indicados antes de guardar.";
   return new JobFailure("VALIDATION_FAILED", 400, { message, fields, recovery: "correct-input" });
 }
 
-export function translateJobError(body: unknown, status: number, endpoint: JobEndpoint, technicianCount = 0): JobFailure | undefined {
-  if (!isRecord(body) || typeof body.code !== "string") return;
+export function translateJobError(body: unknown, status: number, endpoint: JobEndpoint, technicianIds: readonly number[] = []): JobFailure | undefined {
+  if (!isRecord(body)) return;
+  const errorCode = body.code;
+  if (typeof errorCode !== "string") return;
   const operation = operations[endpoint];
-  if (status === 400 && body.code === "VALIDATION_FAILED") {
+  if (status === 400 && errorCode === "VALIDATION_FAILED") {
     const issues: ValidationIssues = {};
-    if (Array.isArray(body.details)) for (const detail of body.details) {
-      if (!isRecord(detail) || typeof detail.field !== "string" || typeof detail.code !== "string") continue;
-      const code = detail.code as ValidationCode;
-      if (acceptsDetail(endpoint, detail.field, code, technicianCount)) issues[detail.field] = code;
+    const details: unknown[] = Array.isArray(body.details) ? body.details : [];
+    for (const detail of details) {
+      if (!isRecord(detail)) continue;
+      const { field, code } = detail;
+      if (typeof field === "string" && acceptsDetail(endpoint, field, code as ValidationCode, technicianIds)) issues[field] = code as ValidationCode;
     }
-    return jobValidationFailure(issues, operation);
+    return jobValidationFailure(issues, endpoint);
   }
-  const failure = Object.hasOwn(failures, body.code) ? failures[body.code] : undefined;
+  const failure = Object.hasOwn(failures, errorCode) ? failures[errorCode] : undefined;
   if (failure?.status === status && (!failure.endpoints || failure.endpoints.includes(endpoint))) {
     const { message, field, recovery } = failure;
-    if (body.code === "INTERNAL_ERROR") return new JobFailure(body.code, status, requestFeedback(message, operation));
-    return new JobFailure(body.code, status, { message, fields: field ? { [field]: message } : {}, recovery });
+    if (errorCode === "INTERNAL_ERROR") return new JobFailure(errorCode, status, requestFeedback(message, operation));
+    return new JobFailure(errorCode, status, { message, fields: field ? { [field]: message } : {}, recovery });
   }
 }
 
 export function jobError(error: unknown, operation: JobOperation): JobFeedback {
-  if (error instanceof JobFailure) return error.feedback;
-  if (isRecord(error) && error.name === "AbortError") return { message: "", fields: {}, recovery: "cancelled" };
-
   const genericMessage = "No pudimos completar la solicitud. Inténtalo de nuevo.";
   const connectionMessage = "No pudimos conectar con Omega. Revisa tu conexión y vuelve a intentarlo.";
-  if (isRecord(error) && error.name === "TimeoutError") return requestFeedback(connectionMessage, operation);
+  if (error instanceof JobFailure) return error.feedback;
+  if ((error as { name?: unknown } | null)?.name === "AbortError") return { message: "", fields: {}, recovery: "cancelled" };
+  if (isTimeoutError(error)) {
+    const message = operation === "read" || operation === "query"
+      ? "Omega tardó demasiado en responder. Vuelve a intentarlo."
+      : connectionMessage;
+    return requestFeedback(message, operation);
+  }
   if (error instanceof AppError) {
-    if (error.status === 401) {
+    const { status, code } = error;
+    if (status === 401) {
       return { message: failures.SESSION_REQUIRED.message, fields: {}, recovery: "sign-in" };
     }
-    if ((error.status === undefined && (error.code === "NETWORK" || error.code === "TIMEOUT")) || error.status === 504) {
+    if ((status === undefined && (code === "NETWORK" || code === "TIMEOUT")) || status === 504) {
       return requestFeedback(connectionMessage, operation);
     }
-    if (error.status === undefined && error.code === "INVALID_RESPONSE") {
+    if (status === undefined && code === "INVALID_RESPONSE") {
       return requestFeedback("La respuesta de Omega no tiene el formato esperado.", operation);
     }
-    if (error.status === 502 || error.status === 503) {
+    if (status === 502 || status === 503) {
       return requestFeedback(failures.INTERNAL_ERROR.message, operation);
     }
-    if (error.status !== undefined && error.status >= 400 && error.status < 500) {
+    if (status !== undefined && status >= 400 && status < 500) {
       return { message: genericMessage, fields: {}, recovery: "retry" };
     }
   }

@@ -79,47 +79,62 @@ describe("HTTP boundary", () => {
     controller.abort();
     await cancelled;
   });
+});
 
-  it.each([
-    [401, {}, { code: "TIMEOUT" }],
-    [409, {}, { code: "TIMEOUT" }],
-    [401, { preserveUnauthorizedStatus: false }, { code: "TIMEOUT" }],
-    [401, { preserveUnauthorizedStatus: true }, { code: "HTTP_401", status: 401, requestId: "req-401" }],
-    [409, { preserveUnauthorizedStatus: true }, { code: "TIMEOUT" }],
-  ] as const)("handles a stalled HTTP %s body with request options %j", async (status, requestOptions, expected) => {
-    vi.useFakeTimers();
-    const response = new Response(null, { status, headers: { "x-request-id": "req-401" } });
-    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
-      vi.spyOn(response, "json").mockImplementation(() => new Promise((_resolve, reject) => {
-        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
-      }));
-      return response;
-    });
-    const request = createHttpClient({ baseUrl, fetcher, timeoutMs: 100 });
-    const result = request("jobs", { ...options, ...requestOptions }).catch((error: unknown) => error);
-    await vi.advanceTimersByTimeAsync(100);
-    expect(await result).toMatchObject(expected);
-  });
+it("normalizes an API base without a trailing slash", async () => {
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ ok: true }));
+  const request = createHttpClient({ baseUrl: "https://api.example.test/v1", fetcher });
+  await expect(request("jobs", options)).resolves.toEqual({ ok: true });
+  expect(fetcher.mock.calls[0][0]).toEqual(new URL("https://api.example.test/v1/jobs"));
+});
 
-  it.each([
-    ["default options", {}, "deadline"],
-    ["legacy unauthorized preservation", { preserveUnauthorizedStatus: true }, "deadline"],
-    ["caller deadline preservation", { preserveUnauthorizedOnCallerTimeout: true }, "deadline"],
-    ["caller deadline preservation", { preserveUnauthorizedOnCallerTimeout: true }, "navigation"],
-  ] as const)("handles %s (%j) when %s interrupts a pending 401 body", async (_label, requestOptions, interruption) => {
-    const controller = new AbortController();
-    const reason = interruption === "deadline" ? new DOMException("Deadline reached", "TimeoutError") : "navigation";
-    const response = new Response(null, { status: 401 });
-    vi.spyOn(response, "json").mockImplementation(() => new Promise((_resolve, reject) => {
-      controller.abort(reason);
-      reject(reason);
-    }));
-    const { request } = setup(response);
-    const result = request("jobs", { ...options, ...requestOptions, signal: controller.signal });
-    if (interruption === "deadline" && "preserveUnauthorizedOnCallerTimeout" in requestOptions) {
-      await expect(result).rejects.toMatchObject({ status: 401 });
-    } else {
-      await expect(result).rejects.toBe(reason);
-    }
+it.each(["ftp://api.example.test/v1/", "https://user@api.example.test/v1/", "https://:pass@api.example.test/v1/"])(
+  "rejects an unsupported API base %s before fetch", baseUrl => {
+    const fetcher = vi.fn<typeof fetch>();
+    expect(() => createHttpClient({ baseUrl, fetcher })).toThrow("HTTP(S) URL without credentials");
+    expect(fetcher).not.toHaveBeenCalled();
+  },
+);
+
+it("keeps the legacy AbortError fallback for a null cancellation reason", async () => {
+  const fetcher = vi.fn<typeof fetch>().mockRejectedValue(null);
+  const request = createHttpClient({ baseUrl, fetcher });
+  await expect(request("jobs", { ...options, signal: AbortSignal.abort(null) })).rejects.toMatchObject({ name: "AbortError" });
+});
+
+it("supports an opt-in deadline without a caller signal", async () => {
+  const { request } = setup(Response.json({ ok: true }));
+  await expect(request("jobs", options, { preserveClientErrors: true })).resolves.toEqual({ ok: true });
+});
+
+it("releases the body when cancellation lands between headers and body consumption", async () => {
+  const caller = new AbortController();
+  const reason = new DOMException("Navigation", "AbortError");
+  const cancel = vi.fn();
+  const stream = new ReadableStream({ cancel });
+  const response = new Response(stream);
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(() => {
+    queueMicrotask(() => caller.abort(reason));
+    return Promise.resolve(response);
   });
+  const request = createHttpClient({ baseUrl, fetcher });
+  await expect(request("jobs", { ...options, signal: caller.signal }, { preserveClientErrors: true }))
+    .rejects.toBe(reason);
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(reason);
+  expect(stream.locked).toBe(false);
+});
+
+it("cancels a native response body when a chunk contains invalid UTF-8", async () => {
+  const cancel = vi.fn();
+  const stream = new ReadableStream({
+    start(controller) { controller.enqueue(new Uint8Array([0xff])); },
+    cancel,
+  });
+  const { request } = setup(new Response(stream));
+  const decode = vi.fn();
+  await expect(request("jobs", { ...options, decode }, { preserveClientErrors: true }))
+    .rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  expect(decode).not.toHaveBeenCalled();
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(stream.locked).toBe(false);
 });

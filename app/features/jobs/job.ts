@@ -26,8 +26,6 @@ export type JobSummary<R extends JobReadRole = JobReadRole> =
   R extends "management" | "supervisor" ? SupervisedJobSummary : BasicJobSummary;
 
 type JobDetailFields = JobRecord & { description: string | null; closedAt: string | null; createdAt: string; updatedAt: string };
-// Pass the current detail to verify the version for edits to non-date fields.
-type JobUpdateSnapshot = JobDates & Partial<Pick<JobDetailFields, "name" | "description" | "location" | "client">>;
 export type BasicJobDetail = JobDetailFields & { supervisor?: never; technicians?: never };
 export type OperationalJobDetail = JobDetailFields & { supervisor: JobAssignment<"supervisor">; technicians: JobAssignment<"technician">[] };
 export type JobDetail<R extends JobReadRole = JobReadRole> = R extends "finance" | "reader" ? BasicJobDetail : OperationalJobDetail;
@@ -44,8 +42,8 @@ export interface JobsApi {
   listJobs<R extends JobReadRole>(filters: JobFilters, role: R, signal: AbortSignal): Promise<JobPage<JobSummary<R>>>;
   getJob<R extends JobReadRole>(id: JobId, role: R, signal: AbortSignal): Promise<JobDetail<R>>;
   createJob(input: CreateJobInput, idempotencyKey: string, signal: AbortSignal): Promise<OperationalJobDetail>;
-  updateJob(id: JobId, input: UpdateJobInput, signal: AbortSignal, current?: JobUpdateSnapshot): Promise<OperationalJobDetail>;
-  replaceAssignments(id: JobId, input: ReplaceJobAssignmentsInput, signal: AbortSignal): Promise<OperationalJobDetail>;
+  updateJob(id: JobId, input: UpdateJobInput, signal: AbortSignal, current: OperationalJobDetail): Promise<OperationalJobDetail>;
+  replaceAssignments(id: JobId, input: ReplaceJobAssignmentsInput, signal: AbortSignal, current: OperationalJobDetail): Promise<OperationalJobDetail>;
   listAssignableAccounts<R extends AssignmentRole>(filters: AssignableAccountFilters<R>, signal: AbortSignal): Promise<JobPage<AssignableAccount<R>>>;
   listAgenda(filters: AgendaFilters, signal: AbortSignal): Promise<JobPage<AgendaItem>>;
 }

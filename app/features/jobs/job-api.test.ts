@@ -1,7 +1,9 @@
-import { expect, it, vi } from "vitest";
-import type { CreateJobInput, JobFilters, JobsApi } from "./job";
+import { AppError } from "../../lib/http/errors";
+import { expect, expectTypeOf, it, vi } from "vitest";
+import type { BasicJobDetail, BasicJobSummary, CreateJobInput, JobFilters, JobPage, JobsApi, OperationalJobDetail, ReplaceJobAssignmentsInput, SupervisedJobSummary, UpdateJobInput } from "./job";
 import { createJobsApi, findJobByCode } from "./job-api";
-import { jobError } from "./job-errors";
+import * as jobDecoders from "./job-decoders";
+import { JobFailure, jobError } from "./job-errors";
 
 const createInput: CreateJobInput = {
   jobCode: "OBR-001", name: "Instalación", location: "Chillán", clientId: 41,
@@ -15,15 +17,16 @@ const agendaItem = {
 } as const;
 const basicSummary = { ...agendaItem, budget: null, version: 1 };
 const supervisor = { id: 51, displayName: "Supervisora Demo" };
-const technician = { id: 61, displayName: "Técnica Demo", role: "technician", isActive: true };
+const technician = { id: 61, displayName: "Técnica Demo", role: "technician", isActive: true } as const;
 const summary = { ...basicSummary, supervisor };
 const basicDetail = {
   ...basicSummary, description: null, closedAt: null,
   createdAt: "2026-11-23T12:00:00.000Z", updatedAt: "2026-11-23T12:00:00.000Z",
 };
-const detail = {
+const detail: OperationalJobDetail = {
   ...basicDetail, supervisor: { ...supervisor, role: "supervisor", isActive: true }, technicians: [technician],
 };
+const versionSevenDetail = { ...detail, version: 7 };
 const page = (items: unknown[], total = items.length, limit = 20, offset = 0) => ({ items, total, limit, offset });
 const signal = () => new AbortController().signal;
 const creationReceipt = (body: unknown = detail, location = "/api/jobs/31") =>
@@ -37,12 +40,13 @@ function setup(...responses: Response[]) {
 
 it("sends the seven documented requests with exact paths, headers and JSON fields", async () => {
   const account = { ...supervisor, role: "supervisor" };
+  const searchedSummary = { ...summary, name: "Instalación OBR_%001" };
   const patch = { version: 1, description: null, name: "Obra norte" };
   const assignments = { version: 2, supervisorId: 51, technicianIds: [] };
   const patched = { ...detail, name: patch.name, version: 2 };
   const reassigned = { ...patched, technicians: [], version: 3 };
   const { api, fetcher } = setup(
-    Response.json(page([summary], 2, 1, 1)), Response.json(detail),
+    Response.json(page([searchedSummary], 2, 1, 1)), Response.json(detail),
     creationReceipt(),
     Response.json(patched), Response.json(reassigned), Response.json(page([account])),
     Response.json(page([{ ...agendaItem, status: "finalizada" }])),
@@ -51,11 +55,11 @@ it("sends the seven documented requests with exact paths, headers and JSON field
   await expect(api.listJobs({
     status: "en_proceso", clientId: 41, q: "  OBR_%  ", supervisorId: 51, technicianId: 61,
     from: "2026-11-23", to: "2026-12-04", limit: 1, offset: 1,
-  }, "management", requestSignal)).resolves.toEqual(page([summary], 2, 1, 1));
+  }, "management", requestSignal)).resolves.toEqual(page([searchedSummary], 2, 1, 1));
   await expect(api.getJob(31, "technician", requestSignal)).resolves.toEqual(detail);
   await expect(api.createJob({ ...createInput, jobCode: " OBR-001 ", name: " Instalación " }, key, requestSignal)).resolves.toEqual(detail);
-  await expect(api.updateJob(31, { ...patch, description: " " }, requestSignal)).resolves.toEqual(patched);
-  await expect(api.replaceAssignments(31, assignments, requestSignal)).resolves.toEqual(reassigned);
+  await expect(api.updateJob(31, { ...patch, description: " " }, requestSignal, detail)).resolves.toEqual(patched);
+  await expect(api.replaceAssignments(31, assignments, requestSignal, patched)).resolves.toEqual(reassigned);
   await expect(api.listAssignableAccounts({ role: "supervisor", q: "Demo" }, requestSignal)).resolves.toEqual(page([account]));
   await expect(api.listAgenda({ status: "finalizada", accountId: 61, from: "2026-11-23" }, requestSignal))
     .resolves.toEqual(page([{ ...agendaItem, status: "finalizada" }]));
@@ -138,32 +142,76 @@ it.each([
 ] as const)("requires update reconciliation when PATCH returns the old %s", async (_field, patch) => {
   for (const version of [7, 8]) {
     const { api } = setup(Response.json({ ...detail, version }));
-    const error = await api.updateJob(31, { version: 7, ...patch }, signal(), detail).catch((failure: unknown) => failure);
+    const error = await api.updateJob(31, { version: 7, ...patch }, signal(), versionSevenDetail).catch((failure: unknown) => failure);
     expect(error).toMatchObject({ code: "INVALID_RESPONSE" });
     expect(jobError(error, "update").recovery).toBe("refresh-and-review");
   }
 });
 
 it("accepts a normalized PATCH receipt with an omitted description retained", async () => {
-  const updated = { ...detail, version: 8, name: "Otra obra", description: "Descripción previa" };
+  const current = { ...versionSevenDetail, description: "Descripción previa" };
+  const updated = { ...current, version: 8, name: "Otra obra" };
   const { api } = setup(Response.json(updated));
-  await expect(api.updateJob(31, { version: 7, name: " Otra obra " }, signal())).resolves.toEqual(updated);
+  await expect(api.updateJob(31, { version: 7, name: " Otra obra " }, signal(), current)).resolves.toEqual(updated);
+});
+
+it("requires the full current detail at the type boundary for any PATCH", () => {
+  expectTypeOf<Parameters<JobsApi["updateJob"]>>()
+    .toEqualTypeOf<[number, UpdateJobInput, AbortSignal, OperationalJobDetail]>();
+});
+
+it.each([
+  ["client ID", { client: { ...detail.client, id: 42 } }],
+  ["description", { description: null }],
+  ["location", { location: "Talca" }],
+  ["start date", { startDate: "2026-11-24" }],
+  ["end date", { endDate: "2026-12-05" }],
+  ["job code", { jobCode: "OBR-002" }],
+  ["status", { status: "finalizada" }],
+  ["creation timestamp", { createdAt: "2026-11-22T12:00:00.000Z" }],
+  ["supervisor ID", { supervisor: { ...detail.supervisor, id: 52 } }],
+  ["technician ID", { technicians: [{ ...technician, id: 62 }] }],
+  ["team size", { technicians: [] }],
+] as const)("requires reconciliation when a name-only PATCH changes the stored %s", async (_field, changes) => {
+  const current = { ...versionSevenDetail, description: "Descripción previa" };
+  const patch = { version: current.version, name: "Otra obra" };
+  const receipt = { ...current, ...changes, name: patch.name, version: 8, updatedAt: "2026-11-23T12:05:00.000Z" };
+  const { api } = setup(Response.json(receipt));
+  const error = await api.updateJob(31, patch, signal(), current).catch((failure: unknown) => failure);
+  expect(error).toMatchObject({ code: "INVALID_RESPONSE" });
+  expect(jobError(error, "update").recovery).toBe("refresh-and-review");
+});
+
+it("requires reconciliation when a successful no-op PATCH changes the update timestamp", async () => {
+  const current = versionSevenDetail;
+  const { api } = setup(Response.json({ ...current, updatedAt: "2026-11-23T12:05:00.000Z" }));
+  const error = await api.updateJob(31, { version: current.version, name: current.name }, signal(), current)
+    .catch((failure: unknown) => failure);
+  expect(error).toMatchObject({ code: "INVALID_RESPONSE" });
+  expect(jobError(error, "update").recovery).toBe("refresh-and-review");
+});
+
+it("accepts the submitted client change with the next version and the new client's name", async () => {
+  const current = versionSevenDetail;
+  const updated = { ...current, version: 8, client: { id: 42, name: "Otro cliente" } };
+  const { api } = setup(Response.json(updated));
+  await expect(api.updateJob(31, { version: current.version, clientId: 42 }, signal(), current)).resolves.toEqual(updated);
 });
 
 it("requires a version increment for an effective date-only PATCH", async () => {
   const patch = { version: 7, startDate: "2026-11-24" };
   const updated = { ...detail, startDate: patch.startDate, version: 8 };
   const { api } = setup(Response.json(updated), Response.json({ ...updated, version: 7 }));
-  await expect(api.updateJob(31, patch, signal(), detail)).resolves.toEqual(updated);
-  await expect(api.updateJob(31, patch, signal(), detail)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.updateJob(31, patch, signal(), versionSevenDetail)).resolves.toEqual(updated);
+  await expect(api.updateJob(31, patch, signal(), versionSevenDetail)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
 });
 
 it("requires the current version for a date-only PATCH with no changes", async () => {
   const patch = { version: 7, endDate: detail.endDate };
   const current = { ...detail, version: 7 };
   const { api } = setup(Response.json(current), Response.json({ ...current, version: 8 }));
-  await expect(api.updateJob(31, patch, signal(), detail)).resolves.toEqual(current);
-  await expect(api.updateJob(31, patch, signal(), detail)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.updateJob(31, patch, signal(), versionSevenDetail)).resolves.toEqual(current);
+  await expect(api.updateJob(31, patch, signal(), versionSevenDetail)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
 });
 
 it.each([
@@ -171,7 +219,7 @@ it.each([
   ["start date", { endDate: "2026-12-05" }, { startDate: "2026-11-24" }],
 ] as const)("requires reconciliation when a date-only PATCH changes the unsubmitted %s", async (_field, dates, changed) => {
   const { api } = setup(Response.json({ ...detail, ...dates, ...changed, version: 8 }));
-  const error = await api.updateJob(31, { version: 7, ...dates }, signal(), detail).catch((failure: unknown) => failure);
+  const error = await api.updateJob(31, { version: 7, ...dates }, signal(), versionSevenDetail).catch((failure: unknown) => failure);
   expect(error).toMatchObject({ code: "INVALID_RESPONSE" });
   expect(jobError(error, "update").recovery).toBe("refresh-and-review");
 });
@@ -179,19 +227,17 @@ it.each([
 it.each([
   ["a stale version", {}, 7],
   ["a changed unsubmitted end date", { endDate: "2026-12-05" }, 8],
-] as const)("rejects a mixed PATCH receipt with %s when only the stored dates are supplied", async (_kind, changes, version) => {
+] as const)("rejects a mixed PATCH receipt with %s", async (_kind, changes, version) => {
   const patch = { version: 7, name: "Otra obra", startDate: "2026-11-24" };
-  const { startDate, endDate } = detail;
   const { api } = setup(Response.json({ ...detail, ...patch, ...changes, version }));
-  await expect(api.updateJob(31, patch, signal(), { startDate, endDate })).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.updateJob(31, patch, signal(), versionSevenDetail)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
 });
 
 it("accepts a mixed PATCH receipt with the next version and the merged date interval", async () => {
-  const { startDate, endDate } = detail;
   const patch = { version: 7, name: "Otra obra", startDate: "2026-11-24" };
   const updated = { ...detail, ...patch, version: 8 };
   const { api } = setup(Response.json(updated));
-  await expect(api.updateJob(31, patch, signal(), { startDate, endDate })).resolves.toEqual(updated);
+  await expect(api.updateJob(31, patch, signal(), versionSevenDetail)).resolves.toEqual(updated);
 });
 
 it.each([
@@ -218,8 +264,8 @@ it.each([
   ["PATCH", 1], ["PATCH", 9], ["PUT", 1], ["PUT", 9],
 ] as const)("requires update reconciliation for a %s receipt at version %s when submitted at 7", async (method, version) => {
   const { api } = setup(Response.json({ ...detail, version }));
-  const pending = method === "PATCH" ? api.updateJob(31, { version: 7, name: detail.name }, signal())
-    : api.replaceAssignments(31, { version: 7, supervisorId: 51, technicianIds: [61] }, signal());
+  const pending = method === "PATCH" ? api.updateJob(31, { version: 7, name: detail.name }, signal(), versionSevenDetail)
+    : api.replaceAssignments(31, { version: 7, supervisorId: 51, technicianIds: [61] }, signal(), versionSevenDetail);
   const error = await pending.catch((failure: unknown) => failure);
   expect(error).toMatchObject({ code: "INVALID_RESPONSE" });
   expect(jobError(error, "update").recovery).toBe("refresh-and-review");
@@ -232,7 +278,7 @@ it.each([
   ["technicians retained after clearing the team", { supervisorId: 51, technicianIds: [] }],
 ] as const)("requires assignment reconciliation for a receipt with %s", async (_kind, team) => {
   const { api } = setup(Response.json({ ...detail, version: 2 }));
-  const error = await api.replaceAssignments(31, { ...team, technicianIds: [...team.technicianIds], version: 1 }, signal())
+  const error = await api.replaceAssignments(31, { ...team, technicianIds: [...team.technicianIds], version: 1 }, signal(), detail)
     .catch((failure: unknown) => failure);
   expect(error).toMatchObject({ code: "INVALID_RESPONSE" });
   expect(jobError(error, "update").recovery).toBe("refresh-and-review");
@@ -241,8 +287,8 @@ it.each([
 it("accepts current-version no-op edits and matches assignment IDs independently of request order", async () => {
   const current = { ...detail, version: 7, technicians: [technician, { ...technician, id: 62 }] };
   const { api } = setup(Response.json(current), Response.json(current));
-  await expect(api.updateJob(31, { version: 7, name: current.name }, signal())).resolves.toEqual(current);
-  await expect(api.replaceAssignments(31, { version: 7, supervisorId: 51, technicianIds: [62, 61] }, signal())).resolves.toEqual(current);
+  await expect(api.updateJob(31, { version: 7, name: current.name }, signal(), current)).resolves.toEqual(current);
+  await expect(api.replaceAssignments(31, { version: 7, supervisorId: 51, technicianIds: [62, 61] }, signal(), current)).resolves.toEqual(current);
 });
 
 it("rejects protected mutation fields and missing status before transport", async () => {
@@ -251,7 +297,7 @@ it("rejects protected mutation fields and missing status before transport", asyn
   const assignments = { version: 1, supervisorId: 51, technicianIds: [], name: "Obra" };
   for (const request of [
     api.createJob(create, key, signal()),
-    api.replaceAssignments(31, assignments, signal()), api.listJobs({} as JobFilters, "reader", signal()),
+    api.replaceAssignments(31, assignments, signal(), detail), api.listJobs({} as JobFilters, "reader", signal()),
     api.listAgenda({} as JobFilters, signal()),
   ]) {
     await expect(request).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
@@ -261,7 +307,7 @@ it("rejects protected mutation fields and missing status before transport", asyn
 
 it.each([{ status: "finalizada" }, { jobCode: "NEW" }])("rejects a PATCH containing the forbidden field %j", async forbidden => {
   const { api, fetcher } = setup(Response.json(detail));
-  await expect(api.updateJob(31, { version: 1, name: "Obra", ...forbidden }, signal())).rejects.toMatchObject({
+  await expect(api.updateJob(31, { version: 1, name: "Obra", ...forbidden }, signal(), detail)).rejects.toMatchObject({
     code: "VALIDATION_FAILED", feedback: { fields: { body: "La solicitud contiene campos no permitidos. Actualiza la página." } },
   });
   expect(fetcher).not.toHaveBeenCalled();
@@ -270,10 +316,10 @@ it.each([{ status: "finalizada" }, { jobCode: "NEW" }])("rejects a PATCH contain
 it("keeps invalid local IDs distinct from a job missing on the server", async () => {
   const { api, fetcher } = setup(Response.json({ code: "NOT_FOUND" }, { status: 404 }));
   for (const request of [
-    api.getJob(0, "reader", signal()), api.updateJob(-1, { version: 1, name: "Obra" }, signal()),
-    api.replaceAssignments(2147483648, { version: 1, supervisorId: 51, technicianIds: [] }, signal()),
+    api.getJob(0, "reader", signal()), api.updateJob(-1, { version: 1, name: "Obra" }, signal(), detail),
+    api.replaceAssignments(2147483648, { version: 1, supervisorId: 51, technicianIds: [] }, signal(), detail),
   ]) {
-    await expect(request).rejects.toMatchObject({ code: "INVALID_JOB_ID", status: undefined });
+    await expect(request).rejects.toMatchObject({ code: "INVALID_JOB_ID", status: undefined, feedback: { recovery: "return-to-list" } });
   }
   expect(fetcher).not.toHaveBeenCalled();
   await expect(api.getJob(2147483647, "reader", signal())).rejects.toMatchObject({
@@ -326,20 +372,15 @@ it.each(["json", "empty", "unknown"])("dispatches session expiry on a 401 with a
 it.each(["timeout", "caller cancellation"])("handles a stalled 401 body after %s", async interruption => {
   vi.useFakeTimers();
   const controller = new AbortController();
-  const response = new Response(null, { status: 401 });
-  const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
-    vi.spyOn(response, "json").mockImplementation(() => new Promise((_resolve, reject) => {
-      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
-    }));
-    return response;
-  });
+  const response = new Response(new ReadableStream(), { status: 401 });
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response);
   const api = createJobsApi({ fetcher, timeoutMs: 100 });
   const listener = vi.fn();
   window.addEventListener("omega:session-required", listener);
   try {
     const result = api.getJob(31, "reader", controller.signal).catch((failure: unknown) => failure);
     await vi.advanceTimersByTimeAsync(0);
-    expect(response.json).toHaveBeenCalledOnce();
+    expect(response.body?.locked).toBe(true);
     if (interruption === "timeout") {
       await vi.advanceTimersByTimeAsync(100);
       expect(await result).toMatchObject({ status: 401 });
@@ -358,65 +399,199 @@ it.each(["timeout", "caller cancellation"])("handles a stalled 401 body after %s
 
 const protectedRequests = {
   createJob: (api, signal) => api.createJob(createInput, key, signal),
-  updateJob: (api, signal) => api.updateJob(31, { version: 7, name: "Obra norte" }, signal),
-  replaceAssignments: (api, signal) => api.replaceAssignments(31, { version: 7, supervisorId: 51, technicianIds: [] }, signal),
+  updateJob: (api, signal) => api.updateJob(31, { version: 7, name: "Obra norte" }, signal, versionSevenDetail),
+  replaceAssignments: (api, signal) => api.replaceAssignments(31, { version: 7, supervisorId: 51, technicianIds: [] }, signal, versionSevenDetail),
   getJob: (api, signal) => api.getJob(31, "reader", signal),
   listJobs: (api, signal) => api.listJobs({ status: "en_proceso" }, "reader", signal),
   listAssignableAccounts: (api, signal) => api.listAssignableAccounts({ role: "supervisor" }, signal),
   listAgenda: (api, signal) => api.listAgenda({ status: "en_proceso" }, signal),
 } satisfies Record<keyof JobsApi, (api: JobsApi, signal: AbortSignal) => Promise<unknown>>;
 
+const successResponses = {
+  createJob: () => creationReceipt(),
+  updateJob: () => Response.json({ ...detail, version: 8, name: "Obra norte" }),
+  replaceAssignments: () => Response.json({ ...detail, version: 8, technicians: [] }),
+  getJob: () => Response.json(basicDetail),
+  listJobs: () => Response.json(page([basicSummary])),
+  listAssignableAccounts: () => Response.json(page([{ ...supervisor, role: "supervisor" }])),
+  listAgenda: () => Response.json(page([agendaItem])),
+} satisfies Record<keyof JobsApi, () => Response>;
+
+for (const operation of Object.keys(protectedRequests) as (keyof JobsApi)[]) {
+  const run = protectedRequests[operation];
+  const feedbackOperation = operation === "createJob" ? "create"
+    : operation === "updateJob" || operation === "replaceAssignments" ? "update"
+      : operation === "getJob" ? "read" : "query";
+  const recovery = feedbackOperation === "create" ? "retry-same-create"
+    : feedbackOperation === "update" ? "refresh-and-review" : "retry";
+
+  it(`rejects a pre-aborted deadline on ${operation} without starting transport`, async () => {
+    const { api, fetcher } = setup();
+    const reason = new DOMException("Deadline before request", "TimeoutError");
+    const pending = run(api, AbortSignal.abort(reason));
+    if (feedbackOperation === "create" || feedbackOperation === "update") {
+      await expect(pending).rejects.toMatchObject({ code: "WRITE_NOT_SENT", feedback: {
+        message: "No se envió la solicitud. Puedes volver a intentarlo.", fields: {}, recovery: "retry",
+      } });
+    } else {
+      await expect(pending).rejects.toBe(reason);
+      expect(jobError(reason, feedbackOperation).recovery).toBe("retry");
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each(["caller deadline", "transport deadline", "navigation"] as const)(
+    `handles %s during a pending successful ${operation} body`, async interruption => {
+      vi.useFakeTimers();
+      const caller = new AbortController();
+      const reason = new DOMException("Caller deadline", "TimeoutError");
+      const { status, headers } = successResponses[operation]();
+      const stream = new ReadableStream();
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(stream, { status, headers }));
+      try {
+        const pending = run(createJobsApi({ fetcher, timeoutMs: 100 }), caller.signal).catch((error: unknown) => error);
+        await vi.advanceTimersByTimeAsync(0);
+        expect(stream.locked).toBe(true);
+        if (interruption === "transport deadline") await vi.advanceTimersByTimeAsync(100);
+        else caller.abort(interruption === "caller deadline" ? reason : "navigation");
+        const error = await pending;
+        if (interruption === "caller deadline") expect(error).toBe(reason);
+        else if (interruption === "transport deadline") expect(error).toMatchObject({ code: "TIMEOUT" });
+        else expect(error).toMatchObject({ name: "AbortError" });
+        expect(jobError(error, feedbackOperation).recovery).toBe(interruption === "navigation" ? "cancelled" : recovery);
+        expect(fetcher).toHaveBeenCalledOnce();
+        expect(vi.getTimerCount()).toBe(0);
+      } finally { vi.useRealTimers(); }
+    },
+  );
+
+  it(`rejects an unexpected successful status on ${operation} despite a valid receipt`, async () => {
+    const documented = successResponses[operation]();
+    const response = new Response(documented.body, {
+      status: operation === "createJob" ? 200 : 201, headers: documented.headers,
+    });
+    const { api, fetcher } = setup(response);
+    const error = await run(api, signal()).catch((failure: unknown) => failure);
+    expect(error).toMatchObject({ code: "INVALID_RESPONSE" });
+    expect(jobError(error, feedbackOperation).recovery).toBe(recovery);
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+}
+
+it("lets the first completed 401 cancel another request without dispatching expiry twice", async () => {
+  const second = new AbortController();
+  let release!: (response: Response) => void;
+  const fetcher = vi.fn<typeof fetch>().mockReturnValueOnce(new Promise(resolve => { release = resolve; }))
+    .mockResolvedValueOnce(Response.json({ code: "SESSION_REQUIRED" }, { status: 401 }));
+  const api = createJobsApi({ fetcher });
+  const expire = vi.fn(() => second.abort("session expired"));
+  window.addEventListener("omega:session-required", expire);
+  try {
+    const slow = api.listAgenda({ status: "en_proceso" }, second.signal).catch((error: unknown) => error);
+    await expect(api.getJob(31, "reader", signal())).rejects.toMatchObject({ code: "SESSION_REQUIRED", status: 401 });
+    expect(second.signal.aborted).toBe(true);
+    release(new Response("<html>Late unauthorized response</html>", { status: 401 }));
+    expect(await slow).toMatchObject({ name: "AbortError" });
+    expect(expire).toHaveBeenCalledOnce();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  } finally { window.removeEventListener("omega:session-required", expire); }
+});
+
 for (const [operation, run] of Object.entries(protectedRequests)) {
   it.each(["caller deadline", "navigation cancel"])(`handles a pending 401 body for ${operation} after a %s`, async interruption => {
     const controller = new AbortController();
     const deadline = interruption === "caller deadline";
     const requestSignal = deadline ? AbortSignal.timeout(10) : controller.signal;
-    const response = new Response(null, { status: 401 });
-    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
-      vi.spyOn(response, "json").mockImplementation(() => new Promise((_resolve, reject) => {
-        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
-        if (!deadline) controller.abort("navigation");
-      }));
-      return response;
-    });
+    const stream = new ReadableStream({
+      pull: () => { if (!deadline) controller.abort("navigation"); },
+    }, { highWaterMark: 0 });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(stream, { status: 401 }));
     const listener = vi.fn();
     window.addEventListener("omega:session-required", listener);
     try {
-      const error = await run(createJobsApi({ fetcher }), requestSignal).catch((failure: unknown) => failure);
-      expect(response.json).toHaveBeenCalledOnce();
-      expect(requestSignal.aborted).toBe(true);
+      const pending = run(createJobsApi({ fetcher }), requestSignal);
       if (deadline) {
-        expect(error).toMatchObject({ status: 401 });
-        expect(jobError(error, "read").recovery).toBe("sign-in");
+        await expect(pending).rejects.toMatchObject({ code: "HTTP_401", status: 401 });
+        await pending.then(undefined, error => expect(jobError(error, "read")).toEqual({
+          message: "Tu sesión terminó. Inicia sesión de nuevo para continuar.", fields: {}, recovery: "sign-in",
+        }));
         expect(listener).toHaveBeenCalledOnce();
       } else {
-        expect(error).toMatchObject({ name: "AbortError" });
+        await expect(pending).rejects.toMatchObject({ name: "AbortError" });
         expect(listener).not.toHaveBeenCalled();
       }
+      expect(stream.locked).toBe(false);
+      expect(requestSignal.aborted).toBe(true);
     } finally { window.removeEventListener("omega:session-required", listener); }
   });
 }
 
+it.each([
+  ["listJobs", "query"], ["getJob", "read"], ["listAgenda", "query"], ["listAssignableAccounts", "query"],
+] as const)("distinguishes a caller deadline from navigation cancellation for %s", async (operation, feedbackOperation) => {
+  const fetcher = vi.fn<typeof fetch>().mockImplementation((_url, init) => new Promise((_resolve, reject) => {
+    init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+  }));
+  const api = createJobsApi({ fetcher });
+  const run = protectedRequests[operation];
+  const expire = vi.fn();
+  window.addEventListener("omega:session-required", expire);
+  try {
+    const deadline = AbortSignal.timeout(10);
+    const timedOut = run(api, deadline);
+    await expect(timedOut).rejects.toMatchObject({ name: "TimeoutError" });
+    await timedOut.then(undefined, error => expect(jobError(error, feedbackOperation)).toEqual({
+      message: "Omega tardó demasiado en responder. Vuelve a intentarlo.", fields: {}, recovery: "retry",
+    }));
+    const controller = new AbortController();
+    const pending = run(api, controller.signal);
+    controller.abort("navigation");
+    await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    await pending.then(undefined, error => expect(jobError(error, feedbackOperation))
+      .toEqual({ message: "", fields: {}, recovery: "cancelled" }));
+    expect(expire).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  } finally { window.removeEventListener("omega:session-required", expire); }
+});
+
 it.each([400, 403, 409])("keeps a received HTTP %s rejection when its create response body stalls", async status => {
   vi.useFakeTimers();
-  const response = new Response(null, { status });
-  const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
-    vi.spyOn(response, "json").mockImplementation(() => new Promise((_resolve, reject) => {
-      init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
-    }));
-    return response;
-  });
+  const response = new Response(new ReadableStream(), { status });
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response);
   try {
     const api = createJobsApi({ fetcher, timeoutMs: 100 });
-    const pending = api.createJob(createInput, key, signal()).catch((failure: unknown) => failure);
+    const rejected = vi.fn();
+    const fulfilled = vi.fn();
+    const pending = api.createJob(createInput, key, signal()).then(fulfilled, rejected);
     await vi.advanceTimersByTimeAsync(100);
-    const error = await pending;
-    expect(response.json).toHaveBeenCalledOnce();
-    expect(error).toMatchObject({ status, code: `HTTP_${status}` });
+    await pending;
+    expect(response.body?.locked).toBe(false);
+    expect(fulfilled).not.toHaveBeenCalled();
+    expect(rejected).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status, code: `HTTP_${status}` }));
+    const [[error]] = rejected.mock.calls;
     expect(jobError(error, "create")).toEqual({
       message: "No pudimos completar la solicitud. Inténtalo de nuevo.", fields: {}, recovery: "retry",
     });
   } finally { vi.useRealTimers(); }
+});
+
+it.each([400, 403, 409, 413, 415])("uses generic rejection feedback when a caller deadline interrupts a create HTTP %s body", async status => {
+  const response = new Response(new ReadableStream(), { status });
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(response);
+  const deadline = AbortSignal.timeout(10);
+  const pending = createJobsApi({ fetcher }).createJob(createInput, key, deadline);
+  const rejected = vi.fn();
+  const fulfilled = vi.fn();
+  await pending.then(fulfilled, rejected);
+  expect(fulfilled).not.toHaveBeenCalled();
+  expect(rejected).toHaveBeenCalledOnce();
+  const [[error]] = rejected.mock.calls;
+  expect(response.body?.locked).toBe(false);
+  expect(deadline.aborted).toBe(true);
+  expect(error).toMatchObject({ status, code: `HTTP_${status}` });
+  expect(jobError(error, "create")).toEqual({
+    message: "No pudimos completar la solicitud. Inténtalo de nuevo.", fields: {}, recovery: "retry",
+  });
 });
 
 it("requires same-key create recovery after a transport timeout before headers", async () => {
@@ -426,11 +601,13 @@ it("requires same-key create recovery after a transport timeout before headers",
   }));
   try {
     const api = createJobsApi({ fetcher, timeoutMs: 100 });
-    const pending = api.createJob(createInput, key, signal()).catch((failure: unknown) => failure);
+    const rejected = vi.fn();
+    const pending = api.createJob(createInput, key, signal()).then(() => expect.unreachable("Expected a write timeout"), rejected);
     await vi.advanceTimersByTimeAsync(100);
-    const error = await pending;
+    await pending;
     expect(fetcher).toHaveBeenCalledOnce();
-    expect(error).toMatchObject({ code: "TIMEOUT", status: undefined });
+    expect(rejected).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: "TIMEOUT", status: undefined }));
+    const error: unknown = rejected.mock.calls[0][0];
     expect(jobError(error, "create")).toEqual({
       message: "No pudimos conectar con Omega. Revisa tu conexión y vuelve a intentarlo. No pudimos confirmar si se creó la obra. Reintenta con la misma clave de idempotencia y los mismos datos.",
       fields: {}, recovery: "retry-same-create",
@@ -443,19 +620,20 @@ it.each([
   ["PATCH", "refresh-and-review", "Vuelve a cargar el detalle de la obra antes de guardar de nuevo."],
   ["PUT", "refresh-and-review", "Vuelve a cargar el detalle de la obra antes de guardar de nuevo."],
 ] as const)("recovers an uncertain %s after the caller deadline expires during fetch", async (method, recovery, guidance) => {
-  const deadline = AbortSignal.timeout(10);
+  const caller = new AbortController();
+  const deadline = caller.signal;
+  const reason = new DOMException("Caller deadline", "TimeoutError");
   const fetcher = vi.fn<typeof fetch>().mockImplementation((_url, init) => new Promise((_resolve, reject) => {
     init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
   }));
   const api = createJobsApi({ fetcher });
   const pending = method === "POST" ? api.createJob(createInput, key, deadline)
-    : method === "PATCH" ? api.updateJob(31, { version: 7, name: "Obra norte" }, deadline)
-      : api.replaceAssignments(31, { version: 7, supervisorId: 51, technicianIds: [] }, deadline);
+    : method === "PATCH" ? api.updateJob(31, { version: 7, name: "Obra norte" }, deadline, versionSevenDetail)
+      : api.replaceAssignments(31, { version: 7, supervisorId: 51, technicianIds: [] }, deadline, versionSevenDetail);
   expect(fetcher).toHaveBeenCalledExactlyOnceWith(expect.any(URL), expect.objectContaining({ method }));
-  const error = await pending.catch((failure: unknown) => failure);
-  expect(error).toBe(deadline.reason);
-  expect(error).toMatchObject({ name: "TimeoutError" });
-  const feedback = jobError(error, method === "POST" ? "create" : "update");
+  caller.abort(reason);
+  await expect(pending).rejects.toBe(reason);
+  const feedback = jobError(deadline.reason, method === "POST" ? "create" : "update");
   expect(feedback).toMatchObject({ fields: {}, recovery });
   expect(feedback.message).toMatch(/^No pudimos conectar con Omega\./);
   expect(feedback.message).toContain(guidance);
@@ -509,13 +687,15 @@ it("discards a valid jobs page that arrives after the caller aborts the pending 
   expect(jobError(error, "query").recovery).toBe("cancelled");
 });
 
-it("maps a pre-aborted create with a custom reason to cancellation before fetch", async () => {
+it("offers retry for a pre-aborted create with a custom reason", async () => {
   const { api, fetcher } = setup();
   const controller = new AbortController();
   controller.abort("navigation");
-  const error = await api.createJob(createInput, key, controller.signal).catch((failure: unknown) => failure);
-  expect(error).toMatchObject({ name: "AbortError" });
-  expect(jobError(error, "create")).toEqual({ message: "", fields: {}, recovery: "cancelled" });
+  const pending = api.createJob(createInput, key, controller.signal);
+  await expect(pending).rejects.toMatchObject({
+    code: "WRITE_NOT_SENT",
+    feedback: { message: "No se envió la solicitud. Puedes volver a intentarlo.", fields: {}, recovery: "retry" },
+  });
   expect(fetcher).not.toHaveBeenCalled();
 });
 
@@ -523,7 +703,7 @@ it.each(["GET", "POST", "PATCH"] as const)("uses generic feedback for an unknown
   const { api, fetcher } = setup(Response.json({ code: "FUTURE_CODE", message: "private server text" }, { status: 400 }));
   const operation = method === "POST" ? "create" : method === "PATCH" ? "update" : "read";
   const request = method === "POST" ? api.createJob(createInput, key, signal())
-    : method === "PATCH" ? api.updateJob(31, { version: 1, name: "Obra" }, signal()) : api.getJob(31, "reader", signal());
+    : method === "PATCH" ? api.updateJob(31, { version: 1, name: "Obra" }, signal(), detail) : api.getJob(31, "reader", signal());
   const error = await request.catch((failure: unknown) => failure);
   expect(error).toMatchObject({ code: "HTTP_400", status: 400 });
   expect(jobError(error, operation)).toEqual({
@@ -543,10 +723,14 @@ it.each([
 ] as const)("maps %s conflict %s through its mutation", async (method, code, message, recovery, field?) => {
   const { api, fetcher } = setup(Response.json({ code, message: "private server text", existingJobId: 50 }, { status: 409 }));
   const request = method === "POST" ? api.createJob(createInput, key, signal())
-    : method === "PATCH" ? api.updateJob(31, { version: 1, clientId: 42 }, signal())
-      : api.replaceAssignments(31, { version: 1, supervisorId: 51, technicianIds: [] }, signal());
-  const error = await request.catch((failure: unknown) => failure);
-  expect(error).toMatchObject({ code, status: 409, message });
+    : method === "PATCH" ? api.updateJob(31, { version: 1, clientId: 42 }, signal(), detail)
+      : api.replaceAssignments(31, { version: 1, supervisorId: 51, technicianIds: [] }, signal(), detail);
+  const rejected = vi.fn();
+  const fulfilled = vi.fn();
+  await request.then(fulfilled, rejected);
+  expect(fulfilled).not.toHaveBeenCalled();
+  expect(rejected).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code, status: 409, message }));
+  const error: unknown = rejected.mock.calls[0][0];
   expect(jobError(error, method === "POST" ? "create" : "update")).toEqual({
     message, recovery, fields: field ? { [field]: message } : {},
   });
@@ -562,7 +746,7 @@ it.each(["network", "internal error", "unknown server error", "malformed success
   else fetcher.mockImplementation(async (_url, init) => new Response("{", { status: init?.method === "POST" ? 201 : 200 }));
   const api = createJobsApi({ fetcher });
   const errorCode = { network: "NETWORK", "internal error": "INTERNAL_ERROR", "unknown server error": "HTTP_500", "malformed success": "INVALID_RESPONSE" }[kind];
-  const creation = await api.createJob(createInput, key, signal()).catch((error: unknown) => error);
+  const creation = await api.createJob(createInput, key, signal()).then(() => expect.unreachable("Expected a create rejection"), (error: unknown) => error);
   expect(creation).toMatchObject({ code: errorCode });
   const feedback = jobError(creation, "create");
   expect(feedback.recovery).toBe("retry-same-create");
@@ -575,10 +759,10 @@ it.each(["network", "internal error", "unknown server error", "malformed success
     body: fetcher.mock.calls[0][1]?.body, headers: fetcher.mock.calls[0][1]?.headers,
   });
   for (const request of [
-    api.updateJob(31, { version: 1, name: "Obra" }, signal()),
-    api.replaceAssignments(31, { version: 1, supervisorId: 51, technicianIds: [] }, signal()),
+    api.updateJob(31, { version: 1, name: "Obra" }, signal(), detail),
+    api.replaceAssignments(31, { version: 1, supervisorId: 51, technicianIds: [] }, signal(), detail),
   ]) {
-    const error = await request.catch((failure: unknown) => failure);
+    const error = await request.then(() => expect.unreachable("Expected an update rejection"), (failure: unknown) => failure);
     expect(error).toMatchObject({ code: errorCode });
     expect(jobError(error, "update")).toMatchObject({
       recovery: "refresh-and-review",
@@ -631,14 +815,17 @@ it.each([
   { description: "x".repeat(501) }, { description: undefined }, { closedAt: undefined },
   { closedAt: "2026-11-24T12:00:00Z" }, { budget: undefined }, { budgetId: "12" }, { id: 32 },
   { supervisor: null }, { technicians: [] }, { closedBy: 51 }, { client: { ...agendaItem.client, partyId: 9 } },
-  ...["", " ", "x".repeat(201), "A\u0007B"].map(name => ({ client: { ...agendaItem.client, name } })),
+  ...["", " ", " Cliente ", "x".repeat(201), "A\u0007B"].map(name => ({ client: { ...agendaItem.client, name } })),
 ])("rejects invalid basic detail fields %j", async invalid => {
   const { api } = setup(Response.json({ ...basicDetail, ...invalid }));
   await expect(api.getJob(31, "reader", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
 });
 
 it.each(["management", "supervisor", "technician"] as const)("decodes operational detail for %s with retained inactive assignments", async role => {
-  const body = { ...detail, technicians: [{ ...technician, isActive: false }] };
+  const body = {
+    ...detail, supervisor: { ...detail.supervisor, isActive: role !== "technician" },
+    technicians: [technician, { ...technician, id: 62, isActive: false }],
+  };
   const { api } = setup(Response.json(body));
   await expect(api.getJob(31, role, signal())).resolves.toEqual(body);
 });
@@ -651,17 +838,10 @@ it.each([
   await expect(api.getJob(31, "management", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
 });
 
-it.each([null, "2026-12-05T15:00:00Z", "2026-12-05T15:00:00+00:00"])("decodes a closed job with closure timestamp %s", async closedAt => {
+it.each([null, "2026-12-05T15:00:00Z", "2026-12-05T15:00:00.000Z"])("decodes a closed job with closure timestamp %s", async closedAt => {
   const body = { ...basicDetail, status: "finalizada", closedAt };
   const { api } = setup(Response.json(body));
   await expect(api.getJob(31, "finance", signal())).resolves.toEqual(body);
-});
-
-it("accepts UTC timestamps using Z or a zero offset and rejects a nonzero offset", async () => {
-  const utcDetail = { ...basicDetail, createdAt: "2026-12-01T10:15:00+00:00" };
-  const { api } = setup(Response.json(utcDetail), Response.json({ ...utcDetail, createdAt: "2026-12-01T10:15:00+01:00" }));
-  await expect(api.getJob(31, "reader", signal())).resolves.toEqual(utcDetail);
-  await expect(api.getJob(31, "reader", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
 });
 
 it("accepts the maximum client name length in detail, register and agenda responses", async () => {
@@ -736,4 +916,1494 @@ it("rejects assignment leakage, incorrect projections and statuses across collec
   ]) {
     await expect(request).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
   }
+});
+
+it("round-trips a creation with 100 technicians and preserves Unicode text on the wire", async () => {
+  const id = 2147483647;
+  const technicians = Array.from({ length: 100 }, (_, index) => ({ ...technician, id: id - 100 + index }));
+  const input = {
+    ...createInput, clientId: id, supervisorId: id, technicianIds: technicians.map(account => account.id).reverse(),
+    name: "🛠".repeat(200), location: "🧱".repeat(500), description: "e\u0301".repeat(250),
+  };
+  const receipt = {
+    ...detail, id, name: input.name, location: input.location, description: input.description, technicians,
+    client: { ...detail.client, id }, supervisor: { ...detail.supervisor, id },
+  };
+  const { api, fetcher } = setup(creationReceipt(receipt, `/api/jobs/${id}`));
+  await expect(api.createJob(input, key, signal())).resolves.toEqual(receipt);
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual(input);
+});
+
+it("accepts int32-max no-op mutation receipts without wrapping the version", async () => {
+  const max = 2147483647;
+  const current = { ...detail, id: max, version: max };
+  const { api, fetcher } = setup(Response.json(current), Response.json(current), Response.json({ ...current, version: 1 }));
+  await expect(api.updateJob(max, { version: max, name: current.name }, signal(), current)).resolves.toEqual(current);
+  const team = { version: max, supervisorId: supervisor.id, technicianIds: [technician.id] };
+  await expect(api.replaceAssignments(max, team, signal(), current)).resolves.toEqual(current);
+  await expect(api.replaceAssignments(max, team, signal(), current)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  expect(fetcher.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+    `/api/jobs/${max}`, `/api/jobs/${max}/assignments`, `/api/jobs/${max}/assignments`,
+  ]);
+});
+
+it.each([
+  ["job ID", { id: 2147483648 }], ["job code", { jobCode: "obr-001" }],
+  ["name controls", { name: "Obra\u0085Sur" }], ["name length", { name: "e\u0301".repeat(101) }],
+  ["location controls", { location: "Obra\nSur" }], ["location length", { location: "🛠".repeat(501) }],
+  ["client type", { client: null }], ["client ID", { client: { ...detail.client, id: 0 } }],
+  ["client name type", { client: { ...detail.client, name: null } }],
+  ["start date", { startDate: "2026-11-31" }], ["end date", { endDate: "2026-11-22" }],
+  ["status", { status: "pending" }],
+] as const)("rejects invalid shared %s in detail, register and agenda projections", async (_field, invalid) => {
+  const { api } = setup(
+    Response.json({ ...basicDetail, ...invalid }),
+    Response.json(page([{ ...basicSummary, ...invalid }])),
+    Response.json(page([{ ...agendaItem, ...invalid }])),
+  );
+  await expect(api.getJob(31, "reader", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.listJobs({ status: "en_proceso" }, "reader", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.listAgenda({ status: "en_proceso" }, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each([
+  { createdAt: "1900-02-29T12:00:00Z" }, { createdAt: "2026-11-23T24:01:00Z" },
+  { updatedAt: "2026-11-23T12:00:60Z" }, { updatedAt: null },
+  { version: "1" }, { version: 2147483648 }, { budget: {} },
+  { closedAt: "2026-11-23T12:00:00Z", status: "en_proceso" },
+])("rejects invalid persisted detail scalar values %j", async invalid => {
+  const { api } = setup(Response.json({ ...basicDetail, ...invalid }));
+  await expect(api.getJob(31, "reader", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each([
+  ["missing supervisor", { supervisor: undefined }],
+  ["wrong supervisor role", { supervisor: { ...detail.supervisor, role: "technician" } }],
+  ["wrong activity type", { supervisor: { ...detail.supervisor, isActive: 1 } }],
+  ["blank technician label", { technicians: [{ ...technician, displayName: " " }] }],
+  ["null technician array", { technicians: null }],
+  ["cross-role ID", { technicians: [{ ...technician, id: supervisor.id }] }],
+  ["duplicate technician ID", { technicians: [technician, { ...technician, displayName: "Otra cuenta" }] }],
+  ["101 technician assignments", {
+    technicians: Array.from({ length: 101 }, (_, index) => ({ ...technician, id: 100 + index })),
+  }],
+] as const)("rejects an operational detail with %s", async (_case, invalid) => {
+  const { api } = setup(Response.json({ ...detail, ...invalid }));
+  await expect(api.getJob(31, "management", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each([
+  null, [], { ...page([]), extra: true }, { ...page([]), items: null }, { ...page([]), total: "0" },
+  page([], -1), page([], 1.5), page([], 1), page([null]),
+])("rejects a malformed collection page or item %j across all collection endpoints", async body => {
+  const { api } = setup(Response.json(body), Response.json(body), Response.json(body));
+  await expect(api.listJobs({ status: "en_proceso" }, "reader", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.listAgenda({ status: "en_proceso" }, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.listAssignableAccounts({ role: "supervisor" }, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it("accepts the int32 pagination total and rejects an otherwise valid page exceeding it", async () => {
+  const result = page([basicSummary], 2147483647, 1);
+  const { api } = setup(Response.json(result), Response.json({ ...result, total: result.total + 1 }));
+  const filters = { status: "en_proceso", limit: 1 } as const;
+  await expect(api.listJobs(filters, "reader", signal())).resolves.toEqual(result);
+  await expect(api.listJobs(filters, "reader", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it("passes a literal technician lookup on the last possible item and rejects a different role", async () => {
+  const account = { id: 2147483647, displayName: "Téc_% Demo", role: "technician" };
+  const result = page([account], 2147483647, 1, 2147483646);
+  const { api, fetcher } = setup(
+    Response.json(result), Response.json({ ...result, items: [{ ...account, role: "supervisor" }] }),
+  );
+  const filters = { role: "technician", q: " Téc_% ", limit: 1, offset: 2147483646 } as const;
+  await expect(api.listAssignableAccounts(filters, signal())).resolves.toEqual(result);
+  await expect(api.listAssignableAccounts(filters, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  expect(new URL(String(fetcher.mock.calls[0][0])).search).toBe("?role=technician&q=T%C3%A9c_%25&limit=1&offset=2147483646");
+});
+
+it("stops duplicate-code lookup when the first bucket fails", async () => {
+  const { api, fetcher } = setup(Response.json({ code: "FORBIDDEN" }, { status: 403 }));
+  await expect(findJobByCode(api, "OBR-001", "reader", signal())).rejects.toMatchObject({ code: "FORBIDDEN" });
+  expect(fetcher).toHaveBeenCalledOnce();
+  const reason = new DOMException("No time left", "TimeoutError");
+  await expect(findJobByCode(api, "OBR-001", "reader", AbortSignal.abort(reason))).rejects.toBe(reason);
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it("discards an exact code match returned by an adapter after the lookup was cancelled", async () => {
+  const controller = new AbortController();
+  const { api, fetcher } = setup(Response.json(page([summary])));
+  const listJobs: JobsApi["listJobs"] = async (...args) => {
+    const result = await api.listJobs(...args);
+    controller.abort("navigation");
+    return result;
+  };
+  await expect(findJobByCode({ listJobs }, "OBR-001", "management", controller.signal))
+    .rejects.toMatchObject({ name: "AbortError" });
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(new URL(String(fetcher.mock.calls[0][0])).search).toBe("?status=en_proceso&q=OBR-001&limit=20&offset=0");
+});
+
+const nameEdit = { version: 7, name: "Obra norte" };
+const clearTeam = { version: 7, supervisorId: 51, technicianIds: [] };
+const writeMethods = ["PATCH", "PUT"] as const;
+const edit = {
+  PATCH: (api: JobsApi, current: OperationalJobDetail, requestSignal = signal()) =>
+    api.updateJob(31, nameEdit, requestSignal, current),
+  PUT: (api: JobsApi, current: OperationalJobDetail, requestSignal = signal()) =>
+    api.replaceAssignments(31, clearTeam, requestSignal, current),
+};
+const editedDetail = {
+  PATCH: { ...versionSevenDetail, name: nameEdit.name, version: 8 },
+  PUT: { ...versionSevenDetail, technicians: [], version: 8 },
+};
+
+it("requires the full current detail at the type boundary for assignment PUT", () => {
+  expectTypeOf<Parameters<JobsApi["replaceAssignments"]>>()
+    .toEqualTypeOf<[number, ReplaceJobAssignmentsInput, AbortSignal, OperationalJobDetail]>();
+});
+
+for (const method of writeMethods) {
+  it.each([{ id: 32 }, { version: 6 }])(`rejects a mismatched ${method} snapshot %j before fetch`, async mismatch => {
+    const { api, fetcher } = setup(Response.json(editedDetail[method]));
+    await expect(edit[method](api, { ...versionSevenDetail, ...mismatch })).rejects.toMatchObject({
+      code: "INVALID_JOB_SNAPSHOT",
+      feedback: {
+        message: "Los datos de la obra no coinciden con la solicitud. Vuelve a cargar el detalle antes de guardar.",
+        fields: {}, recovery: "refresh-and-review",
+      },
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["client name", { client: { ...detail.client, name: "Cliente renombrado" } }],
+    ["supervisor display name", { supervisor: { ...detail.supervisor, displayName: "Supervisora renombrada" } }],
+    ["supervisor activity", { supervisor: { ...detail.supervisor, isActive: false } }],
+    ["technician display name", { technicians: [{ ...technician, displayName: "Técnica renombrada" }] }],
+    ["technician activity", { technicians: [{ ...technician, isActive: false }] }],
+  ] as const)(`accepts a ${method} receipt with independently changed %s`, async (_field, joined) => {
+    const current = versionSevenDetail;
+    const receipt = method === "PATCH" ? { ...editedDetail.PATCH, ...joined } : { ...current, ...joined };
+    const { api } = setup(Response.json(receipt));
+    const pending = method === "PATCH" ? edit.PATCH(api, current)
+      : api.replaceAssignments(31, { ...clearTeam, technicianIds: [61] }, signal(), current);
+    await expect(pending).resolves.toEqual(receipt);
+  });
+
+  it.each([true, false])(`checks ${method} against the snapshot captured at dispatch (valid receipt: %s)`, async valid => {
+    const current = structuredClone(versionSevenDetail);
+    const receipt = structuredClone(editedDetail[method]);
+    let release!: (response: Response) => void;
+    const fetcher = vi.fn<typeof fetch>().mockReturnValue(new Promise(resolve => { release = resolve; }));
+    const api = createJobsApi({ fetcher });
+    const pending = edit[method](api, current);
+    expect(fetcher).toHaveBeenCalledOnce();
+    if (method === "PATCH") {
+      current.technicians[0].id = 62;
+      if (!valid) receipt.technicians[0].id = 62;
+    } else {
+      current.version = 8;
+      if (!valid) receipt.version = 9;
+    }
+    release(Response.json(receipt));
+    if (valid) await expect(pending).resolves.toEqual(receipt);
+    else await expect(pending).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  });
+
+  it(`maps the documented ${method} 404 to return-to-list feedback`, async () => {
+    const { api, fetcher } = setup(Response.json({ code: "NOT_FOUND" }, { status: 404 }));
+    const rejected = vi.fn();
+    await edit[method](api, versionSevenDetail).then(() => expect.unreachable("Expected a write rejection"), rejected);
+    expect(rejected).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: "NOT_FOUND", status: 404 }));
+    const error: unknown = rejected.mock.calls[0][0];
+    expect(jobError(error, "update")).toEqual({
+      message: "La obra no está disponible.", fields: {}, recovery: "return-to-list",
+    });
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(expect.any(URL), expect.objectContaining({ method }));
+  });
+
+  it.each([
+    ["before creation", "2026-11-24T12:00:00Z", "2026-11-24T12:00:00Z", "2026-11-23T12:00:00Z"],
+    ["before the previous write", "2026-11-23T12:00:00Z", "2026-11-25T12:00:00.002Z", "2026-11-25T12:00:00.001Z"],
+  ])(`rejects an effective ${method} timestamp %s`, async (_case, createdAt, previousWrite, updatedAt) => {
+    const current = { ...versionSevenDetail, createdAt, updatedAt: previousWrite };
+    const { api } = setup(Response.json({ ...editedDetail[method], createdAt, updatedAt }));
+    await expect(edit[method](api, current)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  });
+}
+
+it("accepts equivalent UTC instants in effective PATCH and no-op PUT receipts", async () => {
+  const current = { ...versionSevenDetail, updatedAt: "2026-11-25T12:00:00.100Z" };
+  const times = { createdAt: "2026-11-23T12:00:00.000Z", updatedAt: "2026-11-25T12:00:00.100Z" };
+  const patched = { ...editedDetail.PATCH, ...times };
+  const unchanged = { ...current, ...times };
+  const { api } = setup(Response.json(patched), Response.json(unchanged));
+  await expect(edit.PATCH(api, current)).resolves.toEqual(patched);
+  await expect(api.replaceAssignments(31, { ...clearTeam, technicianIds: [61] }, signal(), current)).resolves.toEqual(unchanged);
+});
+
+it("does not allow a no-op PATCH to advance its timestamp by one millisecond", async () => {
+  const current = { ...versionSevenDetail, updatedAt: "2026-11-25T12:00:00.002Z" };
+  const { api } = setup(Response.json({ ...current, updatedAt: "2026-11-25T12:00:00.003Z" }));
+  await expect(api.updateJob(31, { version: 7, name: current.name }, signal(), current))
+    .rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each([
+  ["an effective replacement at the same version", clearTeam, { ...editedDetail.PUT, version: 7 }],
+  ["an unchanged team at the next version", { ...clearTeam, technicianIds: [61] }, { ...versionSevenDetail, version: 8 }],
+  ["an unchanged team at a different instant", { ...clearTeam, technicianIds: [61] },
+    { ...versionSevenDetail, updatedAt: "2026-11-23T12:01:00Z" }],
+  ["changed metadata", clearTeam, { ...editedDetail.PUT, name: "Unexpected name" }],
+  ["a different client ID", clearTeam, { ...editedDetail.PUT, client: { ...detail.client, id: 42 } }],
+  ["a wrong supervisor role", clearTeam, { ...editedDetail.PUT, supervisor: { ...detail.supervisor, role: "technician" } }],
+  ["a wrong technician role", { ...clearTeam, technicianIds: [61] },
+    { ...versionSevenDetail, technicians: [{ ...technician, role: "supervisor" }] }],
+] as const)("rejects a PUT receipt with %s", async (_case, payload, receipt) => {
+  const { api } = setup(Response.json(receipt));
+  await expect(api.replaceAssignments(31, payload, signal(), versionSevenDetail)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each([
+  ["omitted name in a location-only edit", { location: "Talca" }, { location: "Talca", name: "Unexpected name" }],
+  ["old description after a clear", { description: null }, { description: "Stored description" }],
+] as const)("rejects a PATCH receipt with %s", async (_case, patch, changes) => {
+  const current = { ...versionSevenDetail, description: "Stored description" };
+  const { api } = setup(Response.json({ ...current, ...changes, version: 8 }));
+  await expect(api.updateJob(31, { version: 7, ...patch }, signal(), current)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it("rejects a capped success receipt for an effective PATCH at the maximum version", async () => {
+  const max = 2147483647;
+  const current = { ...versionSevenDetail, version: max };
+  const { api, fetcher } = setup(Response.json({ ...current, name: nameEdit.name }));
+  await expect(api.updateJob(31, { ...nameEdit, version: max }, signal(), current)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it.each([200, 401, 403])("discards a jobs HTTP %s completed just before navigation", async status => {
+  const caller = new AbortController();
+  const clearTimer = globalThis.clearTimeout;
+  vi.spyOn(globalThis, "clearTimeout").mockImplementationOnce((...args) => {
+    clearTimer(...args);
+    queueMicrotask(() => caller.abort("navigation"));
+  });
+  const body = status === 200 ? basicDetail : { code: status === 401 ? "SESSION_REQUIRED" : "FORBIDDEN" };
+  const { api, fetcher } = setup(Response.json(body, { status }));
+  const expire = vi.fn();
+  window.addEventListener("omega:session-required", expire);
+  try {
+    const error = await api.getJob(31, "reader", caller.signal).catch((failure: unknown) => failure);
+    expect(jobError(error, "read")).toEqual({ message: "", fields: {}, recovery: "cancelled" });
+    expect(expire).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledOnce();
+  } finally { window.removeEventListener("omega:session-required", expire); }
+});
+
+it("discards sign-in feedback when the jobs expiry listener cancels the caller", async () => {
+  const caller = new AbortController();
+  const { api } = setup(Response.json({ code: "SESSION_REQUIRED" }, { status: 401 }));
+  const expire = vi.fn(() => caller.abort("session expired"));
+  window.addEventListener("omega:session-required", expire);
+  try {
+    const error = await api.getJob(31, "reader", caller.signal).catch((failure: unknown) => failure);
+    expect(jobError(error, "read")).toEqual({ message: "", fields: {}, recovery: "cancelled" });
+    expect(expire).toHaveBeenCalledOnce();
+  } finally { window.removeEventListener("omega:session-required", expire); }
+});
+
+it.each(["deadline", "navigation"] as const)("cancels create body consumption on %s", async interruption => {
+  const encoder = new TextEncoder();
+  let releasePull!: () => void;
+  const stalledPull = new Promise<void>(resolve => { releasePull = resolve; });
+  const pull = vi.fn((stream: ReadableStreamDefaultController<Uint8Array>) => {
+    if (pull.mock.calls.length === 1) {
+      stream.enqueue(encoder.encode("{"));
+      return;
+    }
+    return stalledPull;
+  });
+  const cancel = vi.fn().mockRejectedValue(new Error("Producer teardown failed"));
+  const response = new Response(new ReadableStream({ pull, cancel }), { status: 403 });
+  const { api, fetcher } = setup(response);
+  const caller = new AbortController();
+  const reason = new DOMException("Request ended", interruption === "deadline" ? "TimeoutError" : "AbortError");
+  const pending = api.createJob(createInput, key, caller.signal);
+  const outcome = interruption === "deadline"
+    ? expect(pending).rejects.toMatchObject({ code: "HTTP_403", status: 403 })
+    : expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  await new Promise(resolve => setTimeout(resolve, 0));
+  const pullsBeforeAbort = pull.mock.calls.length;
+  caller.abort(reason);
+  await outcome;
+  expect(response.bodyUsed).toBe(true);
+  expect(pullsBeforeAbort).toBe(2);
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(reason);
+  expect(response.body?.locked).toBe(false);
+  releasePull();
+  await Promise.resolve();
+  expect(pull).toHaveBeenCalledTimes(pullsBeforeAbort);
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it.each(["caller", "transport"] as const)("cancels a body delivered after the %s deadline while awaiting headers", async deadline => {
+  vi.useFakeTimers();
+  const caller = new AbortController();
+  let deliver!: (response: Response) => void;
+  const fetcher = vi.fn<typeof fetch>().mockReturnValue(new Promise(resolve => { deliver = resolve; }));
+  const request = createJobsApi({ fetcher, timeoutMs: 50 }).getJob(31, "management", caller.signal);
+  const rejection = deadline === "caller" ? expect(request).rejects.toMatchObject({ name: "TimeoutError" })
+    : expect(request).rejects.toMatchObject({ code: "TIMEOUT" });
+  try {
+    if (deadline === "caller") caller.abort(new DOMException("Caller deadline", "TimeoutError"));
+    else await vi.advanceTimersByTimeAsync(50);
+    await rejection;
+
+    let releasePull!: () => void;
+    const blocked = new Promise<void>(resolve => { releasePull = resolve; });
+    const pull = vi.fn(() => blocked);
+    const cancel = vi.fn();
+    const response = new Response(new ReadableStream({ pull, cancel }));
+    await Promise.resolve();
+    expect(pull).toHaveBeenCalledOnce();
+    deliver(response);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(fetcher.mock.calls[0][1]?.signal?.reason);
+    expect(response.body?.locked).toBe(false);
+    releasePull();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pull).toHaveBeenCalledOnce();
+  } finally { vi.useRealTimers(); }
+});
+
+it.each([
+  ["agenda status", Response.json(page([{ ...agendaItem, status: "finalizada" }])),
+    (api: JobsApi) => api.listAgenda({ status: "en_proceso" }, signal())],
+  ["summary budget", Response.json(page([{ ...basicSummary, budget: 10 }])),
+    (api: JobsApi) => api.listJobs({ status: "en_proceso" }, "reader", signal())],
+  ["summary version", Response.json(page([{ ...basicSummary, version: 0 }])),
+    (api: JobsApi) => api.listJobs({ status: "en_proceso" }, "reader", signal())],
+  ["extra supervisor summary field", Response.json(page([{ ...summary, supervisor: { ...supervisor, isActive: true } }])),
+    (api: JobsApi) => api.listJobs({ status: "en_proceso" }, "supervisor", signal())],
+  ["extra assignable account field", Response.json(page([{ ...supervisor, role: "supervisor", isActive: true }])),
+    (api: JobsApi) => api.listAssignableAccounts({ role: "supervisor" }, signal())],
+  ["malformed closure timestamp", Response.json({ ...basicDetail, status: "finalizada", closedAt: "2026-11-31T12:00:00Z" }),
+    (api: JobsApi) => api.getJob(31, "reader", signal())],
+] as const)("rejects an otherwise valid job projection with %s", async (_case, response, run) => {
+  const { api, fetcher } = setup(response);
+  await expect(run(api)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it.each([
+  ["6BA7B810-9DAD-11D1-80B4-00C04FD430C8", { ...detail, supervisor: { ...detail.supervisor, isActive: false } }],
+  ["01890A5D-AC96-7BDE-AA48-123456789ABC", { ...detail, technicians: [{ ...technician, isActive: false }] }],
+] as const)("accepts a create receipt with an inactive assignee and sends UUID %s outside v4 or nil", async (uuid, receipt) => {
+  const { api, fetcher } = setup(creationReceipt(receipt));
+  await expect(api.createJob(createInput, uuid, signal())).resolves.toEqual(receipt);
+  expect(new Headers(fetcher.mock.calls[0][1]?.headers).get("Idempotency-Key")).toBe(uuid.toLowerCase());
+});
+
+it("rejects an invalid create key, a budget field and a sort filter before fetch", async () => {
+  const { api, fetcher } = setup();
+  const budgetInput = { ...createInput, budget: 10 };
+  const filters = { status: "en_proceso", sort: "name" } as const;
+  for (const [run, fields] of [
+    [() => api.createJob(createInput, "invalid-uuid", signal()), { "Idempotency-Key": "Revisa el formato de este campo." }],
+    [() => api.createJob(budgetInput, key, signal()), { body: "La solicitud contiene campos no permitidos. Actualiza la página." }],
+    [() => api.listJobs(filters, "reader", signal()), { query: "La solicitud contiene campos no permitidos. Actualiza la página." }],
+  ] as const) {
+    const error = await run().catch((failure: unknown) => failure);
+    expect(error).toMatchObject({ code: "VALIDATION_FAILED" });
+    expect(jobError(error, "create").fields).toEqual(fields);
+  }
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it.each([true, false])("checks PATCH supervisor against the nested snapshot at dispatch (valid receipt: %s)", async valid => {
+  const current = structuredClone(versionSevenDetail);
+  const receipt = structuredClone(editedDetail.PATCH);
+  let release!: (response: Response) => void;
+  const fetcher = vi.fn<typeof fetch>().mockReturnValue(new Promise(resolve => { release = resolve; }));
+  const pending = edit.PATCH(createJobsApi({ fetcher }), current);
+  expect(fetcher).toHaveBeenCalledOnce();
+  current.supervisor.id = 52;
+  if (!valid) receipt.supervisor.id = 52;
+  release(Response.json(receipt));
+  if (valid) await expect(pending).resolves.toEqual(receipt);
+  else await expect(pending).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each(["navigation", "navigation after rejection", "deadline with 401", "deadline with network failure"])(
+  "handles %s while duplicate recovery waits for its search", async interruption => {
+    const caller = new AbortController();
+    let reject!: (reason: unknown) => void;
+    const listJobs = vi.fn<() => Promise<never>>().mockReturnValue(new Promise((_resolve, fail) => { reject = fail; }));
+    const pending = findJobByCode({ listJobs }, "OBR-001", "reader", caller.signal);
+    const unauthorized = new JobFailure("SESSION_REQUIRED", 401, {
+      message: "Tu sesión terminó. Inicia sesión de nuevo para continuar.", fields: {}, recovery: "sign-in",
+    });
+    const deadline = new DOMException("Caller deadline", "TimeoutError");
+    if (interruption === "navigation after rejection") {
+      const forbidden = new JobFailure("FORBIDDEN", 403, {
+        message: "Tu perfil no tiene permiso para realizar esta acción.", fields: {}, recovery: "none",
+      });
+      reject(forbidden);
+      queueMicrotask(() => caller.abort("navigation"));
+    } else {
+      caller.abort(interruption === "navigation" ? "navigation" : deadline);
+      reject(interruption === "deadline with network failure" ? new TypeError("Network failure") : unauthorized);
+    }
+    if (interruption.startsWith("navigation")) await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+    else await expect(pending).rejects.toBe(interruption === "deadline with 401" ? unauthorized : deadline);
+    expect(listJobs).toHaveBeenCalledOnce();
+  },
+);
+
+it("rejects a create receipt whose last write precedes creation by one millisecond", async () => {
+  const receipt = { ...detail, createdAt: "2026-11-23T12:00:00.002Z", updatedAt: "2026-11-23T12:00:00.001Z" };
+  const { api } = setup(creationReceipt(receipt));
+  const rejected = vi.fn();
+  const fulfilled = vi.fn();
+  await api.createJob(createInput, key, signal()).then(fulfilled, rejected);
+  expect(fulfilled).not.toHaveBeenCalled();
+  expect(rejected).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: "INVALID_RESPONSE" }));
+  expect(jobError(rejected.mock.calls[0][0], "create").recovery).toBe("retry-same-create");
+});
+
+it("rejects reversed UTC timestamps on GET and no-op mutation receipts", async () => {
+  const receipt = { ...versionSevenDetail, updatedAt: "2025-11-23T12:00:00Z" };
+  const { api } = setup(Response.json(receipt), Response.json(receipt), Response.json(receipt));
+  await expect(api.getJob(31, "management", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.updateJob(31, { version: 7, name: receipt.name }, signal(), receipt))
+    .rejects.toMatchObject({ code: "INVALID_JOB_SNAPSHOT" });
+  await expect(api.replaceAssignments(31, { ...clearTeam, technicianIds: [61] }, signal(), receipt))
+    .rejects.toMatchObject({ code: "INVALID_JOB_SNAPSHOT" });
+});
+
+for (const method of writeMethods) {
+  it.each([
+    ...(["version", "jobCode", "status", "closedAt", "budget", "createdAt", "updatedAt",
+      "name", "description", "location", "startDate", "endDate"] as const)
+      .map(field => {
+        const current: Partial<OperationalJobDetail> = { ...versionSevenDetail };
+        delete current[field];
+        return [field, current] as const;
+      }),
+    ["client", { ...versionSevenDetail, client: undefined }],
+    ["supervisor", { ...versionSevenDetail, supervisor: undefined }],
+    ["supervisor ID", { ...versionSevenDetail, supervisor: { ...detail.supervisor, id: undefined } }],
+    ["team", { ...versionSevenDetail, technicians: undefined }],
+    ["technician ID", { ...versionSevenDetail, technicians: [{ ...technician, id: undefined }] }],
+    ["technician", { ...versionSevenDetail, technicians: [undefined] }],
+    ["detail", undefined],
+  ] as const)(`rejects a ${method} snapshot missing %s before fetch`, async (_field, current) => {
+    const { api, fetcher } = setup(Response.json(editedDetail[method]));
+    await expect(edit[method](api, current as OperationalJobDetail)).rejects.toMatchObject({
+      code: "INVALID_JOB_SNAPSHOT", feedback: { recovery: "refresh-and-review" },
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it(`accepts a complete proxied ${method} snapshot with uncloneable joined values`, async () => {
+    const current = new Proxy({
+      ...versionSevenDetail,
+      supervisor: new Proxy(versionSevenDetail.supervisor, {}),
+      extra: () => undefined,
+    }, {});
+    const receipt = editedDetail[method];
+    const { api, fetcher } = setup(Response.json(receipt));
+    await expect(edit[method](api, current)).resolves.toEqual(receipt);
+    expect(fetcher).toHaveBeenCalledOnce();
+  });
+
+  it(`rejects a ${method} receipt for a different job ID`, async () => {
+    const { api } = setup(Response.json({ ...editedDetail[method], id: 32 }));
+    await expect(edit[method](api, versionSevenDetail)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  });
+}
+
+const laterWrite = "2026-11-24T12:30:00.123Z";
+const laterSupervisor = { ...detail.supervisor, id: 52 };
+const laterTechnician = { ...technician, id: 62 };
+
+it("accepts a later PATCH that changes location and clears a stored description", async () => {
+  const current = { ...versionSevenDetail, description: "Descripción anterior" };
+  const patch = { version: 7, location: "Concepción", description: null };
+  const receipt = { ...current, ...patch, version: 8, updatedAt: laterWrite };
+  const { api, fetcher } = setup(Response.json(receipt));
+  await expect(api.updateJob(31, patch, signal(), current)).resolves.toEqual(receipt);
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual(patch);
+});
+
+it("accepts a later PUT that replaces the supervisor and adds a technician", async () => {
+  const replacement = { ...clearTeam, supervisorId: 52, technicianIds: [61, 62] };
+  const receipt = { ...editedDetail.PUT, updatedAt: laterWrite, supervisor: laterSupervisor, technicians: [technician, laterTechnician] };
+  const { api, fetcher } = setup(Response.json(receipt));
+  await expect(api.replaceAssignments(31, replacement, signal(), versionSevenDetail)).resolves.toEqual(receipt);
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual(replacement);
+});
+
+it.each([
+  { description: "Otra descripción" }, { location: "Concepción" },
+  { startDate: "2026-11-24" }, { endDate: "2026-12-05" },
+])("rejects a PUT receipt with changed protected metadata %j", async change => {
+  const { api } = setup(Response.json({ ...editedDetail.PUT, ...change }));
+  await expect(edit.PUT(api, versionSevenDetail)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+for (const method of ["POST", "PUT"] as const) {
+  it.each([
+    ["supervisorId", true], ["supervisorId", false], ["technicianIds", true], ["technicianIds", false],
+  ] as const)(`uses the submitted ${method} team after the caller mutates %s (valid receipt: %s)`, async (field, valid) => {
+    const input = { ...createInput, supervisorId: 52, technicianIds: [62] };
+    const replacement = { ...clearTeam, supervisorId: input.supervisorId, technicianIds: input.technicianIds };
+    let release!: (response: Response) => void;
+    const fetcher = vi.fn<typeof fetch>().mockReturnValue(new Promise(resolve => { release = resolve; }));
+    const api = createJobsApi({ fetcher });
+    const pending = method === "POST" ? api.createJob(input, key, signal())
+      : api.replaceAssignments(31, replacement, signal(), versionSevenDetail);
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toMatchObject({ supervisorId: 52, technicianIds: [62] });
+    if (field === "supervisorId") {
+      input.supervisorId = 51;
+      replacement.supervisorId = 51;
+    } else {
+      input.technicianIds[0] = 61;
+    }
+    const receipt = {
+      ...(method === "POST" ? detail : editedDetail.PUT),
+      supervisor: !valid && field === "supervisorId" ? detail.supervisor : laterSupervisor,
+      technicians: [!valid && field === "technicianIds" ? technician : laterTechnician],
+    };
+    release(method === "POST" ? creationReceipt(receipt) : Response.json(receipt));
+    if (valid) await expect(pending).resolves.toEqual(receipt);
+    else await expect(pending).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  });
+}
+
+it("preserves the exact create and retry JSON with explicit null description and omitted technicians", async () => {
+  const receipt = { ...detail, technicians: [] };
+  const { api, fetcher } = setup(creationReceipt(receipt), creationReceipt(receipt));
+  const input = { ...createInput, description: null, technicianIds: undefined };
+  for (let attempt = 0; attempt < 2; attempt++) {
+    await expect(api.createJob(input, key, signal())).resolves.toEqual(receipt);
+  }
+  const expected = {
+    jobCode: "OBR-001", name: "Instalación", location: "Chillán", clientId: 41,
+    startDate: "2026-11-23", endDate: "2026-12-04", supervisorId: 51, description: null,
+  };
+  expect(fetcher.mock.calls.map(([, init]) => JSON.parse(String(init?.body)))).toEqual([expected, expected]);
+  expect(fetcher.mock.calls.map(([, init]) => new Headers(init?.headers).get("Idempotency-Key")))
+    .toEqual([key.toLowerCase(), key.toLowerCase()]);
+});
+
+it("rejects a UUID with one missing hex digit before fetch", async () => {
+  const { api, fetcher } = setup();
+  await expect(api.createJob(createInput, key.slice(0, -1), signal())).rejects.toMatchObject({
+    code: "VALIDATION_FAILED", status: 400, feedback: { fields: { "Idempotency-Key": "Revisa el formato de este campo." } },
+  });
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it.each(["finance", "reader"] as const)("rejects operational detail and supervisor-bearing summaries for %s", async role => {
+  const { api } = setup(Response.json(detail), Response.json(page([summary])));
+  await expect(api.getJob(31, role, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.listJobs({ status: "en_proceso" }, role, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it("keeps a decoded create 409 when the caller deadline lands before the adapter resumes", async () => {
+  const caller = new AbortController();
+  const clearTimer = globalThis.clearTimeout;
+  vi.spyOn(globalThis, "clearTimeout").mockImplementationOnce((...args) => {
+    clearTimer(...args);
+    queueMicrotask(() => caller.abort(new DOMException("Caller deadline", "TimeoutError")));
+  });
+  const { api } = setup(Response.json({ code: "JOB_CODE_TAKEN" }, { status: 409 }));
+  const message = "Este código de obra ya está registrado. Revisa la obra existente.";
+  await expect(api.createJob(createInput, key, caller.signal)).rejects.toMatchObject({
+    code: "JOB_CODE_TAKEN", status: 409, message, feedback: { message, fields: { jobCode: message }, recovery: "find-existing-job" },
+  });
+  expect(caller.signal.aborted).toBe(true);
+});
+
+it("discards an exact duplicate-code match when navigation follows a resolved search", async () => {
+  const caller = new AbortController();
+  let release!: (value: JobPage<typeof basicSummary>) => void;
+  const result = new Promise<JobPage<typeof basicSummary>>(resolve => { release = resolve; });
+  const listJobs = vi.fn().mockReturnValue(result);
+  const pending = findJobByCode({ listJobs }, createInput.jobCode, "reader", caller.signal);
+  release({ items: [basicSummary], total: 1, limit: 20, offset: 0 });
+  queueMicrotask(() => caller.abort("navigation"));
+  await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+  expect(listJobs).toHaveBeenCalledOnce();
+});
+
+for (const method of writeMethods) {
+  it.each([
+    ["null creation timestamp", { createdAt: null }],
+    ["invalid update timestamp", { updatedAt: "2026-11-31T12:00:00Z" }],
+    ["reverse timestamp order", { updatedAt: "2026-11-22T12:00:00Z" }],
+    ["duplicate technicians", { technicians: [technician, technician] }],
+    ["overlapping assignments", { technicians: [{ ...technician, id: supervisor.id }] }],
+    ["oversized team", { technicians: Array.from({ length: 101 }, (_, index) => ({ ...technician, id: 61 + index })) }],
+    ["invalid supervisor ID", { supervisor: { ...detail.supervisor, id: 0 } }],
+    ["invalid client ID", { client: { ...detail.client, id: 0 } }],
+    ["invalid version", { version: 2147483648 }],
+    ["malformed job code", { jobCode: "bad code" }],
+    ["unknown status", { status: "abierta" }],
+    ["closure on an open job", { closedAt: detail.updatedAt }],
+    ["premature closure on a closed job", { status: "finalizada", closedAt: "2026-11-22T12:00:00Z" }],
+    ["non-null budget placeholder", { budget: 3 }],
+    ["blank stored name", { name: "" }],
+    ["invalid stored location", { location: null }],
+    ["invalid stored description", { description: "A\u0007B" }],
+    ["invalid starting date", { startDate: "2026-11-31" }],
+    ["invalid ending date", { endDate: "2026-12-32" }],
+    ["reversed date range", { endDate: "2026-11-22" }],
+  ] as const)(`rejects a ${method} snapshot with %s before dispatch`, async (_case, change) => {
+    const current = { ...versionSevenDetail, ...change } as OperationalJobDetail;
+    const { api, fetcher } = setup(Response.json(editedDetail[method]));
+    await expect(edit[method](api, current)).rejects.toMatchObject({
+      code: "INVALID_JOB_SNAPSHOT", feedback: { recovery: "refresh-and-review" },
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+}
+
+it("cannot confirm replacing a duplicate snapshot team at the old version", async () => {
+  const current = { ...versionSevenDetail, technicians: [technician, technician] };
+  const { api, fetcher } = setup(Response.json({ ...current, technicians: [technician, laterTechnician] }));
+  await expect(api.replaceAssignments(31, { ...clearTeam, technicianIds: [61, 62] }, signal(), current))
+    .rejects.toMatchObject({ code: "INVALID_JOB_SNAPSHOT" });
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["name", { name: "Obra norte" }, { name: "Obra norte" }],
+  ["location", { location: "Concepción" }, { location: "Concepción" }],
+  ["description replacement", { description: "Descripción nueva" }, { description: "Descripción nueva" }],
+  ["description clear", { description: null }, { description: null }],
+  ["client ID", { clientId: 42 }, { client: { ...detail.client, id: 42 } }],
+  ["start date", { startDate: "2026-11-24" }, { startDate: "2026-11-24" }],
+  ["end date", { endDate: "2026-12-05" }, { endDate: "2026-12-05" }],
+] as const)("confirms an effective PATCH changing only %s at the next version", async (_field, patch, change) => {
+  const current = { ...versionSevenDetail, description: "Descripción anterior" };
+  const receipt = { ...current, ...change, version: 8, updatedAt: laterWrite };
+  const { api, fetcher } = setup(Response.json(receipt), Response.json({ ...receipt, version: 7 }));
+  const input = { version: 7, ...patch };
+  await expect(api.updateJob(31, input, signal(), current)).resolves.toEqual(receipt);
+  await expect(api.updateJob(31, input, signal(), current)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual(input);
+});
+
+it.each([
+  ["supervisor only", 52, [61], laterSupervisor, [technician]],
+  ["technician addition", 51, [61, 62], detail.supervisor, [technician, laterTechnician]],
+  ["technician removal", 51, [], detail.supervisor, []],
+  ["technician replacement", 51, [62], detail.supervisor, [laterTechnician]],
+] as const)("confirms an effective PUT changing %s at the next version", async (_case, supervisorId, ids, supervisor, technicians) => {
+  const receipt = { ...versionSevenDetail, supervisor, technicians, version: 8, updatedAt: laterWrite };
+  const { api, fetcher } = setup(Response.json(receipt), Response.json({ ...receipt, version: 7 }));
+  const input = { version: 7, supervisorId, technicianIds: [...ids] };
+  await expect(api.replaceAssignments(31, input, signal(), versionSevenDetail)).resolves.toEqual(receipt);
+  await expect(api.replaceAssignments(31, input, signal(), versionSevenDetail)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual(input);
+});
+
+it("rejects a capped PUT receipt for an effective replacement at the maximum version", async () => {
+  const version = 2147483647;
+  const current = { ...versionSevenDetail, version };
+  const receipt = { ...current, technicians: [], updatedAt: laterWrite };
+  const { api, fetcher } = setup(Response.json(receipt), Response.json(current));
+  await expect(api.replaceAssignments(31, { ...clearTeam, version }, signal(), current))
+    .rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.replaceAssignments(31, { ...clearTeam, version, technicianIds: [61] }, signal(), current))
+    .resolves.toEqual(current);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it.each(["POST", "PATCH", "PUT"] as const)("rejects a %s receipt when only the second technician differs", async method => {
+  const current = { ...versionSevenDetail, technicians: [technician, laterTechnician] };
+  const wrongTeam = [{ ...technician }, { ...laterTechnician, id: 63 }];
+  const { api } = setup(method === "POST" ? creationReceipt({ ...detail, technicians: wrongTeam })
+    : Response.json({ ...editedDetail[method], technicians: wrongTeam }));
+  const pending = method === "POST" ? api.createJob({ ...createInput, technicianIds: [61, 62] }, key, signal())
+    : method === "PATCH" ? edit.PATCH(api, current)
+      : api.replaceAssignments(31, { ...clearTeam, technicianIds: [61, 62] }, signal(), versionSevenDetail);
+  await expect(pending).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each([
+  ["before creation", "2026-11-22T12:00:00Z", false],
+  ["just before the last write", "2026-11-25T12:00:00.001Z", false],
+  ["at the last write", "2026-11-25T12:00:00.002Z", true],
+  ["after the last write", "2026-11-25T12:00:00.003Z", true],
+  ["unknown for a historical closure", null, true],
+] as const)("validates a closed job with closure %s", async (_case, closedAt, valid) => {
+  const record = { ...detail, status: "finalizada", closedAt, updatedAt: "2026-11-25T12:00:00.002Z" };
+  const { api } = setup(Response.json(record));
+  const pending = api.getJob(31, "management", signal());
+  if (valid) await expect(pending).resolves.toEqual(record);
+  else await expect(pending).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each([
+  ["detail supervisor", { ...detail, supervisor: { ...detail.supervisor, id: 0 } },
+    (api: JobsApi) => api.getJob(31, "management", signal())],
+  ["detail technician", { ...detail, technicians: [{ ...technician, id: 61.5 }] },
+    (api: JobsApi) => api.getJob(31, "technician", signal())],
+  ["list supervisor", page([{ ...summary, supervisor: { ...supervisor, id: "51" } }]),
+    (api: JobsApi) => api.listJobs({ status: "en_proceso" }, "supervisor", signal())],
+  ["assignable account", page([{ ...supervisor, role: "supervisor", id: 2147483648 }]),
+    (api: JobsApi) => api.listAssignableAccounts({ role: "supervisor" }, signal())],
+  ["agenda client", page([{ ...agendaItem, client: { ...agendaItem.client, id: -1 } }]),
+    (api: JobsApi) => api.listAgenda({ status: "en_proceso" }, signal())],
+] as const)("rejects malformed linked IDs for %s", async (_case, body, run) => {
+  const { api } = setup(Response.json(body));
+  await expect(run(api)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each([0, 1.5, -1, 2147483648])("rejects budgetId %s outside the positive int32 range on list and detail", async budgetId => {
+  const { api } = setup(Response.json(page([{ ...summary, budgetId }])), Response.json({ ...detail, budgetId }));
+  await expect(api.listJobs({ status: "en_proceso" }, "management", signal()))
+    .rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.getJob(31, "management", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each([1, 2147483647])("ignores a valid additive budgetId at boundary %s", async budgetId => {
+  const { api } = setup(Response.json(page([{ ...summary, budgetId }])), Response.json({ ...detail, budgetId }));
+  await expect(api.listJobs({ status: "en_proceso" }, "management", signal())).resolves.toEqual(page([summary]));
+  await expect(api.getJob(31, "management", signal())).resolves.toEqual(detail);
+});
+
+it("rejects a partially consumed create body even if the unread bytes form a valid receipt", async () => {
+  const chunks = ["not JSON ", JSON.stringify(detail)];
+  const response = new Response(new ReadableStream({
+    start(stream) {
+      for (const chunk of chunks) stream.enqueue(new TextEncoder().encode(chunk));
+      stream.close();
+    },
+  }), { status: 201, headers: { Location: "/api/jobs/31" } });
+  const reader = response.body!.getReader();
+  await reader.read();
+  reader.releaseLock();
+  expect(response.bodyUsed).toBe(true);
+  const { api, fetcher } = setup(response, creationReceipt());
+  const pending = api.createJob(createInput, key, signal());
+  await expect(pending).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await pending.then(undefined, error => expect(jobError(error, "create").recovery).toBe("retry-same-create"));
+  expect(fetcher).toHaveBeenCalledOnce();
+  await expect(api.createJob(createInput, key, signal())).resolves.toEqual(detail);
+  expect(fetcher.mock.calls.map(([, init]) => new Headers(init?.headers).get("Idempotency-Key")))
+    .toEqual([key.toLowerCase(), key.toLowerCase()]);
+  expect(fetcher.mock.calls[1][1]?.body).toBe(fetcher.mock.calls[0][1]?.body);
+});
+
+it.each([TypeError, SyntaxError])("classifies a 201 stream read failure (%s) before decoding the receipt", async ErrorType => {
+  const response = new Response(new ReadableStream({
+    pull(stream) { stream.error(new ErrorType("Private transport failure")); },
+  }), { status: 201, headers: { Location: "/api/jobs/31" } });
+  const { api, fetcher } = setup(response);
+  const decode = vi.spyOn(jobDecoders, "decodeJobDetail");
+  try {
+    const pending = api.createJob(createInput, key, signal());
+    await expect(pending).rejects.toMatchObject({ code: "NETWORK" });
+    await pending.then(undefined, error => expect(jobError(error, "create")).toEqual({
+      message: "No pudimos conectar con Omega. Revisa tu conexión y vuelve a intentarlo. No pudimos confirmar si se creó la obra. Reintenta con la misma clave de idempotencia y los mismos datos.",
+      recovery: "retry-same-create", fields: {},
+    }));
+    expect(decode).not.toHaveBeenCalled();
+    expect(fetcher).toHaveBeenCalledOnce();
+    expect(response.body?.locked).toBe(false);
+  } finally { decode.mockRestore(); }
+});
+
+for (const kind of ["register", "agenda"] as const) {
+  it.each([
+    ["a job ending before from", { from: "2026-12-05" }, [agendaItem]],
+    ["a job starting after to", { to: "2026-11-22" }, [agendaItem]],
+    ["descending start dates", {}, [agendaItem, { ...agendaItem, id: 32, jobCode: "OBR-002", startDate: "2026-11-22" }]],
+    ["descending IDs on the same date", {}, [{ ...agendaItem, id: 32, jobCode: "OBR-002" }, agendaItem]],
+  ] as const)(`rejects ${kind} pages with %s`, async (_case, bounds, records) => {
+    const items = kind === "register" ? records.map(job => ({ ...job, budget: null, version: 1 })) : records;
+    const { api } = setup(Response.json(page([...items])));
+    const filters = { status: "en_proceso", ...bounds } as const;
+    const pending = kind === "register" ? api.listJobs(filters, "reader", signal()) : api.listAgenda(filters, signal());
+    await expect(pending).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  });
+}
+
+it("accepts inclusive overlap boundaries and the ID tie-breaker on agenda pages", async () => {
+  const items = [agendaItem, { ...agendaItem, id: 32, jobCode: "OBR-002" },
+    { ...agendaItem, id: 30, jobCode: "OBR-003", startDate: agendaItem.endDate }];
+  const { api } = setup(Response.json(page(items)));
+  await expect(api.listAgenda({ status: "en_proceso", from: agendaItem.endDate, to: agendaItem.endDate }, signal()))
+    .resolves.toEqual(page(items));
+});
+
+it.each([
+  [{ clientId: 42 }, summary, "management"],
+  [{ supervisorId: 52 }, summary, "management"],
+  [{ supervisorId: 51 }, basicSummary, "reader"],
+] as const)("rejects a job page that cannot match its exact filter %j", async (filter, item, role) => {
+  const { api } = setup(Response.json(page([item])));
+  await expect(api.listJobs({ status: "en_proceso", ...filter }, role, signal()))
+    .rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it("rejects otherwise valid projections for an unsupported jobs read role", async () => {
+  const role = "warehouse" as never;
+  const { api } = setup(Response.json(page([basicSummary])), Response.json(detail));
+  await expect(api.listJobs({ status: "en_proceso" }, role, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.getJob(31, role, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+for (const method of writeMethods) {
+  it.each([
+    ["supervisor role", { ...versionSevenDetail, supervisor: { ...detail.supervisor, role: "technician" } }],
+    ["technician role", { ...versionSevenDetail, technicians: [{ ...technician, role: "supervisor" }] }],
+    ["inherited assignment fields", { ...versionSevenDetail, technicians: [Object.create(technician)] }],
+    ["unreadable creation time", Object.defineProperty({ ...versionSevenDetail }, "createdAt", {
+      get() { throw new TypeError("Private snapshot error"); },
+    })],
+  ] as const)(`rejects an invalid ${method} snapshot with %s before fetch`, async (_case, current) => {
+    const { api, fetcher } = setup(Response.json(editedDetail[method]));
+    await expect(edit[method](api, current as OperationalJobDetail)).rejects.toMatchObject({
+      code: "INVALID_JOB_SNAPSHOT",
+      feedback: {
+        message: "Los datos de la obra no coinciden con la solicitud. Vuelve a cargar el detalle antes de guardar.",
+        recovery: "refresh-and-review",
+      },
+    });
+    expect(fetcher).not.toHaveBeenCalled();
+  });
+
+  it(`accepts 100 stored technicians and the last version increment on ${method}`, async () => {
+    const technicians = Array.from({ length: 100 }, (_, index) => ({ ...technician, id: 61 + index }));
+    const current = { ...detail, version: 2147483646, technicians };
+    const receipt = method === "PATCH" ? { ...current, version: 2147483647, name: "Obra norte" }
+      : { ...current, version: 2147483647, technicians: [] };
+    const { api, fetcher } = setup(Response.json(receipt));
+    const pending = method === "PATCH" ? api.updateJob(31, { version: current.version, name: receipt.name }, signal(), current)
+      : api.replaceAssignments(31, { version: current.version, supervisorId: 51, technicianIds: [] }, signal(), current);
+    await expect(pending).resolves.toEqual(receipt);
+    expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body)).version).toBe(2147483646);
+  });
+
+  it.each([null, "2026-11-25T12:00:00Z"])(`rejects a fabricated open ${method} receipt for closedAt=%j and preserves the real conflict`, async closedAt => {
+    const current = { ...versionSevenDetail, status: "finalizada" as const, closedAt };
+    const { api, fetcher } = setup(Response.json(editedDetail[method]), Response.json({ code: "JOB_CLOSED" }, { status: 409 }));
+    await expect(edit[method](api, current)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+    await expect(edit[method](api, current)).rejects.toMatchObject({
+      code: "JOB_CLOSED", status: 409,
+      feedback: { message: "La obra está finalizada y no permite cambios.", recovery: "refresh-closed-job", fields: {} },
+    });
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+}
+
+it.each([
+  ["warehouse", {}, page([], 7, 20, 20)],
+  ["finance", { technicianId: 61 }, page([basicSummary], 21, 20, 20)],
+  ["supervisor", { supervisorId: 51 }, page([summary], 21, 20, 20)],
+  ["reader", { technicianId: 61 }, page([], 0, 20, 20)],
+] as const)("rejects successful register pages with unauthorized role/filter combinations for %s", async (role, filters, body) => {
+  const { api } = setup(Response.json(body), Response.json({ code: "FORBIDDEN" }, { status: 403 }),
+    Response.json({ code: "SESSION_REQUIRED" }, { status: 401 }));
+  const list = () => api.listJobs({ status: "en_proceso", offset: 20, ...filters }, role as Parameters<JobsApi["listJobs"]>[1], signal());
+  await expect(list()).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(list()).rejects.toMatchObject({ code: "FORBIDDEN", status: 403 });
+  const expired = vi.fn();
+  window.addEventListener("omega:session-required", expired);
+  try {
+    await expect(list()).rejects.toMatchObject({ code: "SESSION_REQUIRED", status: 401 });
+    expect(expired).toHaveBeenCalledOnce();
+  } finally { window.removeEventListener("omega:session-required", expired); }
+});
+
+it.each([
+  ["job code", { ...basicSummary, jobCode: "OBR_NORTE" }, " obr_ "],
+  ["job name", { ...basicSummary, name: "AVANCE 75%" }, " avance 75% "],
+  ["client legal name", { ...basicSummary, client: { ...basicSummary.client, name: "Taller Ñuble_70%" } }, " ÑUBLE_70% "],
+] as const)("validates normalized literal job search using %s", async (_field, item, q) => {
+  const { api } = setup(Response.json(page([item])));
+  await expect(api.listJobs({ status: "en_proceso", q }, "reader", signal())).resolves.toEqual(page([item]));
+});
+
+it("rejects ambiguous duplicate-code recovery across otherwise distinct job rows", async () => {
+  const { api, fetcher } = setup(Response.json(page([basicSummary, { ...basicSummary, id: 32 }])));
+  await expect(findJobByCode(api, basicSummary.jobCode, "reader", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it("rejects duplicate job IDs even when distinct codes and dates are in order", async () => {
+  const { api } = setup(Response.json(page([basicSummary, { ...basicSummary, jobCode: "OBR-002", startDate: basicSummary.endDate }])));
+  await expect(api.listJobs({ status: "en_proceso" }, "reader", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each([
+  [[61, "Ana"], [61, "Bea"]],
+  [[62, "Ana"], [61, "Ana"]],
+] as const)("rejects repeated account IDs or misordered account rows (%j, %j)", async (...rows) => {
+  const items = rows.map(([id, displayName]) => ({ id, displayName, role: "technician" }));
+  const { api } = setup(Response.json(page(items)));
+  await expect(api.listAssignableAccounts({ role: "technician" }, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it("accepts name order and increasing IDs for tied account names", async () => {
+  const rows = [[63, "Alegre"], [61, "Ávila"], [62, "Ávila"]] as const;
+  const items = rows.map(([id, displayName]) => ({ id, displayName, role: "technician" }));
+  const { api } = setup(Response.json(page(items)));
+  await expect(api.listAssignableAccounts({ role: "technician" }, signal())).resolves.toEqual(page(items));
+});
+
+it("allows an empty page at maximum offset but rejects an impossible job at that offset", async () => {
+  const offset = 2147483647;
+  const empty = page([], offset, 1, offset);
+  const impossible = page([basicSummary], offset + 1, 1, offset);
+  const { api } = setup(Response.json(empty), Response.json(impossible));
+  const list = () => api.listJobs({ status: "en_proceso", limit: 1, offset }, "reader", signal());
+  await expect(list()).resolves.toEqual(empty);
+  await expect(list()).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each(["en_proceso", "finalizada"] as const)("finds an exact %s code on page three", async status => {
+  const candidates = Array.from({ length: 40 }, (_, index) => ({
+    ...basicSummary, status, id: index + 1, jobCode: `OBR-001-${index}`,
+  }));
+  const exact = { ...basicSummary, id: 41, status };
+  const responses = [
+    Response.json(page(candidates.slice(0, 20), 41)), Response.json(page(candidates.slice(20), 41, 20, 20)),
+    Response.json(page([exact], 41, 20, 40)),
+  ];
+  const previous = status === "finalizada" ? [Response.json(page([]))] : [];
+  const { api, fetcher } = setup(...previous, ...responses);
+  await expect(findJobByCode(api, "OBR-001", "reader", signal())).resolves.toEqual(exact);
+  const requests = fetcher.mock.calls.map(([url]) => new URL(String(url)).searchParams);
+  expect(requests.map(params => [params.get("status"), params.get("offset")])).toEqual([
+    ...(previous.length ? [["en_proceso", "0"]] : []),
+    [status, "0"], [status, "20"], [status, "40"],
+  ]);
+});
+
+it("rejects a failed second status request instead of reporting no duplicate", async () => {
+  const { api, fetcher } = setup(Response.json(page([])), new Response(null, { status: 503 }));
+  await expect(findJobByCode(api, "OBR-001", "reader", signal())).rejects.toMatchObject({ code: "HTTP_503", status: 503 });
+  expect(fetcher.mock.calls.map(([url]) => new URL(String(url)).searchParams.get("status"))).toEqual(["en_proceso", "finalizada"]);
+});
+
+it("rejects a valid creation JSON followed by incomplete UTF-8 before schema decoding", async () => {
+  const json = new TextEncoder().encode(JSON.stringify(detail));
+  const response = new Response(new Uint8Array([...json, 0xe2, 0x82]), {
+    status: 201, headers: { Location: "/api/jobs/31" },
+  });
+  const { api } = setup(response);
+  const decode = vi.spyOn(jobDecoders, "decodeJobDetail");
+  const rejected = vi.fn();
+  try {
+    await api.createJob(createInput, key, signal()).then(() => expect.unreachable("Expected invalid UTF-8"), rejected);
+    expect(rejected).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: "INVALID_RESPONSE" }));
+    expect(decode).not.toHaveBeenCalled();
+    expect(jobError(rejected.mock.calls[0][0], "create").recovery).toBe("retry-same-create");
+  } finally { decode.mockRestore(); }
+});
+
+it("exposes the contract-specific detail and summary return types for every role", () => {
+  const { api } = setup();
+  expectTypeOf(api.getJob<"management">).returns.toEqualTypeOf<Promise<OperationalJobDetail>>();
+  expectTypeOf(api.getJob<"supervisor">).returns.toEqualTypeOf<Promise<OperationalJobDetail>>();
+  expectTypeOf(api.getJob<"technician">).returns.toEqualTypeOf<Promise<OperationalJobDetail>>();
+  expectTypeOf(api.getJob<"reader">).returns.toEqualTypeOf<Promise<BasicJobDetail>>();
+  expectTypeOf(api.getJob<"finance">).returns.toEqualTypeOf<Promise<BasicJobDetail>>();
+
+  expectTypeOf(api.listJobs<"management">).returns.toEqualTypeOf<Promise<JobPage<SupervisedJobSummary>>>();
+  expectTypeOf(api.listJobs<"supervisor">).returns.toEqualTypeOf<Promise<JobPage<SupervisedJobSummary>>>();
+  expectTypeOf(api.listJobs<"technician">).returns.toEqualTypeOf<Promise<JobPage<BasicJobSummary>>>();
+  expectTypeOf(api.listJobs<"reader">).returns.toEqualTypeOf<Promise<JobPage<BasicJobSummary>>>();
+  expectTypeOf(api.listJobs<"finance">).returns.toEqualTypeOf<Promise<JobPage<BasicJobSummary>>>();
+});
+
+it.each([
+  ["technician", []],
+  ["technician", [{ ...technician, isActive: false }]],
+  ["supervisor", [technician]],
+] as const)("rejects a %s detail that cannot contain the active requester (%j)", async (role, technicians) => {
+  const body = { ...detail, supervisor: { ...detail.supervisor, isActive: role !== "supervisor" }, technicians };
+  const { api } = setup(Response.json(body), Response.json(body));
+  await expect(api.getJob(31, role, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.getJob(31, "management", signal())).resolves.toEqual(body);
+});
+
+it("requires one supervisor ID across a supervisor register page", async () => {
+  const items = [summary, { ...summary, id: 32, jobCode: "OBR-002", supervisor: { id: 52, displayName: "Otra persona" } }];
+  const sameActor = [summary, { ...items[1], supervisor }];
+  const { api } = setup(Response.json(page(items)), Response.json(page(items)), Response.json(page(sameActor)),
+    Response.json(page([], 5, 20, 20)));
+  const filters = { status: "en_proceso" } as const;
+  await expect(api.listJobs(filters, "supervisor", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.listJobs(filters, "management", signal())).resolves.toEqual(page(items));
+  await expect(api.listJobs(filters, "supervisor", signal())).resolves.toEqual(page(sameActor));
+  await expect(api.listJobs({ ...filters, offset: 20 }, "supervisor", signal())).resolves.toEqual(page([], 5, 20, 20));
+});
+
+it.each(["Σ", "σ"])("matches Greek sigma %j in job and account searches", async q => {
+  const job = { ...basicSummary, name: "ΟΣ" };
+  const account = { ...supervisor, role: "supervisor", displayName: "ΟΣ" };
+  const { api } = setup(Response.json(page([job])), Response.json(page([account])));
+  await expect(api.listJobs({ status: "en_proceso", q }, "reader", signal())).resolves.toEqual(page([job]));
+  await expect(api.listAssignableAccounts({ role: "supervisor", q }, signal())).resolves.toEqual(page([account]));
+});
+
+it("accepts assignable-account ordering with the database collation", async () => {
+  const items = [{ id: 51, role: "supervisor", displayName: "Nube" }, { id: 52, role: "supervisor", displayName: "Ñandú" }];
+  const { api } = setup(Response.json(page(items)));
+  await expect(api.listAssignableAccounts({ role: "supervisor" }, signal())).resolves.toEqual(page(items));
+});
+
+it("decodes an assignable account with a UTF-8 character split across chunks", async () => {
+  const body = page([{ ...supervisor, role: "supervisor", displayName: "Muñoz" }]);
+  const bytes = new TextEncoder().encode(JSON.stringify(body));
+  // Split between 0xC3 and 0xB1, the UTF-8 bytes for ñ.
+  const split = bytes.indexOf(0xc3) + 1;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(bytes.subarray(0, split));
+      controller.enqueue(bytes.subarray(split));
+      controller.close();
+    },
+  });
+  const { api } = setup(new Response(stream, { headers: { "Content-Type": "application/json" } }));
+
+  await expect(api.listAssignableAccounts({ role: "supervisor" }, signal())).resolves.toEqual(body);
+});
+
+it.each(["register client", "agenda client", "register supervisor"])("rejects conflicting %s names for the same joined ID", async kind => {
+  const client = { ...agendaItem.client, name: "Otro nombre" };
+  const second = { id: 32, jobCode: "OBR-002" };
+  const items = kind === "agenda client" ? [agendaItem, { ...agendaItem, ...second, client }]
+    : [summary, { ...summary, ...second, ...(kind === "register client" ? { client } : {
+      supervisor: { ...supervisor, displayName: "Otro nombre" },
+    }) }];
+  const { api } = setup(Response.json(page(items)));
+  const filters = { status: "en_proceso" } as const;
+  const pending = kind === "agenda client" ? api.listAgenda(filters, signal()) : api.listJobs(filters, "management", signal());
+  await expect(pending).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each([0, 20])("requires a zero filtered total for mutually exclusive assignment filters at offset %s", async offset => {
+  const { api } = setup(Response.json(page(offset === 0 ? [summary] : [], 1, 20, offset)),
+    Response.json(page([], 0, 20, offset)));
+  const filters = { status: "en_proceso", supervisorId: 51, technicianId: 51, offset } as const;
+  await expect(api.listJobs(filters, "management", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.listJobs(filters, "management", signal())).resolves.toEqual(page([], 0, 20, offset));
+});
+
+it("reports an absent PUT body as required without asking for a metadata edit", async () => {
+  const { api, fetcher } = setup();
+  await expect(api.replaceAssignments(31, undefined as never, signal(), detail)).rejects.toMatchObject({
+    code: "VALIDATION_FAILED", feedback: { fields: {
+      body: "Completa este campo.", version: "Completa este campo.",
+      supervisorId: "Completa este campo.", technicianIds: "Completa este campo.",
+    } },
+  });
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it.each([{ limit: 0, offset: 0 }, { limit: 19, offset: 0 }, { limit: 20, offset: 1 }])(
+  "stops duplicate-code recovery on a broken pagination echo %j", async echo => {
+    const listJobs = vi.fn()
+      .mockResolvedValueOnce({ items: [], total: 1, ...echo })
+      .mockRejectedValue(new Error("Unexpected request for another page"));
+    await expect(findJobByCode({ listJobs }, "OBR-001", "reader", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+    expect(listJobs).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: "en_proceso", q: "OBR-001", limit: 20, offset: 0 }),
+      "reader", expect.any(AbortSignal));
+  },
+);
+
+it.each([413, 415])("preserves an internally timed out create HTTP %s with an independent body", async status => {
+  vi.useFakeTimers();
+  try {
+    const cancel = vi.fn();
+    const stream = new ReadableStream({ pull: () => new Promise<void>(() => {}), cancel }, { highWaterMark: 0 });
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(stream, { status }));
+    const pending = createJobsApi({ fetcher, timeoutMs: 100 }).createJob(createInput, key, signal());
+    const rejected = vi.fn();
+    const observed = pending.then(() => expect.unreachable("Expected a received HTTP rejection"), rejected);
+    await vi.advanceTimersByTimeAsync(100);
+    await observed;
+    expect(rejected).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: `HTTP_${status}`, status }));
+    expect(jobError(rejected.mock.calls[0][0], "create")).toEqual({
+      message: "No pudimos completar la solicitud. Inténtalo de nuevo.", fields: {}, recovery: "retry",
+    });
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(stream.locked).toBe(false);
+  } finally { vi.useRealTimers(); }
+});
+
+it.each(["PATCH", "PUT"] as const)("rejects a dispatched %s with a transport timeout", async method => {
+  vi.useFakeTimers();
+  try {
+    const fetcher = vi.fn<typeof fetch>().mockReturnValue(new Promise<Response>(() => {}));
+    const api = createJobsApi({ fetcher, timeoutMs: 100 });
+    const pending = method === "PATCH" ? api.updateJob(31, { version: 1, name: "Obra" }, signal(), detail)
+      : api.replaceAssignments(31, { version: 1, supervisorId: 51, technicianIds: [] }, signal(), detail);
+    expect(fetcher).toHaveBeenCalledExactlyOnceWith(expect.any(URL), expect.objectContaining({ method }));
+    const rejected = vi.fn();
+    const observed = pending.then(() => expect.unreachable("Expected an update timeout"), rejected);
+    await vi.advanceTimersByTimeAsync(100);
+    await observed;
+    expect(rejected).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: "TIMEOUT" }));
+    expect(jobError(rejected.mock.calls[0][0], "update").recovery).toBe("refresh-and-review");
+  } finally { vi.useRealTimers(); }
+});
+
+it.each([
+  [404, "FUTURE_CODE", "HTTP_404"],
+  [409, "FUTURE_CODE", "HTTP_409"],
+  [500, "FUTURE_CODE", "HTTP_500"],
+] as const)("rejects an unknown GET HTTP %s before checking feedback", async (status, serverCode, code) => {
+  const { api } = setup(Response.json({ code: serverCode, message: "PRIVATE_MARKER" }, { status }));
+  const pending = api.getJob(31, "reader", signal());
+  await expect(pending).rejects.toMatchObject({ code, status });
+  await pending.then(undefined, error => expect(jobError(error, "read")).toEqual({
+    message: "No pudimos completar la solicitud. Inténtalo de nuevo.", fields: {}, recovery: "retry",
+  }));
+});
+
+for (const role of ["supervisor", "technician", "finance", "reader"] as const) {
+  it.each(["supervisorId", "technicianId"] as const)(`rejects a ${role} register with %s on both success and forbidden responses`, async field => {
+    // Basic summaries omit the supervisor ID, so use an empty page to isolate the permissions check.
+    const items = role === "supervisor" ? [summary] : field === "technicianId" ? [basicSummary] : [];
+    const { api } = setup(Response.json(page(items)), Response.json({ code: "FORBIDDEN" }, { status: 403 }));
+    const filters = { status: "en_proceso", [field]: 51 } as const;
+    await expect(api.listJobs(filters, role, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+    await expect(api.listJobs(filters, role, signal())).rejects.toMatchObject({ code: "FORBIDDEN", status: 403 });
+  });
+}
+
+it("accepts job path and assignment receipt IDs at one", async () => {
+  const asSupervisor = { ...detail, id: 1, supervisor: { ...detail.supervisor, id: 1 } };
+  const asTechnician = { ...detail, id: 1, technicians: [{ ...technician, id: 1 }] };
+  const account = { id: 1, role: "supervisor", displayName: "Cuenta" };
+  const { api, fetcher } = setup(Response.json(asSupervisor), Response.json(asTechnician), Response.json(page([account])));
+  await expect(api.getJob(1, "supervisor", signal())).resolves.toEqual(asSupervisor);
+  await expect(api.getJob(1, "technician", signal())).resolves.toEqual(asTechnician);
+  await expect(api.listAssignableAccounts({ role: "supervisor" }, signal())).resolves.toEqual(page([account]));
+  expect(fetcher.mock.calls.slice(0, 2).map(([url]) => new URL(String(url)).pathname)).toEqual(["/api/jobs/1", "/api/jobs/1"]);
+});
+
+it.each([1.5, 2147483648])("rejects a register version outside the integer domain (%s)", async version => {
+  const { api } = setup(Response.json(page([{ ...basicSummary, version }])));
+  await expect(api.listJobs({ status: "en_proceso" }, "reader", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it("types the assignment properties for each role independently of the DTO aliases", () => {
+  const { api } = setup();
+  const basic = expectTypeOf(api.getJob<"reader" | "finance">).returns.resolves;
+  basic.toHaveProperty("supervisor").toEqualTypeOf<undefined>();
+  basic.toHaveProperty("technicians").toEqualTypeOf<undefined>();
+
+  const operational = expectTypeOf(api.getJob<"management" | "supervisor" | "technician">).returns.resolves;
+  operational.toHaveProperty("supervisor").toHaveProperty("id").toEqualTypeOf<number>();
+  operational.toHaveProperty("technicians").items.toHaveProperty("isActive").toEqualTypeOf<boolean>();
+
+  expectTypeOf(api.listJobs<"technician" | "reader" | "finance">).returns.resolves
+    .toHaveProperty("items").items.toHaveProperty("supervisor").toEqualTypeOf<undefined>();
+  expectTypeOf(api.listJobs<"management" | "supervisor">).returns.resolves
+    .toHaveProperty("items").items.toHaveProperty("supervisor").toHaveProperty("displayName").toEqualTypeOf<string>();
+});
+
+it.each([
+  ["PATCH", "NETWORK"], ["PUT", "NETWORK"],
+  ["PATCH", "INTERNAL_ERROR"], ["PUT", "INTERNAL_ERROR"],
+  ["PATCH", "HTTP_500"], ["PUT", "HTTP_500"],
+] as const)("rejects a dispatched %s with %s before showing feedback", async (method, code) => {
+  const fetcher = vi.fn<typeof fetch>();
+  if (code === "NETWORK") fetcher.mockRejectedValue(new Error("Private transport failure"));
+  else fetcher.mockResolvedValue(Response.json({ code: code === "HTTP_500" ? "FUTURE_CODE" : code }, { status: 500 }));
+  const api = createJobsApi({ fetcher });
+  const pending = method === "PATCH" ? api.updateJob(31, { version: 1, name: "Obra" }, signal(), detail)
+    : api.replaceAssignments(31, { version: 1, supervisorId: 51, technicianIds: [] }, signal(), detail);
+  expect(fetcher).toHaveBeenCalledExactlyOnceWith(expect.any(URL), expect.objectContaining({ method }));
+  await expect(pending).rejects.toMatchObject({ code, status: code === "NETWORK" ? undefined : 500 });
+  await pending.then(undefined, error => expect(jobError(error, "update")).toMatchObject({
+    message: expect.stringContaining("Vuelve a cargar el detalle de la obra antes de guardar de nuevo."),
+    recovery: "refresh-and-review",
+  }));
+});
+
+it.each([[200, 401], [201, 409]])("ignores fabricated HTTP %s stream failures claiming %s", async (status, fabricatedStatus) => {
+  const code = fabricatedStatus === 401 ? "SESSION_REQUIRED" : "JOB_CODE_TAKEN";
+  const fabricated = new JobFailure(code, fabricatedStatus, {
+    message: "Private upstream error", fields: {}, recovery: fabricatedStatus === 401 ? "sign-in" : "find-existing-job",
+  });
+  const stream = new ReadableStream({ pull: controller => controller.error(fabricated) });
+  const { api } = setup(new Response(stream, { status, headers: { Location: "/api/jobs/31" } }));
+  const expire = vi.fn();
+  window.addEventListener("omega:session-required", expire);
+  try {
+    const pending = status === 200 ? api.getJob(31, "reader", signal()) : api.createJob(createInput, key, signal());
+    await expect(pending).rejects.toMatchObject({ code: "NETWORK", status: undefined });
+    await pending.then(undefined, error => expect(jobError(error, status === 200 ? "read" : "create")).toMatchObject({
+      recovery: status === 200 ? "retry" : "retry-same-create", fields: {},
+    }));
+    expect(expire).not.toHaveBeenCalled();
+  } finally { window.removeEventListener("omega:session-required", expire); }
+});
+
+it("keeps the received jobs 401 when the expiry listener triggers a deadline", async () => {
+  const caller = new AbortController();
+  const reason = new DOMException("Caller deadline", "TimeoutError");
+  const expire = vi.fn(() => caller.abort(reason));
+  const { api } = setup(Response.json({ code: "SESSION_REQUIRED" }, { status: 401 }));
+  window.addEventListener("omega:session-required", expire);
+  try {
+    await expect(api.getJob(31, "reader", caller.signal)).rejects.toMatchObject({ code: "SESSION_REQUIRED", status: 401 });
+    expect(expire).toHaveBeenCalledOnce();
+  } finally { window.removeEventListener("omega:session-required", expire); }
+});
+
+it.each(["AbortError", "TimeoutError"])("bounds duplicate recovery when the adapter ignores %s", async name => {
+  const caller = new AbortController();
+  const listJobs = vi.fn(() => new Promise<never>(() => {}));
+  const pending = findJobByCode({ listJobs }, "OBR-001", "reader", caller.signal);
+  caller.abort(new DOMException("Caller cancelled", name));
+  await expect(pending).rejects.toMatchObject({ name });
+  expect(listJobs).toHaveBeenCalledOnce();
+}, 500);
+
+it("checks a lone technician filter against the visible supervisor", async () => {
+  const forbidden = page([summary]);
+  const allowed = page([{ ...summary, supervisor: { ...supervisor, id: 52 } }]);
+  const empty = page([]);
+  const { api } = setup(Response.json(forbidden), Response.json(allowed), Response.json(empty));
+  const list = () => api.listJobs({ status: "en_proceso", technicianId: 51 }, "management", signal());
+  await expect(list()).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(list()).resolves.toEqual(allowed);
+  await expect(list()).resolves.toEqual(empty);
+});
+
+it.each([true, false])("checks intervening account IDs when a label recurs (valid: %s)", async valid => {
+  const accounts = ["A", "B", "A"].map((displayName, index) => ({
+    id: index === 1 && !valid ? 10 : index + 1, displayName, role: "technician",
+  }));
+  const { api } = setup(Response.json(page(accounts)));
+  const pending = api.listAssignableAccounts({ role: "technician" }, signal());
+  if (valid) await expect(pending).resolves.toEqual(page(accounts));
+  else await expect(pending).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+const statusCases = [
+  ["register", page([basicSummary]), (api: JobsApi) => api.listJobs({ status: "en_proceso" }, "reader", signal())],
+  ["agenda", page([agendaItem]), (api: JobsApi) => api.listAgenda({ status: "en_proceso" }, signal())],
+  ["accounts", page([{ ...supervisor, role: "supervisor" }]), (api: JobsApi) => api.listAssignableAccounts({ role: "supervisor" }, signal())],
+  ["detail", basicDetail, (api: JobsApi) => api.getJob(31, "reader", signal())],
+  ["create", detail, (api: JobsApi) => api.createJob(createInput, key, signal())],
+  ["metadata", { ...detail, name: "Otra obra", version: 2 }, (api: JobsApi) => api.updateJob(31, { version: 1, name: "Otra obra" }, signal(), detail)],
+  ["assignments", { ...detail, technicians: [], version: 2 }, (api: JobsApi) => api.replaceAssignments(31, { version: 1, supervisorId: 51, technicianIds: [] }, signal(), detail)],
+] as const;
+
+it.each(statusCases)("accepts only the documented success status with a valid %s projection", async (operation, body, run) => {
+  const expectedStatus = operation === "create" ? 201 : 200;
+  for (const status of [200, 201, 202, 203, 204, 205, 206, 207, 208, 226]) {
+    const response = status === 204 || status === 205 ? new Response(null, { status })
+      : Response.json(body, { status, headers: operation === "create" ? { Location: "/api/jobs/31" } : undefined });
+    const { api } = setup(response);
+    if (status === expectedStatus) await expect(run(api)).resolves.toEqual(body);
+    else await expect(run(api)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  }
+});
+
+it.each(statusCases)("rejects remote validation and unknown 400 failures on %s", async (operation, _body, run) => {
+  const cases = {
+    register: { field: "query.q", code: "REQUIRED", message: "Completa este campo." },
+    agenda: { field: "query.to", code: "OUT_OF_RANGE", message: "La fecha final debe ser igual o posterior a la inicial." },
+    accounts: { field: "query.role", code: "REQUIRED", message: "Completa este campo." },
+    detail: { field: "query", code: "UNEXPECTED_PARAMETER", message: "La solicitud contiene campos no permitidos. Actualiza la página." },
+    create: { field: "jobCode", code: "INVALID_FORMAT", message: "Revisa el formato de este campo." },
+    metadata: { field: "name", code: "REQUIRED", message: "Completa este campo." },
+    assignments: { field: "version", code: "OUT_OF_RANGE", message: "Revisa el largo o rango permitido." },
+  } as const;
+  const { field, code, message } = cases[operation];
+  const { api } = setup(
+    Response.json({ code: "VALIDATION_FAILED", details: [{ field, code }] }, { status: 400 }),
+    Response.json({ code: "FUTURE" }, { status: 400 }),
+  );
+  const validation = run(api);
+  await expect(validation).rejects.toBeInstanceOf(JobFailure);
+  await expect(validation).rejects.toMatchObject({ status: 400, code: "VALIDATION_FAILED" });
+  await expect(validation).rejects.toHaveProperty("feedback", {
+    message: operation === "register" || operation === "agenda" || operation === "accounts"
+      ? "Revisa los filtros indicados." : "Revisa los campos indicados antes de guardar.",
+    fields: { [field]: message }, recovery: "correct-input",
+  });
+  const unknown = run(api);
+  await expect(unknown).rejects.toBeInstanceOf(AppError);
+  await expect(unknown).rejects.toMatchObject({ status: 400, code: "HTTP_400" });
+  await unknown.then(undefined, error => expect(jobError(error, "read")).toEqual({
+    message: "No pudimos completar la solicitud. Inténtalo de nuevo.", fields: {}, recovery: "retry",
+  }));
+});
+
+it("accepts minimum create IDs, a minimum joined ID and account ID, and maximum register version", async () => {
+  const input = { ...createInput, clientId: 1, supervisorId: 1, technicianIds: [2] };
+  const record = { ...detail, client: { ...detail.client, id: 1 }, supervisor: { ...detail.supervisor, id: 1 },
+    technicians: [{ ...technician, id: 2 }] };
+  const job = { ...basicSummary, client: record.client, version: 2147483647 };
+  const accounts = [{ id: 1, displayName: "Ana", role: "technician" }];
+  const { api, fetcher } = setup(creationReceipt(record), Response.json(page([job])), Response.json(page(accounts)));
+  await expect(api.createJob(input, key, signal())).resolves.toEqual(record);
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual(input);
+  await expect(api.listJobs({ status: "en_proceso" }, "reader", signal())).resolves.toEqual(page([job]));
+  await expect(api.listAssignableAccounts({ role: "technician" }, signal())).resolves.toEqual(page(accounts));
+});
+
+it("accepts a submitted technician ID of one", async () => {
+  const team = { version: 1, supervisorId: 51, technicianIds: [1] };
+  const record = { ...detail, version: 2, technicians: [{ ...technician, id: 1 }] };
+  const { api, fetcher } = setup(Response.json(record));
+  await expect(api.replaceAssignments(31, team, signal(), detail)).resolves.toEqual(record);
+  expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual(team);
+});
+
+it("matches jobs and assignable accounts against the actual serialized search term", async () => {
+  const job = { ...basicSummary, name: "Obra �" };
+  const account = { id: 51, role: "technician", displayName: "Técnica �" };
+  const { api, fetcher } = setup(Response.json(page([job])), Response.json(page([account])));
+  const q = "\ud800";
+  await expect(api.listJobs({ status: "en_proceso", q }, "reader", signal())).resolves.toEqual(page([job]));
+  await expect(api.listAssignableAccounts({ role: "technician", q }, signal())).resolves.toEqual(page([account]));
+  expect(fetcher.mock.calls.map(([url]) => new URL(String(url)).searchParams.get("q"))).toEqual(["�", "�"]);
+});
+
+it.each(["caller listener", "fetch listener", "both listeners"].flatMap(listener =>
+  ["caller deadline", "internal deadline"].map(deadline => [listener, deadline] as const)),
+)("releases a stalled jobs 401 with an early %s and %s", async (listener, deadline) => {
+  vi.useFakeTimers();
+  const caller = new AbortController();
+  const stop = vi.fn((event: Event) => event.stopImmediatePropagation());
+  if (listener !== "fetch listener") caller.signal.addEventListener("abort", stop);
+  const cancel = vi.fn();
+  const pull = vi.fn(() => new Promise<void>(() => {}));
+  const stream = new ReadableStream({ pull, cancel }, { highWaterMark: 0 });
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+    if (listener !== "caller listener") init?.signal?.addEventListener("abort", stop);
+    return new Response(stream, { status: 401 });
+  });
+  const expire = vi.fn();
+  window.addEventListener("omega:session-required", expire);
+  try {
+    const api = createJobsApi({ fetcher, timeoutMs: 100 });
+    const rejected = vi.fn();
+    void api.getJob(31, "reader", caller.signal).then(() => expect.unreachable("Expected expiry"), rejected);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(pull).toHaveBeenCalledOnce();
+    if (deadline === "caller deadline") caller.abort(new DOMException("Caller deadline", "TimeoutError"));
+    await vi.advanceTimersByTimeAsync(deadline === "caller deadline" ? 0 : 100);
+    expect(rejected).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: 401 }));
+    expect(expire).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(stream.locked).toBe(false);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(expire).toHaveBeenCalledOnce();
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    vi.useRealTimers();
+    window.removeEventListener("omega:session-required", expire);
+  }
+});
+
+it("preserves a recovery 401 across signal composition and delayed forwarding", async () => {
+  vi.useFakeTimers();
+  const caller = new AbortController();
+  const cancel = vi.fn();
+  const stream = new ReadableStream({ pull: () => new Promise<void>(() => {}), cancel }, { highWaterMark: 0 });
+  const { api, fetcher } = setup(new Response(stream, { status: 401 }));
+  const forwarded = vi.fn();
+  const listJobs: JobsApi["listJobs"] = async (filters, role, signal) => {
+    try {
+      return await api.listJobs({ ...filters }, role, AbortSignal.any([signal]));
+    } catch (error) {
+      await new Promise(resolve => setTimeout(resolve, 20));
+      forwarded(error);
+      throw error;
+    }
+  };
+  const expire = vi.fn();
+  window.addEventListener("omega:session-required", expire);
+  try {
+    const pending = findJobByCode({ listJobs }, "OBR-001", "reader", caller.signal);
+    const rejected = vi.fn();
+    const result = pending.then(() => expect.unreachable("Expected received 401"), rejected);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stream.locked).toBe(true);
+    caller.abort(new DOMException("Caller deadline", "TimeoutError"));
+    await vi.advanceTimersByTimeAsync(1);
+    expect(rejected).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status: 401 }));
+    expect(jobError(rejected.mock.calls[0][0], "query")).toMatchObject({ recovery: "sign-in" });
+    expect(forwarded).not.toHaveBeenCalled();
+    expect(expire).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(stream.locked).toBe(false);
+    await vi.advanceTimersByTimeAsync(20);
+    expect(forwarded).toHaveBeenCalledOnce();
+    expect(rejected.mock.calls[0][0]).toBe(forwarded.mock.calls[0][0]);
+    expect(expire).toHaveBeenCalledOnce();
+    expect(fetcher).toHaveBeenCalledOnce();
+    await result;
+  } finally {
+    vi.useRealTimers();
+    window.removeEventListener("omega:session-required", expire);
+  }
+});
+
+it.each([
+  ...(["PATCH", "PUT"] as const).flatMap(method =>
+    [403, 409].flatMap(status => ["caller", "internal"].map(deadline => [method, status, deadline] as const))),
+  ...(["listJobs", "getJob", "listAssignableAccounts", "listAgenda"] as const).flatMap(method =>
+    ["caller", "internal"].map(deadline => [method, 403, deadline] as const)),
+])("keeps a received %s HTTP %s through the %s deadline", async (operation, status, deadline) => {
+  vi.useFakeTimers();
+  const caller = new AbortController();
+  const cancel = vi.fn();
+  const stream = new ReadableStream({ pull: () => new Promise<void>(() => {}), cancel }, { highWaterMark: 0 });
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValue(new Response(stream, { status }));
+  const api = createJobsApi({ fetcher, timeoutMs: 100 });
+  const expire = vi.fn();
+  window.addEventListener("omega:session-required", expire);
+  try {
+    const pending = operation === "PATCH" ? api.updateJob(31, nameEdit, caller.signal, versionSevenDetail)
+      : operation === "PUT" ? api.replaceAssignments(31, clearTeam, caller.signal, versionSevenDetail)
+        : protectedRequests[operation](api, caller.signal);
+    const rejected = vi.fn();
+    const result = pending.then(() => expect.unreachable("Expected the received HTTP rejection"), rejected);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stream.locked).toBe(true);
+    if (deadline === "caller") caller.abort(new DOMException("Caller deadline", "TimeoutError"));
+    await vi.advanceTimersByTimeAsync(deadline === "caller" ? 0 : 100);
+    expect(rejected).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ status, code: `HTTP_${status}` }));
+    expect(jobError(rejected.mock.calls[0][0], operation === "PATCH" || operation === "PUT" ? "update" : "read")).toEqual({
+      message: "No pudimos completar la solicitud. Inténtalo de nuevo.", fields: {}, recovery: "retry",
+    });
+    expect(expire).not.toHaveBeenCalled();
+    expect(cancel).toHaveBeenCalledOnce();
+    expect(stream.locked).toBe(false);
+    await result;
+  } finally {
+    vi.useRealTimers();
+    window.removeEventListener("omega:session-required", expire);
+  }
+});
+
+it.each([
+  ["i\u0307pek", "İpek"], ["ışık", "IŞIK"], ["STRASSE", "Straße"],
+])("accepts database collation matches for %s in %s", async (q, name) => {
+  const jobs = page([{ ...basicSummary, name }]);
+  const accounts = page([{ id: 61, role: "technician", displayName: name }]);
+  const { api } = setup(Response.json(jobs), Response.json(accounts));
+  await expect(api.listJobs({ status: "en_proceso", q }, "reader", signal())).resolves.toEqual(jobs);
+  await expect(api.listAssignableAccounts({ role: "technician", q }, signal())).resolves.toEqual(accounts);
 });

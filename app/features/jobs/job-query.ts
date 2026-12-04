@@ -1,28 +1,34 @@
+import { captureInput } from "../../lib/http/response-data";
 import type { AgendaFilters, AssignableAccountFilters, DateFilters, JobFilters, JobStatus } from "./job";
-import { isBusinessDate, isInt32, validateSearch, validationResult, type ValidationIssues } from "./job-validation";
+import { isBusinessDate, isInt32, isRecord, validateSearch, validationResult, type ValidationIssues } from "./job-validation";
 
 export const jobPageSize = 20;
 export const defaultAgendaFilters = { status: "en_proceso" } as const satisfies AgendaFilters;
 export const isJobStatus = (value: unknown): value is JobStatus => value === "en_proceso" || value === "finalizada";
 
 export function pageOffset(page: number, limit = jobPageSize): number | undefined {
+  if (!Number.isSafeInteger(page) || page < 1 || !isInt32(limit) || limit > 100) return undefined;
   const offset = (page - 1) * limit;
-  if (Number.isSafeInteger(page) && page >= 1 && isInt32(limit) && limit <= 100 && isInt32(offset, 0)) return offset;
+  if (isInt32(offset, 0)) return offset;
 }
 
 export function parseJobId(value: string | undefined): number | undefined {
-  if (value && /^[1-9][0-9]*$/.test(value) && isInt32(Number(value))) return Number(value);
+  if (typeof value !== "string" || !/^[1-9][0-9]*$/.test(value)) return undefined;
+  const id = Number(value);
+  if (isInt32(id)) return id;
 }
 
 const santiagoCalendar = new Intl.DateTimeFormat("en-CA", {
   timeZone: "America/Santiago", calendar: "gregory", numberingSystem: "latn",
-  year: "numeric", month: "2-digit", day: "2-digit",
+  era: "short", year: "numeric", month: "2-digit", day: "2-digit",
 });
 
 export function santiagoToday(now = new Date()): string {
   const parts = santiagoCalendar.formatToParts(now);
   const part = (type: Intl.DateTimeFormatPartTypes) => parts.find(item => item.type === type)!.value;
-  return `${part("year").padStart(4, "0")}-${part("month")}-${part("day")}`;
+  const year = part("year").padStart(4, "0");
+  if (part("era") !== "AD" || year.length !== 4) throw new RangeError("Santiago date outside supported years");
+  return `${year}-${part("month")}-${part("day")}`;
 }
 
 export function todayDateFilters(now?: Date): Required<DateFilters> {
@@ -40,11 +46,13 @@ const keys = {
 };
 const integerFields = new Set(["limit", "offset", "page", "clientId", "supervisorId", "technicianId", "accountId"]);
 
-function normalizeFilters(kind: QueryKind, raw: Record<string, unknown>) {
+function normalizeFilters(kind: QueryKind, input: unknown) {
   const errors: ValidationIssues = {};
   const filters: Record<string, string | number> = {};
   const allowed = [...keys[kind], "limit", "offset"];
-  if (Object.keys(raw).some(key => !allowed.includes(key))) errors.query = "UNEXPECTED_PARAMETER";
+  if (!isRecord(input)) return { filters, errors: { query: "INVALID_TYPE" } satisfies ValidationIssues };
+  const raw = captureInput(input, allowed);
+  if (!raw) return { filters, errors: { query: "UNEXPECTED_PARAMETER" } satisfies ValidationIssues };
   for (const key of allowed) {
     const field = `query.${key}`;
     const value = raw[key];
@@ -76,7 +84,7 @@ export function serializeJobQuery<K extends QueryKind>(kind: K, input: FiltersBy
   const offset = Number(filters.offset ?? 0);
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries({ ...filters, limit, offset })) params.set(key, String(value));
-  return validationResult({ params, limit, offset }, errors);
+  return validationResult({ params, limit, offset, filters: filters as FiltersByKind[K] }, errors);
 }
 
 // A numbered URL page is local to the frontend. The D3 Job list and filters section defines limit/offset on the wire.

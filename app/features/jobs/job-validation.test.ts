@@ -137,3 +137,82 @@ it("requires a UUID idempotency key and normalizes only its case", () => {
   expect(normalizeIdempotencyKey(undefined)).toEqual({ errors: { "Idempotency-Key": "REQUIRED" } });
   expect(normalizeIdempotencyKey(` ${key}`)).toEqual({ errors: { "Idempotency-Key": "INVALID_FORMAT" } });
 });
+
+it.each([undefined, null, [], "{}", 0])("reports the body and still identifies required fields for %j", input => {
+  const body = input === undefined ? "REQUIRED" : "INVALID_TYPE";
+  expect(validateCreateJob(input)).toEqual({ errors: {
+    body, jobCode: "REQUIRED", name: "REQUIRED", location: "REQUIRED", clientId: "REQUIRED",
+    supervisorId: "REQUIRED", startDate: "REQUIRED", endDate: "REQUIRED",
+  } });
+  expect(validateUpdateJob(input)).toEqual({ errors: { body, version: "REQUIRED" } });
+  expect(validateJobAssignments(input)).toEqual({ errors: {
+    body, version: "REQUIRED", supervisorId: "REQUIRED", technicianIds: "REQUIRED",
+  } });
+});
+
+it("distinguishes wrong input types from blank or omitted fields", () => {
+  expect(validateCreateJob({
+    ...draft, jobCode: null, name: 0, location: [], description: false, clientId: null, startDate: null, technicianIds: null,
+  })).toEqual({ errors: {
+    jobCode: "INVALID_TYPE", name: "INVALID_TYPE", location: "INVALID_TYPE", description: "INVALID_TYPE",
+    clientId: "INVALID_TYPE", startDate: "INVALID_TYPE", technicianIds: "INVALID_TYPE",
+  } });
+  expect(validateUpdateJob({ version: null, endDate: 20240430, location: true }, draft)).toEqual({ errors: {
+    version: "INVALID_TYPE", endDate: "INVALID_TYPE", location: "INVALID_TYPE",
+  } });
+  expect(validateJobAssignments({ version: 1, supervisorId: 51, technicianIds: { 0: 61 } }))
+    .toEqual({ errors: { technicianIds: "INVALID_TYPE" } });
+  expect(validateSearch(undefined)).toEqual({ errors: { "query.q": "REQUIRED" } });
+});
+
+it.each([[NaN, "OUT_OF_RANGE"], [Infinity, "OUT_OF_RANGE"], [null, "INVALID_TYPE"]] as const)(
+  "reports separate invalid technician IDs for %s without treating them as duplicates", (value, code) => {
+    const technicianIds = [value, undefined, value];
+    delete technicianIds[1];
+    expect(validateJobAssignments({ version: 1, supervisorId: 51, technicianIds })).toEqual({
+      errors: { "technicianIds.0": code, "technicianIds.1": "REQUIRED", "technicianIds.2": code },
+    });
+  },
+);
+
+it.each(["🛠", "e\u0301"])("counts Unicode code points in jobs text without changing %s", character => {
+  const width = character === "🛠" ? 1 : 2;
+  const limitText = (max: number) => character.repeat(max / width);
+  const text = { name: limitText(200), location: limitText(500), description: limitText(500) };
+  expect(validateCreateJob({ ...draft, ...text })).toEqual({ value: { ...draft, ...text } });
+  expect(validateUpdateJob({ version: 1, ...text })).toEqual({ value: { version: 1, ...text } });
+  expect(validateSearch(` \t${limitText(100)}\n `)).toEqual({ value: limitText(100) });
+  const over = { name: text.name + "x", location: text.location + "x", description: text.description + "x" };
+  const errors = { errors: { name: "OUT_OF_RANGE", location: "OUT_OF_RANGE", description: "OUT_OF_RANGE" } };
+  expect(validateCreateJob({ ...draft, ...over })).toEqual(errors);
+  expect(validateUpdateJob({ version: 1, ...over })).toEqual(errors);
+  expect(validateSearch(limitText(100) + "x")).toEqual({ errors: { "query.q": "OUT_OF_RANGE" } });
+});
+
+it("trims whitespace before checking controls and keeps undefined optionals omitted", () => {
+  expect(validateCreateJob({ ...draft, jobCode: "\tOBR-001\n", description: undefined, technicianIds: undefined }))
+    .toEqual({ value: draft });
+  expect(validateUpdateJob({ version: 1, name: "\tObra\n", description: undefined, clientId: undefined }))
+    .toEqual({ value: { version: 1, name: "Obra" } });
+  expect(validateUpdateJob({ version: 1, description: "A\u007fB" }))
+    .toEqual({ errors: { description: "INVALID_FORMAT" } });
+});
+
+it.each([null, 42, {}, "00000000-0000-0000-0000-00000000000G"])("rejects a non-UUID idempotency key %j", value => {
+  expect(normalizeIdempotencyKey(value)).toEqual({ errors: { "Idempotency-Key": "INVALID_FORMAT" } });
+});
+
+it("distinguishes an empty idempotency key and accepts a syntactically valid UUID without a version restriction", () => {
+  expect(normalizeIdempotencyKey("")).toEqual({ errors: { "Idempotency-Key": "REQUIRED" } });
+  expect(normalizeIdempotencyKey("00000000-0000-0000-0000-000000000000"))
+    .toEqual({ value: "00000000-0000-0000-0000-000000000000" });
+});
+
+it.each([
+  ["2026-01", 31], ["2026-02", 28], ["2024-02", 29], ["2026-03", 31],
+  ["2026-04", 30], ["2026-05", 31], ["2026-06", 30], ["2026-07", 31],
+  ["2026-08", 31], ["2026-09", 30], ["2026-10", 31], ["2026-11", 30], ["2026-12", 31],
+])("accepts the last calendar day and rejects the next day in %s", (month, lastDay) => {
+  expect(isBusinessDate(`${month}-${lastDay}`)).toBe(true);
+  expect(isBusinessDate(`${month}-${lastDay + 1}`)).toBe(false);
+});
