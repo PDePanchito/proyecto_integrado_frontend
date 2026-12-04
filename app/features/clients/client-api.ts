@@ -1,5 +1,6 @@
 import { createHttpClient } from "../../lib/http/client";
-import { AppError } from "../../lib/http/errors";
+import { AppError, isTimeoutError } from "../../lib/http/errors";
+import { checkNameOrder, decodePageProjection, isStoredText, isUtcTimestamp, utcInstant } from "../../lib/http/response-data";
 import { translateSessionError } from "../auth/session-errors";
 import { clientInput, maxInteger, pageSize, type Client, type ClientInput, type ClientPage } from "./client";
 import { normalizeRut } from "./rut";
@@ -62,7 +63,8 @@ async function authenticated<T>(operation: Promise<T>, signal: AbortSignal): Pro
     throw error;
   }
 }
-export function listClients(page: number, signal: AbortSignal) {
+export function listClients(page: number, signal: AbortSignal, q?: string): Promise<ClientListPage> {
+  if (q !== undefined) return listClientsForSelector(page, signal, q);
   const offset = (page - 1) * pageSize;
   if (!Number.isInteger(page) || page < 1 || offset > maxInteger) throw new Error("Invalid client page");
   return authenticated(request()(`clients?limit=${pageSize}&offset=${offset}`, { ...options, signal, action: "cargar los clientes", decode: body => decodePage(body, offset) }), signal);
@@ -96,4 +98,127 @@ export function clientError(error: unknown) {
     return error.message;
   }
   return "No pudimos completar la solicitud. Vuelve a intentarlo y solicita ayuda si continúa.";
+}
+
+type ClientListPage = ClientPage & { searchUnsupported?: true };
+class ClientSearchUnsupported extends ClientFailure {}
+
+let clientSearchUnsupported = false;
+export const clientSearchUnavailableNotice = "Búsqueda no disponible. Recorre las páginas para elegir un cliente.";
+export function isClientSearchUnsupported() { return clientSearchUnsupported; }
+export function resetClientSearchCapability() { clientSearchUnsupported = false; }
+
+function nullableStoredText(value: string | null, max: number) {
+  return value === null || isStoredText(value, max);
+}
+
+function decodeSelectorClient(value: unknown): Client {
+  const client = decodeClient(value);
+  const { address, contact, representative, createdAt, updatedAt } = client;
+  if (!isUtcTimestamp(createdAt) || !isUtcTimestamp(updatedAt) || utcInstant(updatedAt) < utcInstant(createdAt) ||
+      !isStoredText(client.legalName, 200) || !isStoredText(client.businessLine, 200) ||
+      !isStoredText(address.line, 250) || !isStoredText(address.commune, 100) || !isStoredText(address.region, 100) ||
+      !nullableStoredText(address.postalCode, 20) || !nullableStoredText(client.paymentTerms, 500) ||
+      !isStoredText(contact.name, 150) || (contact.email === null && contact.phone === null) ||
+      !(contact.email === null || (isStoredText(contact.email, 254) &&
+        /^(?:[A-Za-z0-9_'+-]+\.)*[A-Za-z0-9_'+-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9-]*\.)+[A-Za-z]{2,}$/.test(contact.email))) ||
+      !(contact.phone === null || /^\+[1-9][0-9]{7,14}$/.test(contact.phone)) ||
+      (representative !== null && (!isStoredText(representative.name, 150) ||
+        (representative.rut !== null && normalizeRut(representative.rut) !== representative.rut)))) {
+    throw new Error("Invalid selector client");
+  }
+  return client;
+}
+
+function decodeSelectorPage(value: unknown, offset: number): ClientPage {
+  const page = decodePageProjection(value, { limit: pageSize, offset }, maxInteger, decodeSelectorClient, true);
+  if (new Set(page.items.map(item => item.partyId)).size !== page.items.length ||
+      new Set(page.items.map(item => item.rut)).size !== page.items.length) throw new Error("Duplicate client identity");
+  // The database determines which names match q under its collation.
+  checkNameOrder(page.items, item => item.legalName);
+  return page;
+}
+
+function translateSelector(body: unknown, status: number, searching: boolean) {
+  const session = translateSessionError(body, status);
+  if (session) return session;
+  if (status !== 400 || !object(body) || body.code !== "VALIDATION_FAILED") return;
+  const details: unknown[] = Array.isArray(body.details) ? body.details : [];
+  const [detail] = details;
+  const unsupported = searching && details.length === 1 && object(detail) &&
+    detail.field === "query" && detail.code === "UNEXPECTED_PARAMETER";
+  const Failure = unsupported ? ClientSearchUnsupported : ClientFailure;
+  return new Failure(body.code, status, "No pudimos cargar los clientes. Revisa los filtros indicados y vuelve a intentarlo.");
+}
+
+export async function listClientsForSelector(page: number, signal: AbortSignal, q?: string): Promise<ClientListPage> {
+  signal.throwIfAborted();
+  const offset = (page - 1) * pageSize;
+  if (!Number.isInteger(page) || page < 1 || offset > maxInteger) {
+    throw new ClientFailure("VALIDATION_FAILED", 400, "Selecciona una página válida para cargar los clientes.");
+  }
+  const search = q?.trim();
+  if (search !== undefined && (!search || /\p{Cc}/u.test(search) || [...search].length > 100)) {
+    throw new ClientFailure("VALIDATION_FAILED", 400, "Revisa los filtros indicados.", {
+      "query.q": search ? "Revisa el formato o largo de la búsqueda." : "Completa este campo.",
+    });
+  }
+
+  try {
+    const result = await searchOrBrowse();
+    signal.throwIfAborted();
+    return result;
+  } catch (error) {
+    if (signal.aborted && !isTimeoutError(signal.reason)) throw signal.reason;
+    if (error instanceof AppError && error.status === 401) {
+      window.dispatchEvent(new Event("omega:session-required"));
+      if (signal.aborted && !isTimeoutError(signal.reason)) throw signal.reason;
+    }
+    throw error;
+  }
+
+  function load(search?: string) {
+    const params = new URLSearchParams({ limit: String(pageSize), offset: String(offset) });
+    if (search !== undefined) params.set("q", search);
+    const send = createHttpClient({
+      baseUrl: new URL("/api/", window.location.origin).href,
+      translateError: (body, status) => translateSelector(body, status, search !== undefined),
+    });
+    return send(`clients?${params}`, {
+      ...options, signal,
+      action: "cargar los clientes", decode: (body, status) => {
+        if (status !== 200) throw new Error("Invalid client list status");
+        return decodeSelectorPage(body, offset);
+      },
+    }, { preserveClientErrors: true });
+  }
+
+  async function searchOrBrowse() {
+    if (search === undefined) return load();
+    if (!clientSearchUnsupported) {
+      try {
+        return await load(search);
+      } catch (error) {
+        if (!(error instanceof ClientSearchUnsupported)) throw error;
+        signal.throwIfAborted();
+        clientSearchUnsupported = true;
+      }
+    }
+    return { ...await load(), searchUnsupported: true as const };
+  }
+}
+
+export function clientSelectorError(error: unknown) {
+  const retry = "Vuelve a intentar cargar los clientes.";
+  if (isTimeoutError(error) || (error instanceof AppError && (error.code === "TIMEOUT" || error.status === 504))) {
+    return `Omega tardó demasiado en responder. ${retry}`;
+  }
+  if (error instanceof AppError) {
+    if (error.status === 401) return "Tu sesión terminó. Inicia sesión de nuevo para continuar.";
+    if (error.code === "NETWORK") return `No pudimos conectar con Omega. Revisa tu conexión. ${retry}`;
+    if (error.code === "INVALID_RESPONSE") return `La respuesta del servidor no tiene el formato esperado. ${retry}`;
+    if (error.status === 404) return "No pudimos cargar la lista de clientes. Vuelve a intentarlo.";
+    if (error.status !== undefined && error.status >= 500) return `El servidor no pudo completar la solicitud. ${retry}`;
+  }
+  return clientError(error);
 }

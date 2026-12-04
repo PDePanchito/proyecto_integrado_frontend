@@ -39,3 +39,7 @@ export function responseError(response: Response, action: string, translated?: A
   };
   return new AppError(`HTTP_${response.status}`, action, detail, response.status, requestId);
 }
+
+export function isTimeoutError(error: unknown) {
+  return (error as { name?: unknown } | null)?.name === "TimeoutError";
+}
