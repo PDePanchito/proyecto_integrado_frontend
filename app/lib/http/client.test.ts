@@ -79,4 +79,47 @@ describe("HTTP boundary", () => {
     controller.abort();
     await cancelled;
   });
+
+  it.each([
+    [401, {}, { code: "TIMEOUT" }],
+    [409, {}, { code: "TIMEOUT" }],
+    [401, { preserveUnauthorizedStatus: false }, { code: "TIMEOUT" }],
+    [401, { preserveUnauthorizedStatus: true }, { code: "HTTP_401", status: 401, requestId: "req-401" }],
+    [409, { preserveUnauthorizedStatus: true }, { code: "TIMEOUT" }],
+  ] as const)("handles a stalled HTTP %s body with request options %j", async (status, requestOptions, expected) => {
+    vi.useFakeTimers();
+    const response = new Response(null, { status, headers: { "x-request-id": "req-401" } });
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
+      vi.spyOn(response, "json").mockImplementation(() => new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(init.signal?.reason));
+      }));
+      return response;
+    });
+    const request = createHttpClient({ baseUrl, fetcher, timeoutMs: 100 });
+    const result = request("jobs", { ...options, ...requestOptions }).catch((error: unknown) => error);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await result).toMatchObject(expected);
+  });
+
+  it.each([
+    ["default options", {}, "deadline"],
+    ["legacy unauthorized preservation", { preserveUnauthorizedStatus: true }, "deadline"],
+    ["caller deadline preservation", { preserveUnauthorizedOnCallerTimeout: true }, "deadline"],
+    ["caller deadline preservation", { preserveUnauthorizedOnCallerTimeout: true }, "navigation"],
+  ] as const)("handles %s (%j) when %s interrupts a pending 401 body", async (_label, requestOptions, interruption) => {
+    const controller = new AbortController();
+    const reason = interruption === "deadline" ? new DOMException("Deadline reached", "TimeoutError") : "navigation";
+    const response = new Response(null, { status: 401 });
+    vi.spyOn(response, "json").mockImplementation(() => new Promise((_resolve, reject) => {
+      controller.abort(reason);
+      reject(reason);
+    }));
+    const { request } = setup(response);
+    const result = request("jobs", { ...options, ...requestOptions, signal: controller.signal });
+    if (interruption === "deadline" && "preserveUnauthorizedOnCallerTimeout" in requestOptions) {
+      await expect(result).rejects.toMatchObject({ status: 401 });
+    } else {
+      await expect(result).rejects.toBe(reason);
+    }
+  });
 });

@@ -7,6 +7,7 @@ import { clientFixture as client } from "./client.fixtures";
 import { SessionBoundary } from "../auth/session-boundary";
 
 const page = { items: [client], total: 1, limit: 20, offset: 0 };
+const legacyClient = { ...client, legalName: "x".repeat(201), address: { ...client.address, line: "" }, paymentTerms: "30 días" };
 const session = (role: string) => ({ user: { id: 1, role, displayName: "Persona ficticia" },
   idleExpiresAt: new Date(Date.now() + 1800000).toISOString(), expiresAt: new Date(Date.now() + 28800000).toISOString() });
 function open(path: string, role = "finance", withBoundary = false) {
@@ -36,9 +37,19 @@ it("preserves the stale draft and blocks a second save until the current version
   await userEvent.click(save); expect(fetcher).toHaveBeenCalledTimes(2);
   expect(screen.getByRole("textbox", { name: "Razón social" })).toHaveValue(client.legalName);
 });
+it("opens the legacy client record from the directory", async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ ...page, items: [legacyClient] }))
+    .mockResolvedValueOnce(Response.json(legacyClient));
+  vi.stubGlobal("fetch", fetcher);
+  const router = open("/clients", "management");
+  await userEvent.click(await screen.findByRole("link", { name: legacyClient.legalName }));
+  expect(await screen.findByRole("heading", { name: "Ficha del cliente" })).toBeVisible();
+  expect(screen.getByText(legacyClient.legalName)).toBeVisible();
+  expect(router.state.location.pathname).toBe("/clients/8");
+  expect(fetcher.mock.calls.map(([url]) => url.pathname + url.search)).toEqual(["/api/clients?limit=20&offset=0", "/api/clients/8"]);
+});
 it("allows Management contact-only editing without validating or submitting readonly fields", async () => {
-  const existing = { ...client, legalName: "x".repeat(201), address: { ...client.address, line: "" }, paymentTerms: "30 días" };
-  const fetcher = vi.fn().mockImplementation(() => Promise.resolve(Response.json(existing)));
+  const fetcher = vi.fn().mockImplementation(() => Promise.resolve(Response.json(legacyClient)));
   vi.stubGlobal("fetch", fetcher); const router = open("/clients/8", "management");
   await screen.findByText("30 días"); expect(screen.queryByRole("button", { name: "Eliminar cliente" })).toBeNull();
   await userEvent.click(screen.getByRole("link", { name: "Editar contacto" }));
