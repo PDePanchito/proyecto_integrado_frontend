@@ -18,7 +18,8 @@ export class AppError extends Error {
     public readonly status?: number,
     public readonly requestId?: string,
   ) {
-    super(typeof detail === "string" ? detail : `No se pudo ${action}: ${detail.reason}. ${detail.recovery}`);
+    const prefix = action === "cargar los clientes" ? "No se pudieron" : "No se pudo";
+    super(typeof detail === "string" ? detail : `${prefix} ${action}: ${detail.reason}. ${detail.recovery}`);
     this.name = "AppError";
   }
 }
