@@ -53,13 +53,18 @@ export function isStoredText(value: unknown, max: number): value is string {
     !/\p{Cc}/u.test(value) && [...value].length <= max;
 }
 
-export const utcInstant = Date.parse;
+// Compare validated timestamps as epoch nanoseconds. Padding makes .1 and .100 equivalent.
+export function utcInstant(value: string): bigint {
+  const wholeSecond = Date.parse(value.slice(0, 19) + "Z");
+  const fraction = value.slice(20, -1).padEnd(9, "0");
+  return BigInt(wholeSecond) * 1_000_000n + BigInt(fraction);
+}
 
 export function isUtcTimestamp(value: unknown): value is string {
-  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{3})?Z$/.test(value) ||
-      !Number.isFinite(utcInstant(value))) return false;
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,9})?Z$/.test(value)) return false;
+  const wholeSecond = Date.parse(value.slice(0, 19) + "Z");
   // Date.parse normalizes some impossible dates (e.g. February 30).
-  return new Date(value).toISOString().slice(0, 10) === value.slice(0, 10);
+  return Number.isFinite(wholeSecond) && new Date(wholeSecond).toISOString().slice(0, 10) === value.slice(0, 10);
 }
 
 export function captureInput(value: Record<string, unknown>, allowed: readonly string[]) {

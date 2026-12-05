@@ -173,6 +173,46 @@ it("retries search after the session-required event", async () => {
   expect(fetcher).toHaveBeenNthCalledWith(4, searchUrl("limit=20&offset=0&q=b"), listOptions);
 });
 
+it("ignores a delayed legacy rejection after session expiry and a successful new-session search", async () => {
+  let finishOldSearch!: (response: Response) => void;
+  const oldResponse = new Promise<Response>(resolve => { finishOldSearch = resolve; });
+  const body = selectorPage();
+  const fetcher = vi.fn<typeof fetch>()
+    .mockReturnValueOnce(oldResponse)
+    .mockResolvedValueOnce(Response.json({ code: "SESSION_REQUIRED" }, { status: 401 }))
+    .mockImplementation(async () => Response.json(body));
+  vi.stubGlobal("fetch", fetcher);
+
+  const oldSearch = listClientsForSelector(1, signal(), "old").catch((error: unknown) => error);
+  await expect(listClients(1, signal())).rejects.toMatchObject({ code: "SESSION_REQUIRED" });
+  await expect(listClientsForSelector(1, signal(), "new")).resolves.toEqual(body);
+  finishOldSearch(Response.json(unsupported, { status: 400 }));
+  const oldResult = await oldSearch;
+
+  await expect(listClientsForSelector(1, signal(), "next")).resolves.toEqual(body);
+  expect(fetcher.mock.calls.map(([url]) => (url as URL).searchParams.get("q"))).toEqual(["old", null, "new", "next"]);
+  expect(isClientSearchUnsupported()).toBe(false);
+  expect(oldResult).toMatchObject({ status: 400, code: "VALIDATION_FAILED" });
+});
+
+it("validates the UTF-16 search limit while legacy fallback is cached", async () => {
+  vi.useFakeTimers();
+  const body = selectorPage();
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(unsupported, { status: 400 }))
+    .mockImplementation(async () => Response.json(body));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(listClientsForSelector(1, signal(), "a")).resolves.toEqual({ ...body, searchUnsupported: true });
+  expect(isClientSearchUnsupported()).toBe(true);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+
+  const message = "Usa un texto de búsqueda de hasta 100 caracteres.";
+  await expect(listClientsForSelector(1, signal(), "a".repeat(99) + "🔧")).rejects.toMatchObject({
+    status: 400, code: "VALIDATION_FAILED", message, fields: { "query.q": message },
+  });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
 it.each([false, true])("retries at five minutes and handles another rejection=%s", async rejectsAgain => {
   vi.useFakeTimers();
   const body = selectorPage();
@@ -269,6 +309,20 @@ it.each([
   expect(fetcher).toHaveBeenNthCalledWith(1, searchUrl("limit=20&offset=0&q=a"), listOptions);
   expect(fetcher).toHaveBeenNthCalledWith(2, searchUrl("limit=20&offset=0&q=a"), listOptions);
   expect(isClientSearchUnsupported()).toBe(false);
+});
+
+it.each([
+  { field: "query.q", code: "FUTURE_CODE" },
+  { field: "query.q", code: ["REQUIRED"] },
+  { field: ["query.q"], code: "REQUIRED" },
+])("uses generic selector feedback for unsupported detail %j", async detail => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+    code: "VALIDATION_FAILED", details: [detail],
+  }, { status: 400 })));
+  const error = await listClientsForSelector(1, signal(), "a").catch((failure: unknown) => failure);
+  expect(error).toBeInstanceOf(ClientFailure);
+  expect((error as ClientFailure).fields).toEqual({});
+  expect(clientSelectorError(error)).toBe("No pudimos cargar los clientes. Revisa los filtros indicados y vuelve a intentarlo.");
 });
 
 it("combines selector validation messages and ignores undisclosed paths and codes", async () => {
@@ -464,6 +518,23 @@ it("accepts the selector's maximum-length client fields and compatible extension
   const body = selectorPage({ ...maxClientFields, address: { ...maxClientFields.address, note: { label: "Demo" } } } as typeof client);
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(body)));
   await expect(listClientsForSelector(1, signal())).resolves.toEqual(body);
+});
+
+it.each([
+  ["2026-11-26T12:00:00.000123Z", "2026-11-26T12:00:00.000123001Z"],
+  ["2026-11-26T12:00:00.100Z", "2026-11-26T12:00:00.1Z"],
+])("accepts selector timestamps in chronological order or equal: %s and %s", async (createdAt, updatedAt) => {
+  const body = selectorPage({ ...client, createdAt, updatedAt });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(body)));
+  await expect(listClientsForSelector(1, signal())).resolves.toEqual(body);
+});
+
+it("rejects selector timestamps out of order within a millisecond", async () => {
+  const body = selectorPage({
+    ...client, createdAt: "2026-11-26T12:00:00.000123001Z", updatedAt: "2026-11-26T12:00:00.000123Z",
+  });
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(body)));
+  await expect(listClientsForSelector(1, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
 });
 
 it.each([
