@@ -18,7 +18,8 @@ export class AppError extends Error {
     public readonly status?: number,
     public readonly requestId?: string,
   ) {
-    super(typeof detail === "string" ? detail : `No se pudo ${action}: ${detail.reason}. ${detail.recovery}`);
+    const prefix = action === "cargar los clientes" ? "No se pudieron" : "No se pudo";
+    super(typeof detail === "string" ? detail : `${prefix} ${action}: ${detail.reason}. ${detail.recovery}`);
     this.name = "AppError";
   }
 }
@@ -38,4 +39,8 @@ export function responseError(response: Response, action: string, translated?: A
     recovery: "Verifica el estado del registro antes de reintentar. Si continúa, solicita ayuda.",
   };
   return new AppError(`HTTP_${response.status}`, action, detail, response.status, requestId);
+}
+
+export function isTimeoutError(error: unknown) {
+  return (error as { name?: unknown } | null)?.name === "TimeoutError";
 }
