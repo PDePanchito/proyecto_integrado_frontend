@@ -19,6 +19,15 @@ it("uses limit/offset only and rejects pagination overflow before transport", as
   expect(fetcher.mock.calls[0][0].search).toBe("?limit=20&offset=20");
   expect(() => listClients(107374184, signal())).toThrow(); expect(fetcher).toHaveBeenCalledTimes(1);
 });
+
+it.each([400, 403, 422, 429])("uses plural feedback for client list HTTP %s", async status => {
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ code: "BAD_REQUEST" }, { status }));
+  vi.stubGlobal("fetch", fetcher);
+  const feedback = { status, message: expect.stringMatching(/^No se pudieron cargar los clientes: /) };
+  await expect(listClients(1, signal())).rejects.toMatchObject(feedback);
+  await expect(listClientsForSelector(1, signal())).rejects.toMatchObject(feedback);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
 it.each([
   {}, { items: [], total: -1, limit: 20, offset: 0 }, { items: [], total: 0, limit: 1, offset: 0 },
   { items: [], total: 0, limit: 20, offset: 20 }, { items: [{}], total: 1, limit: 20, offset: 0 },
@@ -145,6 +154,61 @@ it("retries an unsupported search once, caches the capability, and resets it", a
   ]);
 });
 
+it("retries search after the session-required event", async () => {
+  const body = selectorPage();
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(unsupported, { status: 400 }))
+    .mockResolvedValueOnce(Response.json(body))
+    .mockResolvedValueOnce(Response.json({ code: "SESSION_REQUIRED" }, { status: 401 }))
+    .mockResolvedValueOnce(Response.json(body));
+  vi.stubGlobal("fetch", fetcher);
+
+  await expect(listClientsForSelector(1, signal(), "a")).resolves.toEqual({ ...body, searchUnsupported: true });
+  expect(isClientSearchUnsupported()).toBe(true);
+  // The inherited list dispatches the same window event when a session expires.
+  await expect(listClients(1, signal())).rejects.toMatchObject({ code: "SESSION_REQUIRED" });
+  expect(isClientSearchUnsupported()).toBe(false);
+  await expect(listClientsForSelector(1, signal(), "b")).resolves.toEqual(body);
+  expect(fetcher).toHaveBeenCalledTimes(4);
+  expect(fetcher).toHaveBeenNthCalledWith(4, searchUrl("limit=20&offset=0&q=b"), listOptions);
+});
+
+it.each([false, true])("retries at five minutes and handles another rejection=%s", async rejectsAgain => {
+  vi.useFakeTimers();
+  const body = selectorPage();
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(unsupported, { status: 400 }))
+    .mockImplementation(async () => Response.json(body));
+  vi.stubGlobal("fetch", fetcher);
+  const browsing = { ...body, searchUnsupported: true };
+
+  await expect(listClientsForSelector(1, signal(), "a")).resolves.toEqual(browsing);
+  vi.advanceTimersByTime(299_999);
+  expect(isClientSearchUnsupported()).toBe(true);
+  await expect(listClientsForSelector(1, signal(), "b")).resolves.toEqual(browsing);
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect(fetcher).toHaveBeenNthCalledWith(3, searchUrl("limit=20&offset=0"), listOptions);
+
+  vi.advanceTimersByTime(1);
+  expect(isClientSearchUnsupported()).toBe(false);
+  if (rejectsAgain) fetcher.mockResolvedValueOnce(Response.json(unsupported, { status: 400 }));
+  await expect(listClientsForSelector(1, signal(), "c")).resolves.toEqual(rejectsAgain ? browsing : body);
+  expect(fetcher).toHaveBeenNthCalledWith(4, searchUrl("limit=20&offset=0&q=c"), listOptions);
+  expect(isClientSearchUnsupported()).toBe(rejectsAgain);
+  if (rejectsAgain) {
+    expect(fetcher).toHaveBeenCalledTimes(5);
+    expect(fetcher).toHaveBeenNthCalledWith(5, searchUrl("limit=20&offset=0"), listOptions);
+    vi.advanceTimersByTime(299_999);
+    expect(isClientSearchUnsupported()).toBe(true);
+    vi.advanceTimersByTime(1);
+    await expect(listClientsForSelector(1, signal(), "d")).resolves.toEqual(body);
+    expect(fetcher).toHaveBeenNthCalledWith(6, searchUrl("limit=20&offset=0&q=d"), listOptions);
+    expect(isClientSearchUnsupported()).toBe(false);
+  } else {
+    expect(fetcher).toHaveBeenCalledTimes(4);
+  }
+});
+
 it("preserves the requested offset for fallback and cached client browsing", async () => {
   const lastClient = { ...client, id: 21, legalName: "Client 21" };
   const secondPage = selectorPage(lastClient, 20);
@@ -170,6 +234,7 @@ it.each([
   [403, unsupported, "a"], [400, unsupported, undefined], [400, { code: "BAD_REQUEST" }, "a"],
   [400, null, "a"], [400, { code: "VALIDATION_FAILED" }, "a"],
   [400, { ...unsupported, details: [null] }, "a"],
+  [400, { ...unsupported, details: [{ field: 10, code: "REQUIRED" }, { field: "query.q", code: null }] }, "a"],
   [400, { ...unsupported, details: [{ field: "query.q", code: "UNEXPECTED_PARAMETER" }] }, "a"],
   [400, { ...unsupported, details: [{ field: "query", code: "INVALID_FORMAT" }] }, "a"],
   [400, { ...unsupported, details: [...unsupported.details, { field: "query.limit", code: "OUT_OF_RANGE" }] }, "a"],
@@ -179,6 +244,52 @@ it.each([
   await expect(listClientsForSelector(1, signal(), q)).rejects.toMatchObject({ status });
   expect(fetcher).toHaveBeenCalledOnce();
   expect(isClientSearchUnsupported()).toBe(false);
+});
+
+it.each([
+  ["query.q", "REQUIRED", "Ingresa un texto de búsqueda."],
+  ["query.q", "INVALID_TYPE", "Usa un solo texto de búsqueda."],
+  ["query.q", "INVALID_FORMAT", "Revisa el formato del texto de búsqueda."],
+  ["query.q", "OUT_OF_RANGE", "Usa un texto de búsqueda de hasta 100 caracteres."],
+  ["query.limit", "INVALID_TYPE", "Indica un solo tamaño de lista."],
+  ["query.limit", "INVALID_FORMAT", "Indica el tamaño de lista con un número entero."],
+  ["query.limit", "OUT_OF_RANGE", "Selecciona una página y un tamaño de lista válidos."],
+  ["query.offset", "INVALID_TYPE", "Selecciona una sola página."],
+  ["query.offset", "INVALID_FORMAT", "Revisa el formato de la página seleccionada."],
+  ["query.offset", "OUT_OF_RANGE", "Selecciona una página y un tamaño de lista válidos."],
+] as const)("shows selector feedback for %s / %s without falling back", async (field, code, message) => {
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({
+    code: "VALIDATION_FAILED", message: "Raw server message", details: [{ field, code }],
+  }, { status: 400 }));
+  vi.stubGlobal("fetch", fetcher);
+  const feedback = { status: 400, code: "VALIDATION_FAILED", message, fields: { [field]: message } };
+  await expect(listClientsForSelector(1, signal(), "a")).rejects.toMatchObject(feedback);
+  await expect(listClients(1, signal(), "a")).rejects.toMatchObject(feedback);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher).toHaveBeenNthCalledWith(1, searchUrl("limit=20&offset=0&q=a"), listOptions);
+  expect(fetcher).toHaveBeenNthCalledWith(2, searchUrl("limit=20&offset=0&q=a"), listOptions);
+  expect(isClientSearchUnsupported()).toBe(false);
+});
+
+it("combines selector validation messages and ignores undisclosed paths and codes", async () => {
+  const pageMessage = "Selecciona una página y un tamaño de lista válidos.";
+  const searchMessage = "Ingresa un texto de búsqueda.";
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({
+    code: "VALIDATION_FAILED",
+    details: [
+      { field: "query.limit", code: "OUT_OF_RANGE" },
+      { field: "query.offset", code: "OUT_OF_RANGE" },
+      { field: "query.q", code: "REQUIRED" },
+      { field: "query.q", code: "FUTURE_CODE" },
+      { field: "query.private", code: "REQUIRED" },
+    ],
+  }, { status: 400 })));
+  const error = await listClientsForSelector(1, signal()).catch((failure: unknown) => failure);
+  expect(error).toBeInstanceOf(ClientFailure);
+  expect((error as ClientFailure).fields).toEqual({
+    "query.limit": pageMessage, "query.offset": pageMessage, "query.q": searchMessage,
+  });
+  expect(clientSelectorError(error)).toBe(`${pageMessage} ${searchMessage}`);
 });
 
 it("does not retry a second unsupported response from the unfiltered fallback", async () => {
@@ -212,24 +323,55 @@ it.each([0, 1.5, 107374184])("rejects invalid selector page %s before fetch", as
   expect(fetcher).not.toHaveBeenCalled();
 });
 
-it.each(["   ", "a\u0000b", "🔧".repeat(101)])("rejects invalid selector search %j before fetch", async q => {
+it.each([
+  { name: "blank", q: "   ", message: "Ingresa un texto de búsqueda." },
+  { name: "control character", q: "a\u0000b", message: "Revisa el formato del texto de búsqueda." },
+  ...[
+    ["101 ASCII units", "a".repeat(101)],
+    ["101 units with a surrogate pair", "a".repeat(99) + "🔧"],
+    ["100 emojis", "🔧".repeat(100)],
+    ["101 units with a lone high surrogate", "a".repeat(100) + "\ud83d"],
+  ].map(([name, q]) => ({ name, q, message: "Usa un texto de búsqueda de hasta 100 caracteres." })),
+])("rejects selector search with $name before fetch", async ({ q, message }) => {
   const fetcher = vi.fn();
   vi.stubGlobal("fetch", fetcher);
-  await expect(listClientsForSelector(1, signal(), q)).rejects.toMatchObject({ fields: { "query.q": expect.any(String) } });
+  await expect(listClientsForSelector(1, signal(), q)).rejects.toMatchObject({
+    status: 400, code: "VALIDATION_FAILED", message, fields: { "query.q": message },
+  });
   expect(fetcher).not.toHaveBeenCalled();
 });
 
-it.each(["a", "🔧".repeat(100)])("sends a selector term of %s at the length boundary", async q => {
+it.each([
+  { name: "one character", q: "a", sent: "a" },
+  { name: "100 ASCII units", q: "a".repeat(100), sent: "a".repeat(100) },
+  { name: "50 emojis", q: "🔧".repeat(50), sent: "🔧".repeat(50) },
+  { name: "100 units with a lone high surrogate", q: "a".repeat(99) + "\ud83d", sent: "a".repeat(99) + "\ufffd" },
+])("sends selector search with $name after trimming", async ({ q, sent }) => {
   const body = selectorPage();
   const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(body));
   vi.stubGlobal("fetch", fetcher);
-  await expect(listClientsForSelector(1, signal(), q)).resolves.toEqual(body);
-  expect((fetcher.mock.calls[0][0] as URL).searchParams.get("q")).toBe(q);
+  await expect(listClientsForSelector(1, signal(), `  ${q}  `)).resolves.toEqual(body);
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect((fetcher.mock.calls[0][0] as URL).searchParams.get("q")).toBe(sent);
+});
+
+it("uses the exact selector 413 message and keeps the inherited save message", async () => {
+  const fetcher = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({
+    code: "PAYLOAD_TOO_LARGE",
+  }, { status: 413 }));
+  vi.stubGlobal("fetch", fetcher);
+  const selectorFailure = await listClientsForSelector(1, signal(), "a").catch((error: unknown) => error);
+  expect(selectorFailure).toMatchObject({ status: 413 });
+  expect(clientSelectorError(selectorFailure)).toBe("La solicitud supera el tamaño permitido.");
+  const saveFailure = await saveClient(client, undefined, false, signal()).catch((error: unknown) => error);
+  expect(saveFailure).toMatchObject({ status: 413 });
+  expect(clientError(saveFailure)).toBe("La solicitud es demasiado grande. Reduce el tamaño de los datos y vuelve a intentarlo.");
+  expect(fetcher).toHaveBeenCalledTimes(2);
 });
 
 it.each([
   [401, "Tu sesión terminó.", 1], [403, "no tienes permiso", 0],
-  [413, "La solicitud es demasiado grande", 0], [429, "límite de solicitudes", 0],
+  [413, "La solicitud supera el tamaño permitido.", 0], [429, "límite de solicitudes", 0],
 ] as const)("keeps stalled selector HTTP %s during caller and internal deadlines", async (status, message, events) => {
   vi.useFakeTimers();
   const listener = vi.fn();

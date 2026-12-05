@@ -138,3 +138,76 @@ it("cancels a native response body when a chunk contains invalid UTF-8", async (
   expect(cancel).toHaveBeenCalledOnce();
   expect(stream.locked).toBe(false);
 });
+
+it.each([
+  new Response('{"id":'),
+  new Response(new Uint8Array([0xf0, 0x9f])),
+])("rejects malformed JSON or an incomplete UTF-8 tail under the opt-in deadline", async response => {
+  const { request } = setup(response);
+  const decode = vi.fn();
+  await expect(request("jobs", { ...options, decode }, { preserveClientErrors: true })).rejects.toMatchObject({
+    code: "INVALID_RESPONSE",
+  });
+  expect(response.bodyUsed).toBe(true);
+  expect(response.body?.locked).toBe(false);
+  expect(decode).not.toHaveBeenCalled();
+});
+
+it("keeps a received server failure under the opt-in deadline", async () => {
+  const { request } = setup(Response.json({ message: "Private server error" }, {
+    status: 503, headers: { "x-request-id": "req-503" },
+  }));
+  const decode = vi.fn();
+  await expect(request("jobs", { ...options, decode }, { preserveClientErrors: true })).rejects.toMatchObject({
+    code: "HTTP_503", status: 503, requestId: "req-503",
+    message: expect.stringContaining("el servidor no pudo completar la operación"),
+  });
+  expect(decode).not.toHaveBeenCalled();
+});
+
+it("maps a rejected fetch to NETWORK under the opt-in deadline", async () => {
+  const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new TypeError("Failed to fetch"));
+  const request = createHttpClient({ baseUrl, fetcher });
+  await expect(request("jobs", options, { preserveClientErrors: true })).rejects.toMatchObject({
+    code: "NETWORK", status: undefined,
+  });
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it("times out a pending fetch and cancels its late response body", async () => {
+  vi.useFakeTimers();
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>(done => { resolve = done; });
+  const fetcher = vi.fn<typeof fetch>().mockReturnValue(promise);
+  const request = createHttpClient({ baseUrl, fetcher, timeoutMs: 100 });
+  const decode = vi.fn();
+  const operation = request("jobs", { ...options, decode }, { preserveClientErrors: true });
+  const timeout = expect(operation).rejects.toMatchObject({ code: "TIMEOUT" });
+  await vi.advanceTimersByTimeAsync(99);
+  const transportSignal = fetcher.mock.calls[0][1]?.signal;
+  expect(transportSignal?.aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(1);
+  await timeout;
+  expect(transportSignal?.aborted).toBe(true);
+
+  const cancel = vi.fn();
+  resolve(new Response(new ReadableStream({ cancel })));
+  await vi.advanceTimersByTimeAsync(0);
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(transportSignal?.reason);
+  expect(decode).not.toHaveBeenCalled();
+});
+
+it("preserves caller cancellation when native stream cleanup rejects", async () => {
+  const caller = new AbortController();
+  const cancel = vi.fn().mockRejectedValue(new Error("Stream cleanup failed"));
+  const stream = new ReadableStream({ cancel });
+  const { request } = setup(new Response(stream));
+  const decode = vi.fn();
+  const operation = request("jobs", { ...options, decode, signal: caller.signal }, { preserveClientErrors: true });
+  await vi.waitFor(() => expect(stream.locked).toBe(true));
+  caller.abort();
+  await expect(operation).rejects.toBe(caller.signal.reason);
+  expect(cancel).toHaveBeenCalledExactlyOnceWith(caller.signal.reason);
+  expect(stream.locked).toBe(false);
+  expect(decode).not.toHaveBeenCalled();
+});
