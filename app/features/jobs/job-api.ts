@@ -32,13 +32,10 @@ function matchesTeam(supervisor: number, technicians: readonly number[], supervi
 type JobSnapshot = ReturnType<typeof captureSnapshot>;
 
 function matchesWrite(job: OperationalJobDetail, current: JobSnapshot, changed: boolean) {
-  const createdAt = utcInstant(current.createdAt);
-  const previousWrite = utcInstant(current.updatedAt);
-  const updatedAt = utcInstant(job.updatedAt);
   return job.version === current.version + Number(changed) &&
     job.jobCode === current.jobCode && job.status === current.status && job.closedAt === current.closedAt &&
-    job.budget === current.budget && utcInstant(job.createdAt) === createdAt &&
-    (changed ? updatedAt >= createdAt && updatedAt >= previousWrite : updatedAt === previousWrite);
+    job.budget === current.budget && utcInstant(job.createdAt) === utcInstant(current.createdAt) &&
+    (changed || utcInstant(job.updatedAt) === utcInstant(current.updatedAt));
 }
 
 // This stays with the lookup filters when a caller composes the request signal.

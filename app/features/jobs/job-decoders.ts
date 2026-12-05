@@ -1,4 +1,4 @@
-import { captureArray, captureFields, checkNameOrder, decodePageProjection, isStoredText, utcInstant, isUtcTimestamp } from "../../lib/http/response-data";
+import { captureArray, captureFields, checkNameOrder, decodePageProjection, isStoredText, isUtcTimestamp } from "../../lib/http/response-data";
 import type {
   AccountIdentity, AgendaItem, AssignableAccount, AssignmentRole, DateFilters, JobDetail, JobFilters, JobId,
   JobPage, JobReadRole, JobStatus, JobSummary, Pagination,
@@ -47,9 +47,7 @@ function hasDetailValues(value: Record<string, unknown>) {
   return value.budget === null && isInt32(value.version) &&
     (value.description === null || isStoredText(value.description, 500)) &&
     isTimestamp(value.createdAt) && isTimestamp(value.updatedAt) &&
-    utcInstant(value.updatedAt) >= utcInstant(value.createdAt) &&
-    (value.closedAt === null || (value.status === "finalizada" && isTimestamp(value.closedAt) &&
-      utcInstant(value.closedAt) >= utcInstant(value.updatedAt)));
+    (value.closedAt === null || (value.status === "finalizada" && isTimestamp(value.closedAt)));
 }
 
 // D3 versions protect job-owned data and linked IDs. Joined labels and activity can change independently.

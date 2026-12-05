@@ -15,6 +15,24 @@ const messages = {
   DUPLICATE: "Esta cuenta ya está incluida en la asignación.",
   UNEXPECTED_PARAMETER: "La solicitud contiene campos no permitidos. Actualiza la página.",
 };
+const queryMessages: Record<string, Partial<Record<ValidationCode, string>>> = {
+  "query.q": {
+    REQUIRED: "Ingresa un término de búsqueda.",
+    INVALID_TYPE: "El término de búsqueda debe ser texto.",
+    INVALID_FORMAT: "Revisa el formato del término de búsqueda.",
+    OUT_OF_RANGE: "El término de búsqueda debe tener entre 1 y 100 caracteres.",
+  },
+  "query.limit": {
+    INVALID_TYPE: "El límite de resultados debe ser un número entero.",
+    INVALID_FORMAT: "Usa solo dígitos en el límite de resultados.",
+    OUT_OF_RANGE: "El límite de resultados debe estar entre 1 y 100.",
+  },
+  "query.offset": {
+    INVALID_TYPE: "El desplazamiento debe ser un número entero.",
+    INVALID_FORMAT: "Usa solo dígitos en el desplazamiento.",
+    OUT_OF_RANGE: "El desplazamiento debe estar entre 0 y 2147483647.",
+  },
+};
 const technicianPath = /^technicianIds\.(0|[1-9][0-9]?)$/;
 const operations = {
   jobs: "query", agenda: "query", accounts: "query", read: "read",
@@ -82,7 +100,7 @@ function fieldMessage(field: string, code: ValidationCode) {
     }
     if (field === "endDate" || field === "query.to") return "La fecha final debe ser igual o posterior a la inicial.";
   }
-  return messages[code];
+  return queryMessages[field]?.[code] ?? messages[code];
 }
 
 const failures: Record<string, {

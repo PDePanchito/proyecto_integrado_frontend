@@ -62,21 +62,17 @@ it.each([undefined, null, [], "SESSION_REQUIRED", { code: 401 }, { code: "VALIDA
 );
 
 it.each([
-  ["jobs", "INVALID_TYPE", ["query.status", "query.q", "query.limit", "query.offset", "query.from", "query.to",
+  ["jobs", "INVALID_TYPE", ["query.status", "query.from", "query.to",
     "query.clientId", "query.supervisorId", "query.technicianId"], "Revisa el tipo de dato de este campo."],
-  ["jobs", "INVALID_FORMAT", ["query.status", "query.q", "query.limit", "query.offset", "query.from", "query.to",
+  ["jobs", "INVALID_FORMAT", ["query.status", "query.from", "query.to",
     "query.clientId", "query.supervisorId", "query.technicianId"], "Revisa el formato de este campo."],
-  ["jobs", "OUT_OF_RANGE", ["query.q", "query.limit", "query.offset", "query.clientId", "query.supervisorId",
+  ["jobs", "OUT_OF_RANGE", ["query.clientId", "query.supervisorId",
     "query.technicianId"], "Revisa el largo o rango permitido."],
-  ["jobs", "REQUIRED", ["query.q"], "Completa este campo."],
-  ["agenda", "INVALID_TYPE", ["query.status", "query.from", "query.to", "query.accountId", "query.limit",
-    "query.offset"], "Revisa el tipo de dato de este campo."],
-  ["agenda", "INVALID_FORMAT", ["query.status", "query.from", "query.to", "query.accountId", "query.limit",
-    "query.offset"], "Revisa el formato de este campo."],
-  ["accounts", "REQUIRED", ["query.role", "query.q"], "Completa este campo."],
-  ["accounts", "INVALID_TYPE", ["query.role", "query.q", "query.limit", "query.offset"], "Revisa el tipo de dato de este campo."],
-  ["accounts", "INVALID_FORMAT", ["query.role", "query.q", "query.limit", "query.offset"], "Revisa el formato de este campo."],
-  ["accounts", "OUT_OF_RANGE", ["query.q", "query.limit", "query.offset"], "Revisa el largo o rango permitido."],
+  ["agenda", "INVALID_TYPE", ["query.status", "query.from", "query.to", "query.accountId"], "Revisa el tipo de dato de este campo."],
+  ["agenda", "INVALID_FORMAT", ["query.status", "query.from", "query.to", "query.accountId"], "Revisa el formato de este campo."],
+  ["accounts", "REQUIRED", ["query.role"], "Completa este campo."],
+  ["accounts", "INVALID_TYPE", ["query.role"], "Revisa el tipo de dato de este campo."],
+  ["accounts", "INVALID_FORMAT", ["query.role"], "Revisa el formato de este campo."],
   ["read", "UNEXPECTED_PARAMETER", ["body", "query"], "La solicitud contiene campos no permitidos. Actualiza la página."],
   ["create", "REQUIRED", ["jobCode", "name", "location", "startDate", "endDate", "clientId", "supervisorId",
     "Idempotency-Key"], "Completa este campo."],
@@ -143,6 +139,41 @@ function validationApi(details: { field: string; code: string; value?: number }[
   return createJobsApi({ fetcher });
 }
 
+const queryEndpoints = [
+  ["jobs", (api: ReturnType<typeof validationApi>) => api.listJobs({ status: "en_proceso" }, "reader", signal())],
+  ["agenda", (api: ReturnType<typeof validationApi>) => api.listAgenda({ status: "en_proceso" }, signal())],
+  ["accounts", (api: ReturnType<typeof validationApi>) => api.listAssignableAccounts({ role: "supervisor" }, signal())],
+] as const;
+
+for (const [endpoint, run] of queryEndpoints) {
+  it.each([
+    ["INVALID_TYPE", {
+      "query.q": "El término de búsqueda debe ser texto.",
+      "query.limit": "El límite de resultados debe ser un número entero.",
+      "query.offset": "El desplazamiento debe ser un número entero.",
+    }],
+    ["INVALID_FORMAT", {
+      "query.q": "Revisa el formato del término de búsqueda.",
+      "query.limit": "Usa solo dígitos en el límite de resultados.",
+      "query.offset": "Usa solo dígitos en el desplazamiento.",
+    }],
+    ["OUT_OF_RANGE", {
+      "query.q": "El término de búsqueda debe tener entre 1 y 100 caracteres.",
+      "query.limit": "El límite de resultados debe estar entre 1 y 100.",
+      "query.offset": "El desplazamiento debe estar entre 0 y 2147483647.",
+    }],
+    ["REQUIRED", { "query.q": "Ingresa un término de búsqueda." }],
+    ["DUPLICATE", {}],
+  ] as const)(`maps only supported ${endpoint} search and pagination details for %s`, async (code, messages) => {
+    const details = ["query.q", "query.limit", "query.offset"].map(field => ({ field, code }));
+    const fields = Object.fromEntries(Object.entries(messages).filter(([field]) => endpoint !== "agenda" || field !== "query.q"));
+    const error = await run(validationApi(details)).catch((failure: unknown) => failure);
+    expect(error).toMatchObject({ code: "VALIDATION_FAILED", status: 400 });
+    expect(jobError(error, "query")).toMatchObject({ message: "Revisa los filtros indicados.", recovery: "correct-input" });
+    expect(jobError(error, "query").fields).toEqual(fields);
+  });
+}
+
 it("maps only agenda filters and request summaries on an agenda GET", async () => {
   const api = validationApi([
     { field: "query.accountId", code: "OUT_OF_RANGE" },
@@ -168,8 +199,8 @@ it("maps only agenda filters and request summaries on an agenda GET", async () =
     fields: {
       "query.accountId": "Selecciona una cuenta activa del perfil indicado.",
       "query.to": "La fecha final debe ser igual o posterior a la inicial.",
-      "query.limit": "Revisa el largo o rango permitido.",
-      "query.offset": "Revisa el tipo de dato de este campo.",
+      "query.limit": "El límite de resultados debe estar entre 1 y 100.",
+      "query.offset": "El desplazamiento debe ser un número entero.",
       query: "La solicitud contiene campos no permitidos. Actualiza la página.",
       body: "La solicitud contiene campos no permitidos. Actualiza la página.",
     },
@@ -441,7 +472,7 @@ it.each(["create", "assignments"] as const)("translates a later duplicate occurr
 it.each([
   ["query.to", "La fecha final debe ser igual o posterior a la inicial.", "query",
     (api: ReturnType<typeof validationApi>) => api.listJobs({ status: "en_proceso" }, "reader", signal())],
-  ["query.offset", "Revisa el largo o rango permitido.", "query",
+  ["query.offset", "El desplazamiento debe estar entre 0 y 2147483647.", "query",
     (api: ReturnType<typeof validationApi>) => api.listAgenda({ status: "en_proceso" }, signal())],
   ["supervisorId", "Selecciona una cuenta activa del perfil indicado.", "update",
     (api: ReturnType<typeof validationApi>) => api.replaceAssignments(31, { version: 1, supervisorId: 51, technicianIds: [] }, signal(), current)],

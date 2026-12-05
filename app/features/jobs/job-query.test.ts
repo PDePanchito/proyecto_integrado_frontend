@@ -33,7 +33,7 @@ it.each([
 });
 
 it("encodes a technician role, literal search and the largest pagination values", () => {
-  const q = "🛠".repeat(98) + "%_";
+  const q = "🛠".repeat(49) + "%_";
   const result = serializeJobQuery("accounts", { role: "technician", q: ` ${q} `, limit: 100, offset: 2147483647 });
   expect(result.value).toMatchObject({ params: expect.any(URLSearchParams), limit: 100, offset: 2147483647 });
   expect([...result.value!.params]).toEqual([

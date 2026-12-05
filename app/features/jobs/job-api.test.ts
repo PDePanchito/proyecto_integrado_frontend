@@ -923,7 +923,7 @@ it("round-trips a creation with 100 technicians and preserves Unicode text on th
   const technicians = Array.from({ length: 100 }, (_, index) => ({ ...technician, id: id - 100 + index }));
   const input = {
     ...createInput, clientId: id, supervisorId: id, technicianIds: technicians.map(account => account.id).reverse(),
-    name: "🛠".repeat(200), location: "🧱".repeat(500), description: "e\u0301".repeat(250),
+    name: "🛠".repeat(100), location: "🧱".repeat(250), description: "e\u0301".repeat(250),
   };
   const receipt = {
     ...detail, id, name: input.name, location: input.location, description: input.description, technicians,
@@ -933,6 +933,55 @@ it("round-trips a creation with 100 technicians and preserves Unicode text on th
   await expect(api.createJob(input, key, signal())).resolves.toEqual(receipt);
   expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual(input);
 });
+
+it.each([["name", 200], ["location", 500], ["description", 500]] as const)(
+  "enforces the UTF-16 request limit for %s before POST and PATCH", async (field, limit) => {
+    const atLimit = "a".repeat(limit - 2) + "🛠";
+    const overLimit = "a".repeat(limit - 1) + "🛠";
+    const created = { ...detail, [field]: atLimit };
+    const updated = { ...created, version: 2 };
+    const { api, fetcher } = setup(creationReceipt(created), Response.json(updated));
+    const create = (value: string) => api.createJob({ ...createInput, [field]: ` ${value} ` }, key, signal());
+    const update = (value: string) => api.updateJob(31, { version: 1, [field]: ` ${value} ` }, signal(), detail);
+
+    for (const send of [create, update]) {
+      await expect(send(overLimit)).rejects.toMatchObject({
+        code: "VALIDATION_FAILED", status: 400, feedback: { fields: { [field]: "Revisa el largo o rango permitido." } },
+      });
+    }
+    expect(fetcher).not.toHaveBeenCalled();
+    await expect(create(atLimit)).resolves.toEqual(created);
+    await expect(update(atLimit)).resolves.toEqual(updated);
+    expect(fetcher.mock.calls.map(([, init]) => JSON.parse(String(init?.body))[field])).toEqual([atLimit, atLimit]);
+  },
+);
+
+it.each([
+  ["jobs", (api: JobsApi, q: string) => api.listJobs({ status: "en_proceso", q }, "reader", signal())],
+  ["assignable accounts", (api: JobsApi, q: string) => api.listAssignableAccounts({ role: "supervisor", q }, signal())],
+] as const)("enforces the UTF-16 search limit for %s before GET", async (_endpoint, list) => {
+  const atLimit = "a".repeat(98) + "🛠";
+  const overLimit = "a".repeat(99) + "🛠";
+  const { api, fetcher } = setup(Response.json(page([])));
+
+  await expect(list(api, overLimit)).rejects.toMatchObject({
+    code: "VALIDATION_FAILED", status: 400,
+    feedback: { fields: { "query.q": "El término de búsqueda debe tener entre 1 y 100 caracteres." } },
+  });
+  expect(fetcher).not.toHaveBeenCalled();
+  await expect(list(api, ` ${atLimit} `)).resolves.toEqual(page([]));
+  expect(new URL(String(fetcher.mock.calls[0][0])).searchParams.get("q")).toBe(atLimit);
+});
+
+it.each([["name", 200], ["location", 500], ["description", 500]] as const)(
+  "decodes stored %s at its code-point limit and rejects one more", async (field, limit) => {
+    const atLimit = "🛠".repeat(limit);
+    const stored = { ...basicDetail, [field]: atLimit };
+    const { api } = setup(Response.json(stored), Response.json({ ...stored, [field]: atLimit + "a" }));
+    await expect(api.getJob(31, "reader", signal())).resolves.toEqual(stored);
+    await expect(api.getJob(31, "reader", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  },
+);
 
 it("accepts int32-max no-op mutation receipts without wrapping the version", async () => {
   const max = 2147483647;
@@ -1127,10 +1176,11 @@ for (const method of writeMethods) {
   it.each([
     ["before creation", "2026-11-24T12:00:00Z", "2026-11-24T12:00:00Z", "2026-11-23T12:00:00Z"],
     ["before the previous write", "2026-11-23T12:00:00Z", "2026-11-25T12:00:00.002Z", "2026-11-25T12:00:00.001Z"],
-  ])(`rejects an effective ${method} timestamp %s`, async (_case, createdAt, previousWrite, updatedAt) => {
+  ])(`accepts an effective ${method} timestamp %s`, async (_case, createdAt, previousWrite, updatedAt) => {
     const current = { ...versionSevenDetail, createdAt, updatedAt: previousWrite };
-    const { api } = setup(Response.json({ ...editedDetail[method], createdAt, updatedAt }));
-    await expect(edit[method](api, current)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+    const receipt = { ...editedDetail[method], createdAt, updatedAt };
+    const { api } = setup(Response.json(receipt));
+    await expect(edit[method](api, current)).resolves.toEqual(receipt);
   });
 }
 
@@ -1362,25 +1412,18 @@ it.each(["navigation", "navigation after rejection", "deadline with 401", "deadl
   },
 );
 
-it("rejects a create receipt whose last write precedes creation by one millisecond", async () => {
+it("accepts a create receipt whose update timestamp precedes creation by one millisecond", async () => {
   const receipt = { ...detail, createdAt: "2026-11-23T12:00:00.002Z", updatedAt: "2026-11-23T12:00:00.001Z" };
   const { api } = setup(creationReceipt(receipt));
-  const rejected = vi.fn();
-  const fulfilled = vi.fn();
-  await api.createJob(createInput, key, signal()).then(fulfilled, rejected);
-  expect(fulfilled).not.toHaveBeenCalled();
-  expect(rejected).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ code: "INVALID_RESPONSE" }));
-  expect(jobError(rejected.mock.calls[0][0], "create").recovery).toBe("retry-same-create");
+  await expect(api.createJob(createInput, key, signal())).resolves.toEqual(receipt);
 });
 
-it("rejects reversed UTC timestamps on GET and no-op mutation receipts", async () => {
+it("accepts reversed UTC timestamps on GET and no-op mutation receipts", async () => {
   const receipt = { ...versionSevenDetail, updatedAt: "2025-11-23T12:00:00Z" };
   const { api } = setup(Response.json(receipt), Response.json(receipt), Response.json(receipt));
-  await expect(api.getJob(31, "management", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
-  await expect(api.updateJob(31, { version: 7, name: receipt.name }, signal(), receipt))
-    .rejects.toMatchObject({ code: "INVALID_JOB_SNAPSHOT" });
-  await expect(api.replaceAssignments(31, { ...clearTeam, technicianIds: [61] }, signal(), receipt))
-    .rejects.toMatchObject({ code: "INVALID_JOB_SNAPSHOT" });
+  await expect(api.getJob(31, "management", signal())).resolves.toEqual(receipt);
+  await expect(api.updateJob(31, { version: 7, name: receipt.name }, signal(), receipt)).resolves.toEqual(receipt);
+  await expect(api.replaceAssignments(31, { ...clearTeam, technicianIds: [61] }, signal(), receipt)).resolves.toEqual(receipt);
 });
 
 for (const method of writeMethods) {
@@ -1545,7 +1588,6 @@ for (const method of writeMethods) {
   it.each([
     ["null creation timestamp", { createdAt: null }],
     ["invalid update timestamp", { updatedAt: "2026-11-31T12:00:00Z" }],
-    ["reverse timestamp order", { updatedAt: "2026-11-22T12:00:00Z" }],
     ["duplicate technicians", { technicians: [technician, technician] }],
     ["overlapping assignments", { technicians: [{ ...technician, id: supervisor.id }] }],
     ["oversized team", { technicians: Array.from({ length: 101 }, (_, index) => ({ ...technician, id: 61 + index })) }],
@@ -1555,7 +1597,7 @@ for (const method of writeMethods) {
     ["malformed job code", { jobCode: "bad code" }],
     ["unknown status", { status: "abierta" }],
     ["closure on an open job", { closedAt: detail.updatedAt }],
-    ["premature closure on a closed job", { status: "finalizada", closedAt: "2026-11-22T12:00:00Z" }],
+    ["invalid closure timestamp", { status: "finalizada", closedAt: "2026-11-31T12:00:00Z" }],
     ["non-null budget placeholder", { budget: 3 }],
     ["blank stored name", { name: "" }],
     ["invalid stored location", { location: null }],
@@ -1637,17 +1679,15 @@ it.each(["POST", "PATCH", "PUT"] as const)("rejects a %s receipt when only the s
 });
 
 it.each([
-  ["before creation", "2026-11-22T12:00:00Z", false],
-  ["just before the last write", "2026-11-25T12:00:00.001Z", false],
-  ["at the last write", "2026-11-25T12:00:00.002Z", true],
-  ["after the last write", "2026-11-25T12:00:00.003Z", true],
-  ["unknown for a historical closure", null, true],
-] as const)("validates a closed job with closure %s", async (_case, closedAt, valid) => {
-  const record = { ...detail, status: "finalizada", closedAt, updatedAt: "2026-11-25T12:00:00.002Z" };
+  ["before creation", "2026-11-22T12:00:00Z"],
+  ["one millisecond before the last write", "2026-11-25T12:00:00.000Z"],
+  ["at the last write", "2026-11-25T12:00:00.001Z"],
+  ["after the last write", "2026-11-25T12:00:00.002Z"],
+  ["unknown for a historical closure", null],
+] as const)("accepts a closed job with closure %s", async (_case, closedAt) => {
+  const record = { ...detail, status: "finalizada", closedAt, updatedAt: "2026-11-25T12:00:00.001Z" };
   const { api } = setup(Response.json(record));
-  const pending = api.getJob(31, "management", signal());
-  if (valid) await expect(pending).resolves.toEqual(record);
-  else await expect(pending).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.getJob(31, "management", signal())).resolves.toEqual(record);
 });
 
 it.each([
@@ -2219,7 +2259,7 @@ it.each(statusCases)("accepts only the documented success status with a valid %s
 
 it.each(statusCases)("rejects remote validation and unknown 400 failures on %s", async (operation, _body, run) => {
   const cases = {
-    register: { field: "query.q", code: "REQUIRED", message: "Completa este campo." },
+    register: { field: "query.q", code: "REQUIRED", message: "Ingresa un término de búsqueda." },
     agenda: { field: "query.to", code: "OUT_OF_RANGE", message: "La fecha final debe ser igual o posterior a la inicial." },
     accounts: { field: "query.role", code: "REQUIRED", message: "Completa este campo." },
     detail: { field: "query", code: "UNEXPECTED_PARAMETER", message: "La solicitud contiene campos no permitidos. Actualiza la página." },

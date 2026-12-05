@@ -43,7 +43,7 @@ function trimmedText(raw: unknown, field: string, max: number, errors: Validatio
   const value = raw.trim();
   if (!value && !nullable) errors[field] = "REQUIRED";
   else if (/\p{Cc}/u.test(value)) errors[field] = "INVALID_FORMAT";
-  else if ([...value].length > max) errors[field] = "OUT_OF_RANGE";
+  else if (value.length > max) errors[field] = "OUT_OF_RANGE";
   return value || null;
 }
 

@@ -175,9 +175,8 @@ it.each([[NaN, "OUT_OF_RANGE"], [Infinity, "OUT_OF_RANGE"], [null, "INVALID_TYPE
   },
 );
 
-it.each(["🛠", "e\u0301"])("counts Unicode code points in jobs text without changing %s", character => {
-  const width = character === "🛠" ? 1 : 2;
-  const limitText = (max: number) => character.repeat(max / width);
+it.each(["🛠", "e\u0301"])("counts UTF-16 units in jobs text without changing %s", character => {
+  const limitText = (max: number) => character.repeat(max / character.length);
   const text = { name: limitText(200), location: limitText(500), description: limitText(500) };
   expect(validateCreateJob({ ...draft, ...text })).toEqual({ value: { ...draft, ...text } });
   expect(validateUpdateJob({ version: 1, ...text })).toEqual({ value: { version: 1, ...text } });
