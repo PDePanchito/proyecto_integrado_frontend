@@ -126,7 +126,7 @@ const current: OperationalJobDetail = {
   client: { id: createInput.clientId, name: "Agrícola Los Aromos" },
   startDate: createInput.startDate, endDate: createInput.endDate, status: "en_proceso",
   supervisor: { id: 51, displayName: "Supervisora Demo", role: "supervisor", isActive: true }, technicians: [],
-  description: null, closedAt: null, budget: null, version: 1,
+  description: null, closedAt: null, version: 1,
   createdAt: "2026-11-23T12:00:00Z", updatedAt: "2026-11-23T12:00:00Z",
 };
 const key = "cc4a7e27-70ea-4208-94a8-779c3d540b85";

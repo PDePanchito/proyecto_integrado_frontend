@@ -34,7 +34,7 @@ type JobSnapshot = ReturnType<typeof captureSnapshot>;
 function matchesWrite(job: OperationalJobDetail, current: JobSnapshot, changed: boolean) {
   return job.version === current.version + Number(changed) &&
     job.jobCode === current.jobCode && job.status === current.status && job.closedAt === current.closedAt &&
-    job.budget === current.budget && utcInstant(job.createdAt) === utcInstant(current.createdAt) &&
+    utcInstant(job.createdAt) === utcInstant(current.createdAt) &&
     (changed || utcInstant(job.updatedAt) === utcInstant(current.updatedAt));
 }
 
@@ -97,7 +97,7 @@ export function createJobsApi(options: Options = {}): JobsApi {
   }
 
   function send<T>(path: string, endpoint: JobEndpoint, signal: AbortSignal, decode: (body: unknown) => T,
-    method = "GET", payload?: JobPayload, key?: string, validateResponse?: (decoded: T, response: Response) => void) {
+    method = "GET", payload?: JobPayload, key?: string, validateResponse?: (decoded: T) => void) {
     const technicianIds = payload && "technicianIds" in payload ? payload.technicianIds : undefined;
     const request = createHttpClient({
       ...options,
@@ -149,11 +149,12 @@ export function createJobsApi(options: Options = {}): JobsApi {
       const payload = validated(validateCreateJob(input), "create");
       const key = validated(normalizeIdempotencyKey(idempotencyKey), "create");
       return send("jobs", "create", signal,
-        body => decodeJobDetail(body, "management", undefined, "en_proceso"), "POST", payload, key, (job, response) => {
+        body => decodeJobDetail(body, "management", undefined, "en_proceso"), "POST", payload, key, job => {
+          // The validated 201 body is authoritative. Location is advisory and is never followed,
+          // even if it names a different job. It cannot make an invalid body a valid receipt.
           if (job.jobCode !== payload.jobCode || job.version !== 1 ||
               !matchesMetadata(job, { ...payload, description: payload.description ?? null }) ||
-              !matchesTeam(job.supervisor.id, job.technicians.map(technician => technician.id), payload.supervisorId, payload.technicianIds ?? []) ||
-              response.headers.get("Location") !== `/api/jobs/${job.id}`) {
+              !matchesTeam(job.supervisor.id, job.technicians.map(technician => technician.id), payload.supervisorId, payload.technicianIds ?? [])) {
             throw new Error("Invalid job creation receipt");
           }
         });

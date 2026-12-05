@@ -19,7 +19,7 @@ export type ReplaceJobAssignmentsInput = { version: number; supervisorId: Accoun
 export type AgendaItem = JobDates & {
   id: JobId; jobCode: string; name: string; client: JobClient; location: string; status: JobStatus;
 };
-type JobRecord = AgendaItem & { budget: null; version: number };
+type JobRecord = AgendaItem & { version: number };
 export type BasicJobSummary = JobRecord & { supervisor?: never };
 export type SupervisedJobSummary = JobRecord & { supervisor: AccountIdentity };
 export type JobSummary<R extends JobReadRole = JobReadRole> =
@@ -33,9 +33,9 @@ export type JobDetail<R extends JobReadRole = JobReadRole> = R extends "finance"
 export type Pagination = { limit: number; offset: number };
 export type JobPage<T> = Pagination & { items: T[]; total: number };
 export type DateFilters = { from?: string; to?: string };
-type StatusFilters = DateFilters & Partial<Pagination> & { status: JobStatus };
-export type JobFilters = StatusFilters & { q?: string; clientId?: ClientId; supervisorId?: AccountId; technicianId?: AccountId };
-export type AgendaFilters = StatusFilters & { accountId?: AccountId };
+type ScheduledFilters = DateFilters & Partial<Pagination>;
+export type JobFilters = ScheduledFilters & { status?: JobStatus; q?: string; clientId?: ClientId; supervisorId?: AccountId; technicianId?: AccountId };
+export type AgendaFilters = ScheduledFilters & { status: JobStatus; accountId?: AccountId };
 export type AssignableAccountFilters<R extends AssignmentRole = AssignmentRole> = Partial<Pagination> & { role: R; q?: string };
 
 export interface JobsApi {

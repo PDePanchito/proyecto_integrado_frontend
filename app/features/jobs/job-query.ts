@@ -57,7 +57,7 @@ function normalizeFilters(kind: QueryKind, input: unknown) {
     const field = `query.${key}`;
     const value = raw[key];
     if (value === undefined) {
-      if (key === "status" || key === "role") errors[field] = "REQUIRED";
+      if ((kind === "agenda" && key === "status") || key === "role") errors[field] = "REQUIRED";
       continue;
     }
     if (integerFields.has(key)) {
@@ -90,7 +90,7 @@ export function serializeJobQuery<K extends QueryKind>(kind: K, input: FiltersBy
 // A numbered URL page is local to the frontend. The D3 Job list and filters section defines limit/offset on the wire.
 function parseFilters<K extends "jobs" | "agenda">(kind: K, params: URLSearchParams) {
   const errors: ValidationIssues = {};
-  const raw: Record<string, unknown> = { status: defaultAgendaFilters.status };
+  const raw: Record<string, unknown> = kind === "agenda" ? { ...defaultAgendaFilters } : {};
   let page: number | undefined;
   const allowed = [...keys[kind], "limit", "offset", "page"];
   for (const key of new Set(params.keys())) {

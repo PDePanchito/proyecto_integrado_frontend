@@ -6,18 +6,27 @@ import {
 
 afterEach(() => vi.useRealTimers());
 
-it("defaults the register and all-date agenda to explicit open status and default pagination", () => {
+it("defaults only the all-date agenda to open status", () => {
   const expected = { status: "en_proceso", limit: 20, offset: 0 };
   expect(parseAgendaFilters(new URLSearchParams())).toEqual({ value: expected });
-  expect(parseJobFilters(new URLSearchParams())).toEqual({ value: expected });
+  expect(parseJobFilters(new URLSearchParams())).toEqual({ value: { limit: 20, offset: 0 } });
   expect(serializeJobQuery("agenda", defaultAgendaFilters).value?.params.toString())
     .toBe("status=en_proceso&limit=20&offset=0");
+});
+
+it("round-trips register URL filters without adding a status", () => {
+  const parsed = parseJobFilters(new URLSearchParams("clientId=41&to=2026-12-04&page=2&limit=1"));
+  expect(parsed).toEqual({ value: { clientId: 41, to: "2026-12-04", limit: 1, offset: 1 } });
+  for (const filters of [parsed.value!, { ...parsed.value!, status: undefined }]) {
+    expect(serializeJobQuery("jobs", filters).value?.params.toString())
+      .toBe("clientId=41&to=2026-12-04&limit=1&offset=1");
+  }
 });
 
 it.each([
   ["jobs", { status: "en_proceso", page: 2 }, { query: "UNEXPECTED_PARAMETER" }],
   ["jobs", { status: undefined, clientId: "41", supervisorId: null, offset: -1 }, {
-    "query.status": "REQUIRED", "query.clientId": "INVALID_TYPE", "query.supervisorId": "INVALID_TYPE",
+    "query.clientId": "INVALID_TYPE", "query.supervisorId": "INVALID_TYPE",
     "query.offset": "OUT_OF_RANGE",
   }],
   ["jobs", { status: null, from: 20240229, to: "2024-02-30" }, {
@@ -26,6 +35,8 @@ it.each([
   ["jobs", { status: "en_proceso", q: "" }, { "query.q": "REQUIRED" }],
   ["jobs", { status: "en_proceso", q: "A\u0000B" }, { "query.q": "INVALID_FORMAT" }],
   ["agenda", { status: "finalizada", accountId: 2147483648 }, { "query.accountId": "OUT_OF_RANGE" }],
+  ["agenda", {}, { "query.status": "REQUIRED" }],
+  ["agenda", { status: undefined }, { "query.status": "REQUIRED" }],
   ["accounts", { q: null }, { "query.role": "REQUIRED", "query.q": "INVALID_TYPE" }],
   ["accounts", { role: "management" }, { "query.role": "INVALID_FORMAT" }],
 ] as const)("rejects invalid %s query input %j before serializing it", (kind, input, errors) => {
@@ -87,7 +98,8 @@ it.each([
   ["offset=%2B1", "query.offset", "INVALID_FORMAT"], ["limit=1.5", "query.limit", "INVALID_FORMAT"],
   ["offset=-1", "query.offset", "INVALID_FORMAT"], ["offset=2147483648", "query.offset", "OUT_OF_RANGE"],
   ["limit=0", "query.limit", "OUT_OF_RANGE"], ["limit=101", "query.limit", "OUT_OF_RANGE"],
-  ["status=all", "query.status", "INVALID_FORMAT"], ["from=2024-02-29&to=2024-02-28", "query.to", "OUT_OF_RANGE"],
+  ["status=all", "query.status", "INVALID_FORMAT"], ["status=en_proceso&status=finalizada", "query.status", "INVALID_TYPE"],
+  ["from=2024-02-29&to=2024-02-28", "query.to", "OUT_OF_RANGE"],
   ["page=1&offset=0", "query", "UNEXPECTED_PARAMETER"], ["page=107374184", "query.page", "OUT_OF_RANGE"],
 ])("rejects malformed register filters %s", (query, path, code) => {
   expect(parseJobFilters(new URLSearchParams(query)).errors).toEqual({ [path]: code });
@@ -154,9 +166,9 @@ it.each(["clientId", "supervisorId", "technicianId", "accountId"] as const)(
   },
 );
 
-it("requires own query fields and ignores inherited optional fields", () => {
+it("ignores inherited status and client ID in register filters", () => {
   const input = Object.create({ status: "en_proceso", clientId: 41 });
-  expect(serializeJobQuery("jobs", input)).toEqual({ errors: { "query.status": "REQUIRED" } });
+  expect(serializeJobQuery("jobs", input).value?.params.toString()).toBe("limit=20&offset=0");
   const result = serializeJobQuery("jobs", Object.assign(input, { status: "en_proceso" }));
   expect(result.value?.params.toString()).toBe("status=en_proceso&limit=20&offset=0");
 });

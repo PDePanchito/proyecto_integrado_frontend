@@ -1,6 +1,6 @@
 import { AppError } from "../../lib/http/errors";
 import { expect, expectTypeOf, it, vi } from "vitest";
-import type { BasicJobDetail, BasicJobSummary, CreateJobInput, JobFilters, JobPage, JobsApi, OperationalJobDetail, ReplaceJobAssignmentsInput, SupervisedJobSummary, UpdateJobInput } from "./job";
+import type { AgendaFilters, BasicJobDetail, BasicJobSummary, CreateJobInput, JobFilters, JobPage, JobsApi, OperationalJobDetail, ReplaceJobAssignmentsInput, SupervisedJobSummary, UpdateJobInput } from "./job";
 import { createJobsApi, findJobByCode } from "./job-api";
 import * as jobDecoders from "./job-decoders";
 import { JobFailure, jobError } from "./job-errors";
@@ -15,7 +15,7 @@ const agendaItem = {
   client: { id: 41, name: "Agrícola Los Aromos" }, startDate: createInput.startDate,
   endDate: createInput.endDate, status: "en_proceso",
 } as const;
-const basicSummary = { ...agendaItem, budget: null, version: 1 };
+const basicSummary = { ...agendaItem, version: 1 };
 const supervisor = { id: 51, displayName: "Supervisora Demo" };
 const technician = { id: 61, displayName: "Técnica Demo", role: "technician", isActive: true } as const;
 const summary = { ...basicSummary, supervisor };
@@ -92,20 +92,42 @@ it("sends the seven documented requests with exact paths, headers and JSON field
 
 it.each([
   ["another job code", creationReceipt({ ...detail, jobCode: "OTHER-CODE" })],
-  ["another job location", creationReceipt(detail, "/api/jobs/32")],
-  ["a missing location", Response.json(detail, { status: 201 })],
   ["another name", creationReceipt({ ...detail, name: "Otra obra" })],
   ["a non-null description when omitted", creationReceipt({ ...detail, description: "Otra descripción" })],
   ["another work location", creationReceipt({ ...detail, location: "Talca" })],
   ["another client ID", creationReceipt({ ...detail, client: { ...detail.client, id: 42 } })],
+  ["a clientId greater than client.id", creationReceipt({ ...detail, clientId: 42 })],
+  ["a clientId less than client.id", creationReceipt({ ...detail, clientId: 40 })],
+  ["a string clientId that looks like client.id", creationReceipt({ ...detail, clientId: "41" })],
   ["another start date", creationReceipt({ ...detail, startDate: "2026-11-24" })],
   ["another end date", creationReceipt({ ...detail, endDate: "2026-12-05" })],
   ["another supervisor ID", creationReceipt({ ...detail, supervisor: { ...detail.supervisor, id: 52 } })],
   ["no technicians instead of the submitted technician", creationReceipt({ ...detail, technicians: [] })],
   ["another technician ID", creationReceipt({ ...detail, technicians: [{ ...technician, id: 62 }] })],
+  ["duplicate technicianIds", creationReceipt({ ...detail, technicianIds: [61, 61] })],
+  ["101 copies of the visible technician ID", creationReceipt({ ...detail, technicianIds: Array(101).fill(61) })],
   ["a version other than one", creationReceipt({ ...detail, version: 8 })],
 ] as const)("requires creation reconciliation for a receipt with %s", async (_kind, response) => {
   const { api } = setup(response);
+  const error = await api.createJob(createInput, key, signal()).catch((failure: unknown) => failure);
+  expect(error).toMatchObject({ code: "INVALID_RESPONSE" });
+  expect(jobError(error, "create").recovery).toBe("retry-same-create");
+});
+
+it.each([
+  null, "jobs/31", "https://jobs.example.test/api/jobs/31", "/api/jobs/31/", "/api/jobs/31?view=full",
+  "/api/jobs/32", "https://jobs.example.test/api/jobs/2147483647/?view=full", "https://[invalid",
+])("uses the validated create body even with advisory Location %j", async location => {
+  const { api, fetcher } = setup(location === null ? Response.json(detail, { status: 201 }) : creationReceipt(detail, location));
+  await expect(api.createJob(createInput, key, signal())).resolves.toStrictEqual(detail);
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it.each([
+  { ...detail, id: "31" },
+  { ...detail, jobCode: "OTHER-CODE" },
+])("rejects an invalid or unrelated create body even with a parsable conflicting Location (%j)", async body => {
+  const { api } = setup(creationReceipt(body, "/api/jobs/32"));
   const error = await api.createJob(createInput, key, signal()).catch((failure: unknown) => failure);
   expect(error).toMatchObject({ code: "INVALID_RESPONSE" });
   expect(jobError(error, "create").recovery).toBe("retry-same-create");
@@ -118,11 +140,14 @@ it("accepts create receipts with omitted defaults or reordered technician IDs", 
     technicians: [technician, { ...technician, id: 62 }],
   };
   const secondKey = "CC4A7E27-70EA-4208-94A8-779C3D540B86";
-  const { api, fetcher } = setup(creationReceipt(defaults), creationReceipt(assigned, "/api/jobs/32"));
-  await expect(api.createJob({ ...createInput, technicianIds: undefined }, key, signal())).resolves.toEqual(defaults);
+  const { api, fetcher } = setup(
+    creationReceipt({ ...defaults, technicianIds: [] }),
+    creationReceipt({ ...assigned, clientId: createInput.clientId, technicianIds: [62, 61] }, "/api/jobs/32"),
+  );
+  await expect(api.createJob({ ...createInput, technicianIds: undefined }, key, signal())).resolves.toStrictEqual(defaults);
   await expect(api.createJob({
     ...createInput, jobCode: assigned.jobCode, description: " Instalación eléctrica ", technicianIds: [62, 61],
-  }, secondKey, signal())).resolves.toEqual(assigned);
+  }, secondKey, signal())).resolves.toStrictEqual(assigned);
   expect(fetcher.mock.calls.map(([, init]) => new Headers(init?.headers).get("Idempotency-Key")))
     .toEqual([key.toLowerCase(), secondKey.toLowerCase()]);
 });
@@ -299,17 +324,19 @@ it("accepts current-version no-op edits and matches assignment IDs independently
   await expect(api.replaceAssignments(31, { version: 7, supervisorId: 51, technicianIds: [62, 61] }, signal(), current)).resolves.toEqual(current);
 });
 
-it("rejects protected mutation fields and missing status before transport", async () => {
+it("rejects protected mutation fields and missing agenda status before transport", async () => {
   const { api, fetcher } = setup();
   const create = { ...createInput, budgetId: 10 };
   const assignments = { version: 1, supervisorId: 51, technicianIds: [], name: "Obra" };
   for (const request of [
     api.createJob(create, key, signal()),
-    api.replaceAssignments(31, assignments, signal(), detail), api.listJobs({} as JobFilters, "reader", signal()),
-    api.listAgenda({} as JobFilters, signal()),
+    api.replaceAssignments(31, assignments, signal(), detail),
   ]) {
     await expect(request).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
   }
+  await expect(api.listAgenda({} as AgendaFilters, signal())).rejects.toMatchObject({
+    code: "VALIDATION_FAILED", feedback: { fields: { "query.status": "Completa este campo." } },
+  });
   expect(fetcher).not.toHaveBeenCalled();
 });
 
@@ -812,6 +839,503 @@ it("rejects a beyond-end jobs page containing an item", async () => {
     .rejects.toMatchObject({ code: "INVALID_RESPONSE" });
 });
 
+const mixedRegisterItems = [
+  basicSummary,
+  { ...basicSummary, id: 32, jobCode: "OBR-002" },
+  { ...basicSummary, id: 9, jobCode: "OBR-003", startDate: "2026-11-24" },
+  { ...basicSummary, id: 1, jobCode: "OBR-004", startDate: "2026-11-01", status: "finalizada" },
+  { ...basicSummary, id: 2, jobCode: "OBR-005", startDate: "2026-11-01", status: "finalizada" },
+  { ...basicSummary, id: 3, jobCode: "OBR-006", startDate: "2026-11-02", status: "finalizada" },
+] as const;
+const sameDateOpen = mixedRegisterItems[1];
+const sameDateFinished = { ...mixedRegisterItems[3], startDate: sameDateOpen.startDate };
+const olderOpen = { ...basicSummary, id: 1 };
+const newerFinished = { ...basicSummary, id: 32, jobCode: "OBR-002", startDate: "2026-11-24", status: "finalizada" } as const;
+
+it.each([
+  ["open job 32 before finished job 1 on the same date", [sameDateOpen, sameDateFinished]],
+  ["older open job 1 before newer finished job 32", [olderOpen, newerFinished]],
+] as const)("accepts %s in register order", async (_case, items) => {
+  const result = page([...items]);
+  const { api } = setup(Response.json(result));
+  await expect(api.listJobs({}, "reader", signal())).resolves.toStrictEqual(result);
+});
+
+it("requests both register status buckets once, preserving bucket, date and ID order", async () => {
+  const result = page([...mixedRegisterItems], 7, 6, 1);
+  const { api, fetcher } = setup(Response.json(result));
+  const filters: JobFilters = { clientId: 41, from: "2026-12-04", to: "2026-12-04", limit: 6, offset: 1 };
+  const pending = api.listJobs(filters, "finance", signal());
+  filters.status = "en_proceso";
+  await expect(pending).resolves.toStrictEqual(result);
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(new URL(String(fetcher.mock.calls[0][0])).search)
+    .toBe("?clientId=41&from=2026-12-04&to=2026-12-04&limit=6&offset=1");
+});
+
+it.each([
+  ["a closed-only page", [mixedRegisterItems[3]], 2],
+  ["an empty page past the end", [], 1],
+] as const)("accepts %s when register status is undefined", async (_case, items, total) => {
+  const result = page([...items], total, 1, 1);
+  const { api, fetcher } = setup(Response.json(result));
+  await expect(api.listJobs({ status: undefined, limit: 1, offset: 1 }, "reader", signal())).resolves.toStrictEqual(result);
+  expect(new URL(String(fetcher.mock.calls[0][0])).searchParams.has("status")).toBe(false);
+});
+
+it.each([
+  ["a finished job before an open job despite increasing dates", [mixedRegisterItems[3], mixedRegisterItems[0]]],
+  ["finished job 1 before open job 32 on the same date", [sameDateFinished, sameDateOpen]],
+  ["newer finished job 32 before older open job 1", [newerFinished, olderOpen]],
+  ["open job 32 before open job 31 on the same date", [sameDateOpen, mixedRegisterItems[0]]],
+  ["descending dates within the finished bucket", [mixedRegisterItems[0], mixedRegisterItems[5], mixedRegisterItems[3]]],
+  ["descending IDs on the same date within the finished bucket", [mixedRegisterItems[0], mixedRegisterItems[4], mixedRegisterItems[3]]],
+  ["an unknown status", [mixedRegisterItems[0], { ...mixedRegisterItems[3], status: "pending" }]],
+  ["a wrong client ID on a finished job", [mixedRegisterItems[0], { ...mixedRegisterItems[3], client: { ...agendaItem.client, id: 42 } }]],
+  ["a finished job outside the date interval", [mixedRegisterItems[0], { ...mixedRegisterItems[3], endDate: "2026-11-30" }]],
+  ["a repeated ID across buckets", [mixedRegisterItems[0], { ...mixedRegisterItems[3], id: basicSummary.id }]],
+  ["a repeated code across buckets", [mixedRegisterItems[0], { ...mixedRegisterItems[3], jobCode: basicSummary.jobCode }]],
+] as const)("rejects a register page without a status filter containing %s", async (_case, items) => {
+  const { api } = setup(Response.json(page([...items])));
+  await expect(api.listJobs({ clientId: 41, from: "2026-12-01" }, "reader", signal()))
+    .rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each(["en_proceso", "finalizada"] as const)("rejects a mixed page when the register explicitly requests %s", async status => {
+  const { api } = setup(Response.json(page([mixedRegisterItems[0], mixedRegisterItems[3]])));
+  await expect(api.listJobs({ status }, "reader", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each([
+  ["missing", {}], ["null", { budget: null }], ["object", { budget: { amount: 100 } }], ["number", { budget: 100 }],
+] as const)("discards %s budget on summary, basic detail and create receipts", async (_case, budget) => {
+  const { api } = setup(
+    Response.json(page([{ ...basicSummary, ...budget }])),
+    Response.json({ ...basicDetail, ...budget }),
+    creationReceipt({ ...detail, ...budget }),
+  );
+  await expect(api.listJobs({}, "reader", signal())).resolves.toStrictEqual(page([basicSummary]));
+  await expect(api.getJob(31, "finance", signal())).resolves.toStrictEqual(basicDetail);
+  await expect(api.createJob(createInput, key, signal())).resolves.toStrictEqual(detail);
+});
+
+it("projects only known fields from every jobs response shape and nested identity", async () => {
+  const client = { ...agendaItem.client, partyId: 9, futureClientField: true };
+  const account = { ...supervisor, role: "supervisor" };
+  const responseDetail = {
+    ...detail, client, futureDetailField: {}, supervisor: { ...detail.supervisor, futureAssignmentField: true },
+    technicians: [{ ...technician, futureAssignmentField: true }],
+  };
+  const { api } = setup(
+    Response.json({ ...page([{ ...summary, client, futureSummaryField: true, supervisor: { ...supervisor, futureIdentityField: true } }]), cursor: "next" }),
+    Response.json(responseDetail),
+    Response.json({ ...page([{ ...agendaItem, client, futureAgendaField: true }]), cursor: null }),
+    Response.json({ ...page([{ ...account, futureLookupField: true }]), cursor: null }),
+    creationReceipt(responseDetail),
+  );
+  await expect(api.listJobs({}, "management", signal())).resolves.toStrictEqual(page([summary]));
+  await expect(api.getJob(31, "management", signal())).resolves.toStrictEqual(detail);
+  await expect(api.listAgenda({ status: "en_proceso" }, signal())).resolves.toStrictEqual(page([agendaItem]));
+  await expect(api.listAssignableAccounts({ role: "supervisor" }, signal())).resolves.toStrictEqual(page([account]));
+  await expect(api.createJob(createInput, key, signal())).resolves.toStrictEqual(detail);
+});
+
+it("ignores additive fixture aliases, backend names and page envelope extras", async () => {
+  const closed = { ...basicDetail, status: "finalizada", closedAt: "2026-12-05T15:00:00Z" };
+  const client = { ...closed.client, contactEmail: "demo@example.test", contactPhone: "+560000000" };
+  const account = { ...supervisor, role: "supervisor" };
+  const { api } = setup(
+    Response.json({ ...closed, client, supervisorUsername: "demo", closer: supervisor }),
+    Response.json(page([{ ...agendaItem, technicianUsernames: ["demo"], hourlyRate: "85000.00000" }])),
+    Response.json(page([{ ...account, usernameKey: "demo" }])),
+    Response.json({ ...page([]), realCost: {} }),
+    Response.json({ ...page([]), technicianIds: [61] }),
+  );
+  await expect(api.getJob(31, "reader", signal())).resolves.toStrictEqual(closed);
+  await expect(api.listAgenda({ status: "en_proceso" }, signal())).resolves.toStrictEqual(page([agendaItem]));
+  await expect(api.listAssignableAccounts({ role: "supervisor" }, signal())).resolves.toStrictEqual(page([account]));
+  await expect(api.listAgenda({ status: "en_proceso" }, signal())).resolves.toStrictEqual(page([]));
+  await expect(api.listJobs({}, "reader", signal())).resolves.toStrictEqual(page([]));
+});
+
+it.each([
+  { supervisor: null }, { description: null }, { description: "Detalle de obra" },
+  { closedAt: null }, { closedAt: "2026-12-05T15:00:00Z" },
+])("rejects forbidden register and agenda fields, even when null (%j)", async forbidden => {
+  const closed = { ...mixedRegisterItems[3], ...forbidden, futureField: true };
+  const { api } = setup(
+    Response.json(page([basicSummary, closed])),
+    Response.json(page([{ ...agendaItem, ...forbidden, futureField: true }])),
+  );
+  await expect(api.listJobs({}, "reader", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.listAgenda({ status: "en_proceso" }, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each([
+  ["management", "description", "Detalle de obra"], ["management", "closedAt", null],
+  ["supervisor", "description", "Detalle de obra"], ["supervisor", "closedAt", null],
+] as const)("rejects a %s register item containing detail-only %s", async (role, field, value) => {
+  const { api } = setup(Response.json(page([{ ...summary, [field]: value }])));
+  await expect(api.listJobs({}, role, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each(["email", "phone", "username", "password", "passwordHash", "assignmentHistory"] as const)("rejects known private identity field %s instead of silently dropping it", async field => {
+  const pii = { [field]: null, futureField: true };
+  const account = { ...supervisor, role: "supervisor" };
+  const { api } = setup(
+    Response.json(page([{ ...summary, supervisor: { ...supervisor, ...pii } }])),
+    Response.json({ ...detail, supervisor: { ...detail.supervisor, ...pii } }),
+    Response.json({ ...detail, technicians: [{ ...technician, ...pii }] }),
+    Response.json(page([{ ...agendaItem, client: { ...agendaItem.client, ...pii } }])),
+    Response.json(page([{ ...account, ...pii }])),
+  );
+  await expect(api.listJobs({}, "management", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.getJob(31, "management", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.getJob(31, "technician", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.listAgenda({ status: "en_proceso" }, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.listAssignableAccounts({ role: "supervisor" }, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each(["username", "email", "phone", "password", "passwordHash", "assignmentHistory"] as const)("rejects private job field %s on each job shape", async field => {
+  const extra = { [field]: null };
+  const { api } = setup(
+    Response.json({ ...basicDetail, ...extra }),
+    Response.json({ ...detail, ...extra }),
+    Response.json(page([{ ...basicSummary, ...extra }])),
+    Response.json(page([{ ...summary, ...extra }])),
+    Response.json(page([{ ...agendaItem, ...extra }])),
+  );
+  await expect(api.getJob(31, "finance", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.getJob(31, "management", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.listJobs({}, "reader", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.listJobs({}, "supervisor", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.listAgenda({ status: "en_proceso" }, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each(["management", "supervisor"] as const)("rejects a summary supervisor carrying only the extra role field for %s", async role => {
+  const { api } = setup(Response.json(page([{ ...summary, supervisor: { ...supervisor, role: "supervisor" } }])));
+  await expect(api.listJobs({}, role, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+const supervisorIds = [
+  ["supervisorId", 51], ["supervisorIds", [51]],
+  ["supervisorAccountId", 2147483647], ["supervisorAccountIds", [1]],
+] as const;
+const otherTeamFields = [
+  ["technicians", []], ["technicianId", 61], ["technicianIds", [61]], ["technicianAccountId", 1],
+  ["technicianAccountIds", [2147483647]],
+  ["accountId", 51], ["accountIds", [51, 61]], ["assignmentId", 1], ["assignmentIds", [1, 2147483647]],
+  ["assigneeId", 61], ["assigneeIds", [61]],
+] as const;
+
+it.each([...supervisorIds, ...otherTeamFields])("rejects a single %s in each projection that hides the team", async (field, value) => {
+  const extra = { [field]: value };
+  const { api } = setup(
+    ...["finance", "reader"].map(() => Response.json({ ...basicDetail, ...extra })),
+    ...["finance", "reader", "technician"].map(() => Response.json(page([{ ...basicSummary, ...extra }]))),
+    Response.json(page([{ ...agendaItem, ...extra }])),
+  );
+  for (const role of ["finance", "reader"] as const) {
+    await expect(api.getJob(31, role, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  }
+  for (const role of ["finance", "reader", "technician"] as const) {
+    await expect(api.listJobs({}, role, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  }
+  await expect(api.listAgenda({ status: "en_proceso" }, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each(otherTeamFields)("rejects %s in both supervisor-bearing summary roles", async (field, value) => {
+  for (const role of ["management", "supervisor"] as const) {
+    const { api } = setup(Response.json(page([{ ...summary, [field]: value }])));
+    await expect(api.listJobs({}, role, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  }
+});
+
+it.each([
+  ["supervisorId", supervisor.id], ["supervisorIds", [supervisor.id]],
+  ["supervisorAccountId", supervisor.id], ["supervisorAccountIds", [supervisor.id]],
+] as const)("discards agreeing %s on register and detail", async (field, value) => {
+  const { api } = setup(
+    Response.json(page([{ ...summary, [field]: value }])),
+    Response.json({ ...detail, [field]: value }),
+  );
+  await expect(api.listJobs({}, "management", signal())).resolves.toStrictEqual(page([summary]));
+  await expect(api.getJob(31, "management", signal())).resolves.toStrictEqual(detail);
+});
+
+it.each([
+  ["supervisorId", 52], ["supervisorIds", [52]],
+  ["supervisorAccountId", 52], ["supervisorAccountIds", [51, 52]],
+  ["supervisorId", null], ["supervisorId", "51"], ["supervisorId", [51]], ["supervisorIds", 51],
+] as const)("rejects inconsistent supervisor alias %s (%j) on register and detail", async (field, value) => {
+  const { api } = setup(
+    Response.json(page([{ ...summary, [field]: value }])),
+    Response.json({ ...detail, [field]: value }),
+  );
+  await expect(api.listJobs({}, "supervisor", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.getJob(31, "management", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each([
+  ["technicianId", 61, [technician]], ["technicianAccountId", 61, [technician]],
+  ["technicianIds", [], []],
+  ["technicianIds", [2147483647, 61, 1], [{ ...technician, id: 1 }, technician, { ...technician, id: 2147483647 }]],
+  ["technicianAccountIds", [61], [technician]],
+] as const)("discards matching %s (%j) on detail regardless of alias order", async (field, value, technicians) => {
+  const current = { ...detail, technicians };
+  const { api } = setup(Response.json({ ...current, [field]: value }));
+  await expect(api.getJob(31, "management", signal())).resolves.toStrictEqual(current);
+});
+
+it.each([
+  ["technicianId", 62], ["technicianAccountId", 62], ["technicianAccountIds", [62]],
+  ["technicianIds", []], ["technicianIds", [62]], ["technicianIds", [61, 62]],
+  ["technicianIds", ["61"]], ["technicianIds", 61], ["technicianIds", null], ["technicianId", [61]],
+  ["technicianIds", [2147483648]], ["technicianIds", [61, 61]],
+  ["technicianIds", Array(101).fill(61)],
+] as const)("rejects inconsistent technician alias %s (%j) on detail", async (field, value) => {
+  const { api } = setup(Response.json({ ...detail, [field]: value }));
+  await expect(api.getJob(31, "management", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each([
+  ["supervisor", "supervisorId", 52], ["supervisor", "technicianIds", [62]],
+  ["technician", "supervisorId", 52], ["technician", "technicianIds", [62]],
+] as const)("rejects %s detail with conflicting %s", async (role, field, value) => {
+  const { api } = setup(Response.json({ ...detail, [field]: value }));
+  await expect(api.getJob(31, role, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each(["supervisor", "technician"] as const)("discards agreeing assignment IDs on %s detail", async role => {
+  const { api } = setup(Response.json({ ...detail, supervisorId: 51, technicianIds: [61] }));
+  await expect(api.getJob(31, role, signal())).resolves.toStrictEqual(detail);
+});
+
+const twoTechnicians = [technician, { ...technician, id: 62 }];
+it.each([
+  ["duplicate IDs at the right length", twoTechnicians, [61, 61]],
+  ["a partial match of a two-person team", twoTechnicians, [61, 63]],
+  ["an ID for an empty team", [], [61]],
+] as const)("rejects technicianIds on detail with %s", async (_kind, technicians, technicianIds) => {
+  const { api } = setup(Response.json({ ...detail, technicians, technicianIds }));
+  await expect(api.getJob(31, "management", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each([1, 41, 2147483647])("discards clientId %i when it agrees with client.id on reads", async clientId => {
+  const client = { ...agendaItem.client, id: clientId };
+  const { api } = setup(
+    Response.json({ ...basicDetail, client, clientId }),
+    Response.json(page([{ ...summary, client, clientId }])),
+    Response.json(page([{ ...basicSummary, client, clientId }])),
+    Response.json(page([{ ...agendaItem, client, clientId }])),
+  );
+  await expect(api.getJob(31, "reader", signal())).resolves.toStrictEqual({ ...basicDetail, client });
+  await expect(api.listJobs({}, "management", signal())).resolves.toStrictEqual(page([{ ...summary, client }]));
+  await expect(api.listJobs({}, "reader", signal())).resolves.toStrictEqual(page([{ ...basicSummary, client }]));
+  await expect(api.listAgenda({ status: "en_proceso" }, signal())).resolves.toStrictEqual(page([{ ...agendaItem, client }]));
+});
+
+it.each([40, 42, "41", null, 0, 41.5, 2147483648])("rejects conflicting or invalid clientId %j on reads", async clientId => {
+  const { api } = setup(
+    Response.json({ ...detail, clientId }),
+    Response.json(page([{ ...summary, clientId }])),
+    Response.json(page([{ ...basicSummary, clientId }])),
+    Response.json(page([{ ...agendaItem, clientId }])),
+  );
+  await expect(api.getJob(31, "management", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.listJobs({}, "management", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.listJobs({}, "reader", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.listAgenda({ status: "en_proceso" }, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it("checks every assignment alias even after an earlier alias agrees", async () => {
+  const supervisorAliases = { supervisorId: 51, supervisorAccountId: 52 };
+  const { api } = setup(
+    Response.json(page([{ ...summary, ...supervisorAliases }])),
+    Response.json({ ...detail, ...supervisorAliases }),
+    Response.json({ ...detail, technicianId: 61, technicianIds: [62] }),
+  );
+  await expect(api.listJobs({}, "management", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.getJob(31, "management", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.getJob(31, "management", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it("discards null unassignedAt from current detail and register assignments", async () => {
+  const { api } = setup(
+    Response.json({
+      ...detail, supervisor: { ...detail.supervisor, unassignedAt: null },
+      technicians: [{ ...technician, unassignedAt: null }],
+    }),
+    Response.json(page([{ ...summary, supervisor: { ...supervisor, unassignedAt: null } }])),
+  );
+  await expect(api.getJob(31, "technician", signal())).resolves.toStrictEqual(detail);
+  await expect(api.listJobs({}, "supervisor", signal())).resolves.toStrictEqual(page([summary]));
+});
+
+it.each(["2026-11-23T12:00:00Z", "", false, 0, {}])("rejects non-null unassignedAt %j on each current assignment", async unassignedAt => {
+  const { api } = setup(
+    Response.json({ ...detail, supervisor: { ...detail.supervisor, unassignedAt } }),
+    Response.json({ ...detail, technicians: [{ ...technician, unassignedAt }] }),
+    Response.json(page([{ ...summary, supervisor: { ...supervisor, unassignedAt } }])),
+  );
+  await expect(api.getJob(31, "management", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.getJob(31, "technician", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.listJobs({}, "supervisor", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each([
+  ["supervisorIdBefore", 1], ["supervisorIdAfter", 51], ["addedTechnicianIds", [61]], ["removedTechnicianIds", [61]],
+] as const)("rejects historical assignment field %s even when the current team is visible", async (field, value) => {
+  const extra = { [field]: value };
+  const { api } = setup(
+    Response.json({ ...detail, ...extra }),
+    Response.json(page([{ ...summary, ...extra }])),
+    Response.json(page([{ ...agendaItem, ...extra }])),
+  );
+  await expect(api.getJob(31, "management", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.listJobs({}, "management", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.listAgenda({ status: "en_proceso" }, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each([
+  ["snapshot", { schemaVersion: 1, realCost: "85000.00000" }],
+  ["closureSnapshot", { schemaVersion: 1 }], ["closure", null],
+  ["closedBy", { id: 51, displayName: "Supervisora Demo" }],
+  ["sheetFacts", { approvedSignedCount: 1, pendingCount: 0, observedCount: 0 }],
+  ["costs", {}], ["currency", "CLP"], ["materials", { amount: "85000.00000" }],
+  ["labor", { amount: "0.00000" }], ["realCost", { amount: null, partial: true, knownAmount: "85000.00000" }],
+  ["estimatedMargin", { status: "unavailable", amount: null }], ["collected", { status: "available", amount: "0.00" }],
+] as const)("rejects D12 field %s without turning a failed read into an empty page", async (field, value) => {
+  const extra = { [field]: value };
+  const { api } = setup(
+    Response.json({ ...basicDetail, status: "finalizada", closedAt: "2026-12-05T15:00:00Z", ...extra }),
+    Response.json(page([{ ...agendaItem, ...extra }])),
+    Response.json(page([{ ...summary, ...extra }])),
+  );
+  await expect(api.getJob(31, "finance", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  const agenda = api.listAgenda({ status: "en_proceso" }, signal());
+  await expect(agenda).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await agenda.catch(error => expect(jobError(error, "read")).toMatchObject({ recovery: "retry", fields: {} }));
+  await expect(api.listJobs({}, "management", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each([
+  ["finance", basicSummary], ["reader", basicSummary], ["management", summary],
+  ["supervisor", summary], ["technician", basicSummary],
+] as const)("discards valid register timestamps together or alone for %s", async (role, item) => {
+  const next = { ...item, id: 32, jobCode: "OBR-002" };
+  const earliest = "0001-01-01T00:00:00Z";
+  const latest = "9999-12-31T23:59:59.999999999Z";
+  const expected = page([item, next]);
+  const { api } = setup(
+    Response.json(page([{ ...item, createdAt: earliest, updatedAt: earliest }, { ...next, createdAt: latest, updatedAt: latest }])),
+    Response.json(page([{ ...item, createdAt: earliest }, { ...next, createdAt: latest }])),
+    Response.json(page([{ ...item, updatedAt: earliest }, { ...next, updatedAt: latest }])),
+  );
+  await expect(api.listJobs({}, role, signal())).resolves.toStrictEqual(expected);
+  await expect(api.listJobs({}, role, signal())).resolves.toStrictEqual(expected);
+  await expect(api.listJobs({}, role, signal())).resolves.toStrictEqual(expected);
+});
+
+it("rejects a closure snapshot on operational detail", async () => {
+  const { api } = setup(Response.json({
+    ...detail, status: "finalizada", closedAt: "2026-12-05T15:00:00Z", snapshot: { schemaVersion: 1 },
+  }));
+  await expect(api.getJob(31, "management", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+for (const field of ["createdAt", "updatedAt"] as const) {
+  it.each([null, 1, "2026-02-29T00:00:00Z", "2026-11-23T12:00:00+00:00", "0000-01-01T00:00:00Z"])(
+    `rejects the entire register and agenda pages when the final item has invalid ${field} %j`, async value => {
+      const nextAgendaItem = { ...agendaItem, id: 32, jobCode: "OBR-002" };
+      const { api } = setup(
+        Response.json(page([basicSummary, { ...sameDateOpen, [field]: value }])),
+        Response.json(page([summary, { ...sameDateOpen, supervisor, [field]: value }])),
+        Response.json(page([agendaItem, { ...nextAgendaItem, [field]: value }])),
+      );
+      await expect(api.listJobs({}, "reader", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+      await expect(api.listJobs({}, "supervisor", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+      await expect(api.listAgenda({ status: "en_proceso" }, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+    });
+}
+
+it.each([
+  { createdAt: basicDetail.createdAt, updatedAt: null },
+  { createdAt: "invalid", updatedAt: basicDetail.updatedAt },
+  { createdAt: "invalid", version: 1 },
+  { createdAt: basicDetail.createdAt, version: "1" },
+])("rejects the whole register and agenda pages with mixed valid and invalid metadata %j", async metadata => {
+  const next = { ...agendaItem, id: 32, jobCode: "OBR-002" };
+  const { api } = setup(
+    Response.json(page([basicSummary, { ...next, version: 1, ...metadata }])),
+    Response.json(page([summary, { ...next, supervisor, version: 1, ...metadata }])),
+    Response.json(page([agendaItem, { ...next, ...metadata }])),
+  );
+  await expect(api.listJobs({}, "reader", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.listJobs({}, "management", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.listAgenda({ status: "en_proceso" }, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each([
+  { createdAt: "0001-01-01T00:00:00Z" },
+  { updatedAt: "9999-12-31T23:59:59.999999999Z" },
+  { version: 1 }, { version: 2147483647 },
+  { createdAt: basicDetail.createdAt, updatedAt: basicDetail.updatedAt, version: 1 },
+])("discards valid agenda metadata %j", async metadata => {
+  const { api } = setup(Response.json(page([{ ...agendaItem, ...metadata }])));
+  await expect(api.listAgenda({ status: "en_proceso" }, signal())).resolves.toStrictEqual(page([agendaItem]));
+});
+
+it.each([null, "1", 0, -1, 1.5, 2147483648])("rejects an invalid agenda version %j", async version => {
+  const { api } = setup(Response.json(page([{ ...agendaItem, version }])));
+  await expect(api.listAgenda({ status: "en_proceso" }, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each(["supervisor", "technician"] as const)("discards optional isActive: true on assignable %s accounts", async role => {
+  const account = { ...supervisor, id: 2147483647, role };
+  const first = { ...account, id: 2147483646 };
+  const { api } = setup(Response.json(page([first, { ...account, isActive: true }], 3, 2, 1)));
+  await expect(api.listAssignableAccounts({ role, limit: 2, offset: 1 }, signal())).resolves.toStrictEqual(page([first, account], 3, 2, 1));
+});
+
+it.each([false, null, "true", 1])("rejects the entire lookup page for invalid isActive %j", async isActive => {
+  const account = { ...supervisor, role: "supervisor" };
+  const { api } = setup(Response.json(page([account, { ...account, id: 52, isActive }])));
+  await expect(api.listAssignableAccounts({ role: "supervisor" }, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it.each(["77777777-7", null])("discards additive client RUT %j in detail, register and agenda", async rut => {
+  const client = { ...agendaItem.client, rut };
+  const { api } = setup(
+    Response.json({ ...basicDetail, client }), Response.json({ ...detail, client }),
+    Response.json(page([{ ...summary, client }])), Response.json(page([{ ...agendaItem, client }])),
+  );
+  await expect(api.getJob(31, "finance", signal())).resolves.toStrictEqual(basicDetail);
+  await expect(api.getJob(31, "management", signal())).resolves.toStrictEqual(detail);
+  await expect(api.listJobs({}, "management", signal())).resolves.toStrictEqual(page([summary]));
+  await expect(api.listAgenda({ status: "en_proceso" }, signal())).resolves.toStrictEqual(page([agendaItem]));
+});
+
+it.each(["contact", "representative"] as const)("still rejects private client %s alongside additive RUT", async field => {
+  const client = { ...agendaItem.client, rut: "77777777-7", [field]: null };
+  const { api } = setup(Response.json({ ...basicDetail, client }));
+  await expect(api.getJob(31, "finance", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it("still rejects wrong known types in scheduled responses with additive fields", async () => {
+  const budget = { amount: 100 };
+  const { api } = setup(
+    Response.json({ ...page([{ ...summary, budget, futureField: true, version: "1" }]), cursor: "next" }),
+    Response.json({ ...detail, budget, futureField: true, supervisor: { ...detail.supervisor, isActive: "true" } }),
+    Response.json({ ...page([{ ...agendaItem, futureField: true, client: { ...agendaItem.client, id: "41" } }]), cursor: "next" }),
+    Response.json({ ...page([basicSummary]), total: "1", cursor: "next" }),
+  );
+  await expect(api.listJobs({}, "management", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.getJob(31, "management", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.listAgenda({ status: "en_proceso" }, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(api.listJobs({}, "reader", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
 it.each([null, 12])("ignores the documented additive budgetId %s on summaries and details", async budgetId => {
   const { api } = setup(Response.json(page([{ ...basicSummary, budgetId }])), Response.json({ ...basicDetail, budgetId }));
   await expect(api.listJobs({ status: "en_proceso" }, "finance", signal())).resolves.toEqual(page([basicSummary]));
@@ -821,8 +1345,8 @@ it.each([null, 12])("ignores the documented additive budgetId %s on summaries an
 it.each([
   { name: " " }, { location: "" }, { description: "" }, { description: " padded " },
   { description: "x".repeat(501) }, { description: undefined }, { closedAt: undefined },
-  { closedAt: "2026-11-24T12:00:00Z" }, { budget: undefined }, { budgetId: "12" }, { id: 32 },
-  { supervisor: null }, { technicians: [] }, { closedBy: 51 }, { client: { ...agendaItem.client, partyId: 9 } },
+  { closedAt: "2026-11-24T12:00:00Z" }, { budgetId: "12" }, { id: 32 },
+  { supervisor: null }, { technicians: [] }, { closedBy: 51 }, { closure: null },
   ...["", " ", " Cliente ", "x".repeat(201), "A\u0007B"].map(name => ({ client: { ...agendaItem.client, name } })),
 ])("rejects invalid basic detail fields %j", async invalid => {
   const { api } = setup(Response.json({ ...basicDetail, ...invalid }));
@@ -886,7 +1410,7 @@ it("decodes a list using the status sent before its filters changed", async () =
 
 it("decodes an agenda using the status sent before its filters changed", async () => {
   const { api, fetcher } = setup(Response.json(page([agendaItem])));
-  const filters: JobFilters = { status: "en_proceso" };
+  const filters: AgendaFilters = { status: "en_proceso" };
   const request = api.listAgenda(filters, signal());
   filters.status = "finalizada";
   expect(new URL(String(fetcher.mock.calls[0][0])).searchParams.get("status")).toBe("en_proceso");
@@ -912,18 +1436,25 @@ it("rejects assignment leakage, incorrect projections and statuses across collec
   const { api } = setup(
     Response.json(page([summary])), Response.json(page([basicSummary])),
     Response.json(page([{ ...basicSummary, status: "finalizada" }])),
-    Response.json(page([{ ...agendaItem, budgetId: null }])),
     Response.json(page([{ ...supervisor, role: "technician" }])),
     Response.json({ ...detail, technicians: [{ ...technician, id: 62 }, technician] }),
   );
   for (const request of [
     api.listJobs({ status: "en_proceso" }, "technician", signal()),
     api.listJobs({ status: "en_proceso" }, "supervisor", signal()),
-    api.listJobs({ status: "en_proceso" }, "reader", signal()), api.listAgenda({ status: "en_proceso" }, signal()),
+    api.listJobs({ status: "en_proceso" }, "reader", signal()),
     api.listAssignableAccounts({ role: "supervisor" }, signal()), api.getJob(31, "management", signal()),
   ]) {
     await expect(request).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
   }
+});
+
+it.each([
+  ["budgetId", null],
+  ["budget", { amount: 100 }],
+] as const)("rejects %s on an otherwise valid agenda item", async (field, value) => {
+  const { api } = setup(Response.json(page([{ ...agendaItem, [field]: value }])));
+  await expect(api.listAgenda({ status: "en_proceso" }, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
 });
 
 it("round-trips a creation with 100 technicians and preserves Unicode text on the wire", async () => {
@@ -937,8 +1468,8 @@ it("round-trips a creation with 100 technicians and preserves Unicode text on th
     ...detail, id, name: input.name, location: input.location, description: input.description, technicians,
     client: { ...detail.client, id }, supervisor: { ...detail.supervisor, id },
   };
-  const { api, fetcher } = setup(creationReceipt(receipt, `/api/jobs/${id}`));
-  await expect(api.createJob(input, key, signal())).resolves.toEqual(receipt);
+  const { api, fetcher } = setup(creationReceipt({ ...receipt, technicianIds: input.technicianIds }, `/api/jobs/${id}`));
+  await expect(api.createJob(input, key, signal())).resolves.toStrictEqual(receipt);
   expect(JSON.parse(String(fetcher.mock.calls[0][1]?.body))).toEqual(input);
 });
 
@@ -1026,7 +1557,7 @@ it.each([
 it.each([
   { createdAt: "1900-02-29T12:00:00Z" }, { createdAt: "2026-11-23T24:01:00Z" },
   { updatedAt: "2026-11-23T12:00:60Z" }, { updatedAt: null },
-  { version: "1" }, { version: 2147483648 }, { budget: {} },
+  { version: "1" }, { version: 2147483648 },
   { closedAt: "2026-11-23T12:00:00Z", status: "en_proceso" },
 ])("rejects invalid persisted detail scalar values %j", async invalid => {
   const { api } = setup(Response.json({ ...basicDetail, ...invalid }));
@@ -1050,7 +1581,7 @@ it.each([
 });
 
 it.each([
-  null, [], { ...page([]), extra: true }, { ...page([]), items: null }, { ...page([]), total: "0" },
+  null, [], { ...page([]), items: null }, { ...page([]), total: "0" },
   page([], -1), page([], 1.5), page([], 1), page([null]),
 ])("rejects a malformed collection page or item %j across all collection endpoints", async body => {
   const { api } = setup(Response.json(body), Response.json(body), Response.json(body));
@@ -1122,6 +1653,22 @@ it("requires the full current detail at the type boundary for assignment PUT", (
 });
 
 for (const method of writeMethods) {
+  it(`ignores changed budget and additive fields on ${method} without weakening receipt checks`, async () => {
+    const current = { ...versionSevenDetail, budget: 100 };
+    const expected = editedDetail[method];
+    const receipt = {
+      ...expected, budget: { amount: 200 }, budgetId: 2, futureField: true,
+      client: { ...expected.client, futureField: true },
+      supervisor: { ...expected.supervisor, futureField: true },
+      technicians: expected.technicians.map(assignment => ({ ...assignment, futureField: true })),
+    };
+    const { api } = setup(Response.json(receipt), Response.json({ ...receipt, version: "8" }),
+      Response.json({ ...receipt, name: "Not the saved name" }));
+    await expect(edit[method](api, current)).resolves.toStrictEqual(expected);
+    await expect(edit[method](api, current)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+    await expect(edit[method](api, current)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  });
+
   it.each([{ id: 32 }, { version: 6 }])(`rejects a mismatched ${method} snapshot %j before fetch`, async mismatch => {
     const { api, fetcher } = setup(Response.json(editedDetail[method]));
     await expect(edit[method](api, { ...versionSevenDetail, ...mismatch })).rejects.toMatchObject({
@@ -1359,14 +1906,10 @@ it.each(["caller", "transport"] as const)("cancels a body delivered after the %s
 it.each([
   ["agenda status", Response.json(page([{ ...agendaItem, status: "finalizada" }])),
     (api: JobsApi) => api.listAgenda({ status: "en_proceso" }, signal())],
-  ["summary budget", Response.json(page([{ ...basicSummary, budget: 10 }])),
-    (api: JobsApi) => api.listJobs({ status: "en_proceso" }, "reader", signal())],
   ["summary version", Response.json(page([{ ...basicSummary, version: 0 }])),
     (api: JobsApi) => api.listJobs({ status: "en_proceso" }, "reader", signal())],
-  ["extra supervisor summary field", Response.json(page([{ ...summary, supervisor: { ...supervisor, isActive: true } }])),
+  ["forbidden supervisor activity on a summary", Response.json(page([{ ...summary, supervisor: { ...supervisor, isActive: true } }])),
     (api: JobsApi) => api.listJobs({ status: "en_proceso" }, "supervisor", signal())],
-  ["extra assignable account field", Response.json(page([{ ...supervisor, role: "supervisor", isActive: true }])),
-    (api: JobsApi) => api.listAssignableAccounts({ role: "supervisor" }, signal())],
   ["malformed closure timestamp", Response.json({ ...basicDetail, status: "finalizada", closedAt: "2026-11-31T12:00:00Z" }),
     (api: JobsApi) => api.getJob(31, "reader", signal())],
 ] as const)("rejects an otherwise valid job projection with %s", async (_case, response, run) => {
@@ -1456,7 +1999,7 @@ it("accepts reversed UTC timestamps on GET and no-op mutation receipts", async (
 
 for (const method of writeMethods) {
   it.each([
-    ...(["version", "jobCode", "status", "closedAt", "budget", "createdAt", "updatedAt",
+    ...(["version", "jobCode", "status", "closedAt", "createdAt", "updatedAt",
       "name", "description", "location", "startDate", "endDate"] as const)
       .map(field => {
         const current: Partial<OperationalJobDetail> = { ...versionSevenDetail };
@@ -1626,7 +2169,6 @@ for (const method of writeMethods) {
     ["unknown status", { status: "abierta" }],
     ["closure on an open job", { closedAt: detail.updatedAt }],
     ["invalid closure timestamp", { status: "finalizada", closedAt: "2026-11-31T12:00:00Z" }],
-    ["non-null budget placeholder", { budget: 3 }],
     ["blank stored name", { name: "" }],
     ["invalid stored location", { location: null }],
     ["invalid stored description", { description: "A\u0007B" }],
@@ -1819,7 +2361,7 @@ for (const kind of ["register", "agenda"] as const) {
     ["descending start dates", {}, [agendaItem, { ...agendaItem, id: 32, jobCode: "OBR-002", startDate: "2026-11-22" }]],
     ["descending IDs on the same date", {}, [{ ...agendaItem, id: 32, jobCode: "OBR-002" }, agendaItem]],
   ] as const)(`rejects ${kind} pages with %s`, async (_case, bounds, records) => {
-    const items = kind === "register" ? records.map(job => ({ ...job, budget: null, version: 1 })) : records;
+    const items = kind === "register" ? records.map(job => ({ ...job, version: 1 })) : records;
     const { api } = setup(Response.json(page([...items])));
     const filters = { status: "en_proceso", ...bounds } as const;
     const pending = kind === "register" ? api.listJobs(filters, "reader", signal()) : api.listAgenda(filters, signal());
@@ -2004,6 +2546,10 @@ it("rejects a valid creation JSON followed by incomplete UTF-8 before schema dec
 
 it("exposes the contract-specific detail and summary return types for every role", () => {
   const { api } = setup();
+  expectTypeOf<Parameters<JobsApi["listJobs"]>[0]["status"]>().toEqualTypeOf<"en_proceso" | "finalizada" | undefined>();
+  expectTypeOf<Parameters<JobsApi["listAgenda"]>[0]["status"]>().toEqualTypeOf<"en_proceso" | "finalizada">();
+  expectTypeOf<BasicJobSummary>().not.toHaveProperty("budget");
+  expectTypeOf<OperationalJobDetail>().not.toHaveProperty("budget");
   expectTypeOf(api.getJob<"management">).returns.toEqualTypeOf<Promise<OperationalJobDetail>>();
   expectTypeOf(api.getJob<"supervisor">).returns.toEqualTypeOf<Promise<OperationalJobDetail>>();
   expectTypeOf(api.getJob<"technician">).returns.toEqualTypeOf<Promise<OperationalJobDetail>>();
