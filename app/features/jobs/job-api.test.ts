@@ -132,6 +132,14 @@ it("requires creation reconciliation for unexpected technicians when the team wa
   await expect(api.createJob({ ...createInput, technicianIds: undefined }, key, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
 });
 
+it("preserves fractional timestamps in a creation receipt", async () => {
+  const receipt = {
+    ...detail, createdAt: "2026-11-23T12:00:00.1Z", updatedAt: "2026-11-23T12:00:00.123456789Z",
+  };
+  const { api } = setup(creationReceipt(receipt));
+  await expect(api.createJob(createInput, key, signal())).resolves.toEqual(receipt);
+});
+
 it.each([
   ["name", { name: "Otra obra" }],
   ["description", { description: "Nueva descripción" }],
@@ -1184,14 +1192,34 @@ for (const method of writeMethods) {
   });
 }
 
-it("accepts equivalent UTC instants in effective PATCH and no-op PUT receipts", async () => {
-  const current = { ...versionSevenDetail, updatedAt: "2026-11-25T12:00:00.100Z" };
-  const times = { createdAt: "2026-11-23T12:00:00.000Z", updatedAt: "2026-11-25T12:00:00.100Z" };
-  const patched = { ...editedDetail.PATCH, ...times };
-  const unchanged = { ...current, ...times };
-  const { api } = setup(Response.json(patched), Response.json(unchanged));
-  await expect(edit.PATCH(api, current)).resolves.toEqual(patched);
-  await expect(api.replaceAssignments(31, { ...clearTeam, technicianIds: [61] }, signal(), current)).resolves.toEqual(unchanged);
+for (const method of writeMethods) {
+  const current = {
+    ...versionSevenDetail, createdAt: "2026-11-23T12:00:00.1Z", updatedAt: "2026-11-25T12:00:00.1Z",
+  };
+  const receipt = { ...current, createdAt: "2026-11-23T12:00:00.100Z", updatedAt: "2026-11-25T12:00:00.100Z" };
+  const submitNoOp = (api: JobsApi) => method === "PATCH"
+    ? api.updateJob(31, { version: current.version, name: current.name }, signal(), current)
+    : api.replaceAssignments(31, { ...clearTeam, technicianIds: [61] }, signal(), current);
+
+  it(`accepts equivalent fractional timestamps in a no-op ${method} receipt`, async () => {
+    const { api } = setup(Response.json(receipt));
+    await expect(submitNoOp(api)).resolves.toEqual(receipt);
+  });
+
+  it.each([
+    ["createdAt", "2026-11-23T12:00:00.100000001Z"],
+    ["updatedAt", "2026-11-25T12:00:00.100000001Z"],
+  ])(`rejects a no-op ${method} receipt when %s differs by one nanosecond`, async (field, timestamp) => {
+    const { api } = setup(Response.json({ ...receipt, [field]: timestamp }));
+    await expect(submitNoOp(api)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  });
+}
+
+it("accepts an equivalent creation timestamp in an effective PATCH receipt", async () => {
+  const current = { ...versionSevenDetail, createdAt: "2026-11-23T12:00:00.100Z" };
+  const receipt = { ...editedDetail.PATCH, createdAt: "2026-11-23T12:00:00.1Z" };
+  const { api } = setup(Response.json(receipt));
+  await expect(edit.PATCH(api, current)).resolves.toEqual(receipt);
 });
 
 it("does not allow a no-op PATCH to advance its timestamp by one millisecond", async () => {
@@ -1689,6 +1717,29 @@ it.each([
   const { api } = setup(Response.json(record));
   await expect(api.getJob(31, "management", signal())).resolves.toEqual(record);
 });
+
+it.each(["1", "12", "123", "1234", "12345", "000123", "1234567", "12345678", "123456789"])(
+  "preserves a closed job's fractional timestamp .%sZ", async fraction => {
+    const record = {
+      ...detail, status: "finalizada", closedAt: `2026-11-25T12:00:00.${fraction}Z`,
+      updatedAt: "2026-11-25T12:00:00.001Z",
+    };
+    const { api } = setup(Response.json(record));
+    await expect(api.getJob(31, "management", signal())).resolves.toEqual(record);
+  },
+);
+
+for (const field of ["closedAt", "createdAt", "updatedAt"] as const) {
+  it.each(["2026-11-25T12:00:00.1234567890Z", "2026-11-25T12:00:00.1+00:00"])(
+    `rejects a closed job with ${field} set to %s`, async timestamp => {
+      const record = {
+        ...basicDetail, status: "finalizada", closedAt: "2026-11-25T12:00:00.001Z", [field]: timestamp,
+      };
+      const { api } = setup(Response.json(record));
+      await expect(api.getJob(31, "reader", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+    },
+  );
+}
 
 it.each([
   ["detail supervisor", { ...detail, supervisor: { ...detail.supervisor, id: 0 } },
