@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vitest";
 import {
-  captureArray, captureFields, captureInput, checkNameOrder, decodePageProjection, isStoredText, isUtcTimestamp,
+  captureArray, captureFields, captureInput, checkNameOrder, decodePageProjection, isStoredText, isUtcTimestamp, utcInstant,
 } from "./response-data";
 
 it("captures required and optional fields and projects away ignored extensions", () => {
@@ -70,6 +70,36 @@ it("accepts real UTC timestamps and rejects malformed or impossible dates", () =
   expect(isUtcTimestamp("2024-02-29T00:00:00Z")).toBe(true);
   for (const value of [null, "2024-02-29T24:00:00Z", "2024-13-01T00:00:00Z", "2024-02-30T00:00:00Z"]) {
     expect(isUtcTimestamp(value)).toBe(false);
+  }
+});
+
+it.each([".000123", ".1", ".123456789"])("accepts UTC timestamps with fraction %s", fraction => {
+  expect(isUtcTimestamp(`2024-02-29T00:00:00${fraction}Z`)).toBe(true);
+});
+
+it.each([
+  "2024-02-29T00:00:00.1234567890Z",
+  "2024-02-29T00:00:00.123",
+  "2024-02-30T00:00:00.000123Z",
+])("rejects invalid fractional timestamp %s", value => {
+  expect(isUtcTimestamp(value)).toBe(false);
+});
+
+it("compares equal UTC instants with different fractional string lengths", () => {
+  expect(utcInstant("2024-02-29T00:00:00.1Z")).toBe(utcInstant("2024-02-29T00:00:00.100000000Z"));
+  expect(utcInstant("1970-01-01T00:00:00Z")).toBe(utcInstant("1970-01-01T00:00:00.000000000Z"));
+});
+
+it("orders distinct nanoseconds within a millisecond and across the epoch", () => {
+  const timestamps = [
+    "1969-12-31T23:59:59.999999999Z",
+    "1970-01-01T00:00:00Z",
+    "1970-01-01T00:00:00.000000001Z",
+    "2024-02-29T00:00:00.000123001Z",
+    "2024-02-29T00:00:00.000123002Z",
+  ].map(utcInstant);
+  for (let index = 1; index < timestamps.length; index++) {
+    expect(timestamps[index]).toBeGreaterThan(timestamps[index - 1]);
   }
 });
 

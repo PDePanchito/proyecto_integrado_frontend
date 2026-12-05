@@ -139,10 +139,8 @@ it("cancels a native response body when a chunk contains invalid UTF-8", async (
   expect(stream.locked).toBe(false);
 });
 
-it.each([
-  new Response('{"id":'),
-  new Response(new Uint8Array([0xf0, 0x9f])),
-])("rejects malformed JSON or an incomplete UTF-8 tail under the opt-in deadline", async response => {
+it("rejects malformed JSON under the opt-in deadline", async () => {
+  const response = new Response('{"id":');
   const { request } = setup(response);
   const decode = vi.fn();
   await expect(request("jobs", { ...options, decode }, { preserveClientErrors: true })).rejects.toMatchObject({
@@ -151,6 +149,35 @@ it.each([
   expect(response.bodyUsed).toBe(true);
   expect(response.body?.locked).toBe(false);
   expect(decode).not.toHaveBeenCalled();
+});
+
+it("rejects valid JSON followed by a truncated UTF-8 sequence", async () => {
+  const response = new Response(new Uint8Array([
+    ...new TextEncoder().encode('{"items":[],"total":0,"limit":20,"offset":0}'),
+    0xf0, 0x9f,
+  ]));
+  const { request } = setup(response);
+  const decode = vi.fn();
+  await expect(request("clients", { ...options, decode }, { preserveClientErrors: true })).rejects.toMatchObject({
+    code: "INVALID_RESPONSE",
+  });
+  expect(response.bodyUsed).toBe(true);
+  expect(response.body?.locked).toBe(false);
+  expect(decode).not.toHaveBeenCalled();
+});
+
+it("decodes a UTF-8 character split across response chunks", async () => {
+  const encoder = new TextEncoder();
+  const stream = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array([...encoder.encode('{"name":"Mu'), 0xc3]));
+      controller.enqueue(new Uint8Array([0xb1, ...encoder.encode('oz"}')]));
+      controller.close();
+    },
+  });
+  const { request } = setup(new Response(stream));
+  await expect(request("clients", options, { preserveClientErrors: true })).resolves.toEqual({ name: "Muñoz" });
+  expect(stream.locked).toBe(false);
 });
 
 it("keeps a received server failure under the opt-in deadline", async () => {

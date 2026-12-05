@@ -105,9 +105,13 @@ class ClientSearchUnsupported extends ClientFailure {}
 
 const clientSearchRetryMs = 5 * 60 * 1000;
 let clientSearchUnsupportedUntil = 0;
+let clientSearchSessionGeneration = 0;
 export const clientSearchUnavailableNotice = "Búsqueda no disponible. Recorre las páginas para elegir un cliente.";
 export function isClientSearchUnsupported() { return Date.now() < clientSearchUnsupportedUntil; }
-export function resetClientSearchCapability() { clientSearchUnsupportedUntil = 0; }
+export function resetClientSearchCapability() {
+  clientSearchUnsupportedUntil = 0;
+  clientSearchSessionGeneration++;
+}
 
 if (typeof window !== "undefined") {
   window.addEventListener("omega:session-required", resetClientSearchCapability);
@@ -232,10 +236,11 @@ export async function listClientsForSelector(page: number, signal: AbortSignal, 
   async function searchOrBrowse() {
     if (search === undefined) return load();
     if (!isClientSearchUnsupported()) {
+      const sessionGeneration = clientSearchSessionGeneration;
       try {
         return await load(search);
       } catch (error) {
-        if (!(error instanceof ClientSearchUnsupported)) throw error;
+        if (!(error instanceof ClientSearchUnsupported) || sessionGeneration !== clientSearchSessionGeneration) throw error;
         signal.throwIfAborted();
         clientSearchUnsupportedUntil = Date.now() + clientSearchRetryMs;
       }
