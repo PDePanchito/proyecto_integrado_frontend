@@ -37,7 +37,7 @@ from other profiles, and other roles receive `403`.
 
 | Response | Screen |
 |---|---|
-| `401 SESSION_REQUIRED` | Asks the session boundary to verify the session (`omega:session-check`); an ended session unmounts the workspace. |
+| `401` from `/events` or `/actors` | Dispatches `omega:session-required`, like the other screens: the session ends and the sign-in form replaces the workspace. A request cancelled because the screen closed does not end the session. |
 | `403 FORBIDDEN` | Explains that the profile lacks permission. No retry. |
 | `400 VALIDATION_FAILED` | Field-specific message from the contract. No retry. |
 | `503 AUDIT_UNAVAILABLE`, `5xx`, timeout, network loss, unexpected body | Spanish message with **Reintentar**. |

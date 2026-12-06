@@ -19,7 +19,7 @@ export type AuditPage<T> = { items: T[]; total: number; limit: number; offset: n
 export type AuditAccount = { id: number; displayName: string };
 type FilterKey = "from" | "to" | "actor" | "module" | "action" | "entity" | "recordId" | "movementType";
 export type AuditFilterQuery = Partial<Record<FilterKey, string>>;
-export type AuditErrorView = { message: string; retry: boolean; signIn: boolean };
+export type AuditErrorView = { message: string; retry: boolean };
 
 export const auditPageSize = 20;
 const accountPageSize = 100;
@@ -123,9 +123,9 @@ export function translateAuditError(body: unknown, status: number) {
 
 export function auditErrorView(error: unknown): AuditErrorView {
   if (error instanceof AuditFailure) {
-    return { message: error.message, retry: error.code === "AUDIT_UNAVAILABLE", signIn: error.code === "SESSION_REQUIRED" };
+    return { message: error.message, retry: error.code === "AUDIT_UNAVAILABLE" };
   }
-  const view = (message: string) => ({ message, retry: true, signIn: false });
+  const view = (message: string) => ({ message, retry: true });
   if (error instanceof AppError) {
     if (error.code === "NETWORK") {
       return view(navigator.onLine === false
@@ -143,14 +143,29 @@ function client() {
   return createHttpClient({ baseUrl: new URL("/api/", window.location.origin).href, translateError: translateAuditError });
 }
 
+async function authenticated<T>(operation: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  try {
+    return await operation();
+  } catch (error) {
+    if (!signal.aborted && error instanceof AppError && error.status === 401) window.dispatchEvent(new Event("omega:session-required"));
+    throw error;
+  }
+}
+
 export function listAuditEvents(filters: AuditFilterQuery, page: number, signal: AbortSignal) {
   const params = new URLSearchParams(Object.entries(filters).flatMap(([key, value]) => (value ? [[key, value]] : [])));
   params.set("limit", String(auditPageSize));
   params.set("offset", String((page - 1) * auditPageSize));
-  return client()(`audit/events?${params}`, { ...transport, signal, action, decode: body => decodePage(body, decodeEvent) });
+  return authenticated(() => client()(`audit/events?${params}`, {
+    ...transport, signal, action, decode: body => decodePage(body, decodeEvent),
+  }), signal);
 }
 
-export async function listAuditAccounts(signal: AbortSignal) {
+export function listAuditAccounts(signal: AbortSignal) {
+  return authenticated(() => readAccounts(signal), signal);
+}
+
+async function readAccounts(signal: AbortSignal) {
   const request = client();
   const accounts = new Map<number, AuditAccount>();
   for (let offset = 0; offset < maxAccounts; offset += accountPageSize) {

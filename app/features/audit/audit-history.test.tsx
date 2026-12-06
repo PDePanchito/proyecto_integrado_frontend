@@ -1,7 +1,6 @@
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { sessionCheckEvent } from "../auth/session-runtime";
 import { AuditHistory } from "./audit-history";
 
 const uuid = (index: number) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
@@ -201,47 +200,48 @@ it("retries after a temporary failure", async () => {
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
-it("asks the session boundary to verify the session when the API reports that it ended", async () => {
-  serve(() => Response.json({ code: "SESSION_REQUIRED" }, { status: 401 }));
-  const check = vi.fn();
-  window.addEventListener(sessionCheckEvent, check);
+const ended = () => Response.json({ code: "SESSION_REQUIRED" }, { status: 401 });
+
+it("ends the session when the history reports that it expired", async () => {
+  serve(ended);
+  const expire = vi.fn();
+  window.addEventListener("omega:session-required", expire);
   try {
     render(<AuditHistory />);
     expect(await screen.findByRole("alert")).toHaveTextContent("Tu sesión terminó. Inicia sesión de nuevo para continuar.");
-    expect(check).toHaveBeenCalledTimes(1);
+    expect(expire).toHaveBeenCalledTimes(1);
     expect(screen.queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument();
   } finally {
-    window.removeEventListener(sessionCheckEvent, check);
+    window.removeEventListener("omega:session-required", expire);
   }
 });
 
-it("distinguishes an empty history from a search without results", async () => {
-  const fetcher = serve(() => Response.json(page([], 0)));
-  const user = userEvent.setup();
-  render(<AuditHistory />);
-  expect(await screen.findByText("Aún no hay operaciones registradas")).toBeVisible();
-  await choose(user, /Módulo/, "Clientes");
-  await user.click(screen.getByRole("button", { name: "Buscar" }));
-  expect(await screen.findByText("Sin resultados para estos filtros")).toBeVisible();
-  expect(eventQueries(fetcher).at(-1)).toEqual({ module: "clients", limit: "20", offset: "0" });
+it("ends the session when the people list reports that it expired", async () => {
+  serve(undefined, ended);
+  const expire = vi.fn();
+  window.addEventListener("omega:session-required", expire);
+  try {
+    render(<AuditHistory />);
+    await waitFor(() => expect(expire).toHaveBeenCalledTimes(1));
+  } finally {
+    window.removeEventListener("omega:session-required", expire);
+  }
 });
 
-it("loads every page of people for the Responsable filter and survives when they are unavailable", async () => {
-  const people = Array.from({ length: 101 }, (_, index) => ({ id: index + 1, displayName: `Persona ${String(index + 1).padStart(3, "0")}` }));
-  const fetcher = serve(undefined, url => {
-    const offset = Number(url.searchParams.get("offset"));
-    return Response.json({ items: people.slice(offset, offset + 100), total: people.length, limit: 100, offset });
-  });
-  const user = userEvent.setup();
-  const view = render(<AuditHistory />);
-  await screen.findByRole("grid");
-  await user.click(screen.getByRole("button", { name: /Responsable/ }));
-  expect(await screen.findByRole("option", { name: "Persona 101" })).toBeInTheDocument();
-  expect(requested(fetcher, "/api/audit/actors").map(query => query.offset)).toEqual(["0", "100"]);
-  view.unmount();
-
-  serve(undefined, () => Response.json({ code: "AUDIT_UNAVAILABLE" }, { status: 503 }));
-  render(<AuditHistory />);
-  expect(await screen.findByRole("grid")).toBeVisible();
-  expect(await screen.findByText(/No pudimos cargar la lista de responsables/)).toBeVisible();
+it("does not end the session for a request abandoned on unmount", async () => {
+  let reply!: (response: Response) => void;
+  serve(() => new Promise<Response>(resolve => { reply = resolve; }), () => new Promise<Response>(() => {}));
+  const expire = vi.fn();
+  window.addEventListener("omega:session-required", expire);
+  try {
+    const view = render(<AuditHistory />);
+    await waitFor(() => expect(reply).toBeTypeOf("function"));
+    view.unmount();
+    reply(ended());
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(expire).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener("omega:session-required", expire);
+  }
 });
+

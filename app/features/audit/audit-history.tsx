@@ -4,7 +4,6 @@ import { CollectionFeedback } from "../../components/collection-feedback";
 import { LabeledField } from "../../components/labeled-field";
 import { RecordTable } from "../../components/record-table";
 import type { RecordTableColumns } from "../../components/record-table.types";
-import { sessionCheckEvent } from "../auth/session-runtime";
 import {
   auditErrorView, auditPageSize, listAuditAccounts, listAuditEvents,
   type AuditAccount, type AuditErrorView, type AuditEvent, type AuditFilterQuery, type AuditPage,
@@ -141,10 +140,8 @@ export function AuditHistory() {
       focusResults.current = false;
     }, (error: unknown) => {
       if (controller.signal.aborted) return;
-      const view = auditErrorView(error);
-      setResults({ state: "error", error: view });
+      setResults({ state: "error", error: auditErrorView(error) });
       focusResults.current = false;
-      if (view.signIn) window.dispatchEvent(new Event(sessionCheckEvent));
     });
     return () => controller.abort();
   }, [search]);

@@ -3,8 +3,6 @@ import { AppError } from "../../lib/http/errors";
 import { logout, readSession, recordActivity, type SessionView } from "./session";
 import { sessionErrorMessage } from "./session-errors";
 
-// Protected screens dispatch this when the API reports that the session ended, so the boundary verifies it.
-export const sessionCheckEvent = "omega:session-check";
 const pendingKey = "omega.logoutPending";
 const activityKey = "omega.lastActivityRequest";
 const ended = "Tu sesión terminó. Inicia sesión de nuevo para continuar.";
@@ -201,7 +199,6 @@ export class SessionRuntime {
     window.addEventListener("pagehide", maskBeforeSnapshot, options);
     window.addEventListener("pageshow", event => { if (event.persisted) resume(); }, options);
     window.addEventListener("focus", resume, options);
-    window.addEventListener(sessionCheckEvent, resume, options);
     document.addEventListener("visibilitychange", () => document.hidden ? maskBeforeSnapshot() : resume(), options);
     queueMicrotask(() => { if (!events.signal.aborted) resume(); });
     return () => {
