@@ -1,3 +1,4 @@
+import { parse as parseContentType } from "content-type";
 import {
   accountsQuery, agendaQuery, assignmentInput, createInput, createKey, invalid, listQuery, maxId, MockHttpError,
   patchInput, reject,
@@ -11,8 +12,10 @@ export type JobsMockOptions = {
   intercept?: (request: Request) => Response | undefined | Promise<Response | undefined>;
 };
 
-type JobsMockContext = { origin?: string };
+type JobsMockContext = { origin?: string; wireFraming?: boolean };
 
+// Client search is not mocked. The real API matches q against the dotless rut_key:
+// 66666666 and 66666666-6 match, but 66.666.666-6 does not.
 const jobs = "/api/jobs";
 const accounts = `${jobs}/assignable-accounts`;
 const agenda = "/api/agenda";
@@ -69,20 +72,12 @@ function response(body: unknown, status = 200, location?: string) {
 }
 
 const maxBytes = 100 * 1024;
-const jsonType = /^application\/json(?:\s*;\s*charset\s*=\s*(?:utf-8|"utf-8"))?$/i;
-
 function cancel(reader: ReadableStreamDefaultReader, reason?: unknown) {
   // Mock-only: a broken stream cancellation must not replace the original error.
   void reader.cancel(reason).catch(() => {});
 }
 
-// Transport and session: enforce actual byte length before Origin and session checks.
-// Mock-only: accept identity content encoding (the preview does not decompress uploads).
 async function jsonBytes(request: Request) {
-  const encoding = request.headers.get("Content-Encoding")?.toLowerCase() ?? "identity";
-  if (!jsonType.test(request.headers.get("Content-Type") ?? "") || encoding !== "identity") {
-    reject(415, "UNSUPPORTED_MEDIA_TYPE");
-  }
   if (!request.body) return new Uint8Array();
   const bytes = new Uint8Array(maxBytes);
   const reader = request.body.getReader();
@@ -107,45 +102,92 @@ async function jsonBytes(request: Request) {
   }
 }
 
-function parse(bytes: Uint8Array): unknown {
+function decodeUnicode(bytes: Uint8Array, encoding: string): string {
+  // body-parser's iconv decoder strips a leading BOM and replaces invalid UTF-8.
+  if (encoding === "utf8") return new TextDecoder().decode(bytes);
+  if (encoding === "utf7" || encoding === "utf7imap") {
+    const input = Array.from(bytes, byte => String.fromCharCode(byte)).join("");
+    const shift = encoding === "utf7" ? /\+([a-z0-9+/]*)(?:-|(?=[^a-z0-9+/])|$)/gi : /&([a-z0-9+/,]*)(?:-|(?=[^a-z0-9+,])|$)/gi;
+    return input.replace(shift, (match, base64: string) => {
+      if (match.length === 2 && match.endsWith("-") && !base64) return match[0];
+      // A decoder consumes only complete bytes and the UTF-16 decoder ignores a trailing byte.
+      const whole = base64.length % 4 === 1 ? base64.slice(0, -1) : base64;
+      return decodeUnicode(Uint8Array.from(atob(whole.replaceAll(",", "/")), c => c.charCodeAt(0)), "utf16be");
+    }).replace(/^\uFEFF/, "");
+  }
+
+  const width = encoding.startsWith("utf16") ? 2 : 4;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  // For UTF-16 and UTF-32 without an endian suffix, a BOM or the first ASCII JSON token
+  // identifies the byte order. LE is the fallback for incomplete input.
+  const littleEndian = encoding.endsWith("le") || (!encoding.endsWith("be") &&
+    (bytes.byteLength < width || bytes[0] !== 0 && bytes[0] !== 0xfe));
+  let decoded = "";
+  for (let offset = 0; offset + width <= bytes.byteLength; offset += width) {
+    const value = width === 2 ? view.getUint16(offset, littleEndian) : view.getUint32(offset, littleEndian);
+    decoded += String.fromCodePoint(value <= 0x10ffff ? value : 0xfffd);
+  }
+  if (width === 4 && bytes.byteLength % width !== 0) decoded += "\uFFFD";
+  return decoded.replace(/^\uFEFF/, "");
+}
+
+function bodyFraming(request: Request, wireFraming?: boolean) {
+  const length = request.headers.get("Content-Length");
+  if (length !== null && !Number.isNaN(Number(length))) return Number(length);
+  if (request.headers.has("Transfer-Encoding")) return "chunked";
+  // For a raw HTTP request, type-is only considers the two framing headers.
+  if (wireFraming) return undefined;
+  if (request.body !== null) return "implicit";
+  // Only POST/PUT/PATCH reach the JSON parser. Undici sends length 0 for
+  // those mutations when Fetch has no body.
+  return 0;
+}
+
+function withImplicitLength(request: Request): Request {
+  // Fetch hides the length and source of a Request body. Constructing a no-cors
+  // POST accepts known-size bodies but rejects streaming sources before reading
+  // them. Use the resulting request so we don't tee or buffer the upload twice.
   try {
-    return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    return new Request(request, { method: "POST", mode: "no-cors", headers: {} });
+  } catch {
+    return reject(415, "UNSUPPORTED_MEDIA_TYPE");
+  }
+}
+
+async function jsonBody(request: Request, contentType: string, wireFraming?: boolean): Promise<unknown> {
+  const framing = bodyFraming(request, wireFraming);
+  if (framing === undefined) return undefined;
+  const label = parseContentType(contentType).parameters.charset?.toLowerCase() || "utf-8";
+  if (!label.startsWith("utf-")) reject(415, "UNSUPPORTED_MEDIA_TYPE");
+  // Mock-only: accept identity content encoding (the preview does not decompress uploads).
+  const compression = request.headers.get("Content-Encoding")?.toLowerCase();
+  if (compression && compression !== "identity") reject(415, "UNSUPPORTED_MEDIA_TYPE");
+  // raw-body checks the known length before looking up the decoder, and only
+  // checks accumulated bytes after decoder lookup for a chunked upload.
+  if (typeof framing === "number" && framing > maxBytes) reject(413, "PAYLOAD_TOO_LARGE");
+
+  // Match the charset families and alias normalization used by body-parser's iconv decoder.
+  const encoding = label.replace(/:\d{4}$|[^0-9a-z]/g, "");
+  if (!/^utf(?:8|16(?:le|be)?|32(?:le|be)?|7(?:imap)?)$/.test(encoding)) {
+    if (framing === "implicit") await jsonBytes(withImplicitLength(request));
+    reject(415, "UNSUPPORTED_MEDIA_TYPE");
+  }
+  const bytes = await jsonBytes(request);
+  try {
+    const json = decodeUnicode(bytes, encoding);
+    return json.length === 0 ? {} : JSON.parse(json);
   } catch {
     reject(400, "BAD_REQUEST");
   }
 }
 
-// Concurrency and idempotency: canonicalize the parsed value, before normalization.
+// Fingerprint the original JSON, before applying schema defaults or normalizing fields.
 function canonical(value: unknown): string {
-  // Use an explicit stack so a deeply nested invalid payload can still be compared to a receipt.
-  const output: string[] = [];
-  const pending: (string | { node: unknown })[] = [{ node: value }];
-  while (pending.length) {
-    const item = pending.pop()!;
-    if (typeof item === "string") {
-      output.push(item);
-      continue;
-    }
-    const { node } = item;
-    if (node !== null && typeof node === "object") {
-      const array = Array.isArray(node);
-      const record = node as Record<string, unknown>;
-      const keys = Object.keys(record);
-      if (!array) keys.sort();
-      output.push(array ? "[" : "{");
-      pending.push(array ? "]" : "}");
-      for (let i = keys.length - 1; i >= 0; i--) {
-        pending.push({ node: record[keys[i]] });
-        if (!array) pending.push(`${JSON.stringify(keys[i])}:`);
-        if (i > 0) pending.push(",");
-      }
-      continue;
-    }
-    // Mock-only: preserve parsed numeric overflow and negative zero instead of aliasing null/zero.
-    if (typeof node === "number" && !Number.isFinite(node)) output.push(node < 0 ? "-1e999" : "1e999");
-    else output.push(Object.is(node, -0) ? "-0" : JSON.stringify(node));
+  if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+  if (value && typeof value === "object") {
+    return `{${Object.keys(value).sort().map(key => `${JSON.stringify(key)}:${canonical(Reflect.get(value, key))}`).join(",")}}`;
   }
-  return output.join("");
+  return JSON.stringify(value);
 }
 
 function idFrom(raw: string) {
@@ -169,48 +211,48 @@ export function createJobsMockHandler({ store, resolveActor, allowedOrigin, inte
         return new Response(fault.body, { headers, status: fault.status, statusText: fault.statusText });
       }
       const { operation, rawId } = route(url.pathname, request.method);
-      const bytes = request.method === "GET" ? undefined : await jsonBytes(request);
-      if (bytes && (
-        (request.headers.get("Origin") ?? context?.origin) !== allowedOrigin || request.headers.get("X-Omega-Request") !== "1"
-      )) {
-        reject(403, "REQUEST_ORIGIN_REJECTED");
+      const mutation = request.method !== "GET";
+      const contentType = request.headers.get("Content-Type") ?? "";
+      if (mutation) {
+        if ((request.headers.get("Origin") ?? context?.origin) !== allowedOrigin ||
+          request.headers.get("X-Omega-Request") !== "1") reject(403, "REQUEST_ORIGIN_REJECTED");
+        if (contentType.split(";")[0].trim().toLowerCase() !== "application/json") reject(415, "UNSUPPORTED_MEDIA_TYPE");
       }
-
+      const params = url.searchParams;
+      if ((mutation || operation === "read") && params.size) invalid("query", "UNEXPECTED_PARAMETER");
+      // A native GET cannot carry a body, but a proxy can report framing.
+      if (!mutation && (request.body || Number(request.headers.get("Content-Length")) > 0 ||
+        request.headers.get("Transfer-Encoding"))) invalid("body", "UNEXPECTED_PARAMETER");
+      const body = mutation ? await jsonBody(request, contentType, context?.wireFraming) : undefined;
       const actor = await resolveActor(request);
       request.signal.throwIfAborted();
       const session = unwrap(store.authorizeOperation(actor, permissions[operation]));
-      const params = url.searchParams;
 
       // Job list and filters / Agenda and form lookups: forbidden filter presence wins over value validation.
-      if (session.role !== "management" && (
-        (operation === "jobs" && (params.has("supervisorId") || params.has("technicianId"))) ||
-        (operation === "agenda" && params.has("accountId"))
-      )) reject(403, "FORBIDDEN");
-
-      const id = rawId === undefined ? undefined : idFrom(rawId);
-      const detail = rawId === undefined ? undefined : unwrap(store.getJob(session, id));
-      // Transport and session: a native GET cannot carry a body, but a proxy can report framing.
-      if (request.method === "GET" && (request.body || Number(request.headers.get("Content-Length")) > 0 ||
-        request.headers.has("Transfer-Encoding"))) invalid("body", "UNEXPECTED_PARAMETER");
+      if (session.role !== "management" && (operation === "jobs" || operation === "agenda") &&
+        ["supervisorId", "technicianId", "accountId"].some(key => params.has(key))) reject(403, "FORBIDDEN");
 
       switch (operation) {
         case "jobs": return response(unwrap(store.listJobs(session, listQuery(params))));
         case "agenda": return response(unwrap(store.listAgenda(session, agendaQuery(params))));
         case "accounts": return response(unwrap(store.listAssignableAccounts(session, accountsQuery(params))));
+        case "read": return response(unwrap(store.getJob(session, idFrom(rawId!))));
+        case "patch": {
+          const input = patchInput(body);
+          return response(unwrap(store.updateJob(session, idFrom(rawId!), input)));
+        }
+        case "assign": {
+          const input = assignmentInput(body);
+          return response(unwrap(store.replaceAssignments(session, idFrom(rawId!), input)));
+        }
+        case "create": {
+          const key = createKey(request.headers.get("Idempotency-Key"));
+          const input = createInput(body);
+          const fingerprint = `POST /api/jobs\n${canonical(body)}`;
+          const result = unwrap(store.createJob(session, input, { key, fingerprint }));
+          return response(result.body, 201, `${jobs}/${result.body.id}`);
+        }
       }
-
-      if (url.search) invalid("query", "UNEXPECTED_PARAMETER");
-      if (operation === "read") return response(detail);
-      const input = parse(bytes!);
-      if (operation === "create") {
-        const key = createKey(request.headers.get("Idempotency-Key"));
-        const fingerprint = `${request.method} ${url.pathname}\n${canonical(input)}`;
-        const { body } = unwrap(store.createJob(session, () => createInput(input), { key, fingerprint }));
-        return response(body, 201, `${jobs}/${body.id}`);
-      }
-      return response(operation === "patch"
-        ? unwrap(store.updateJob(session, id, patchInput(input)))
-        : unwrap(store.replaceAssignments(session, id, assignmentInput(input))));
     } catch (error) {
       request.signal.throwIfAborted();
       if (error instanceof MockHttpError) return response(error.envelope, error.status);

@@ -53,6 +53,18 @@ function matchesText(q: string | undefined, ...values: string[]) {
   return q === undefined || values.some(value => value.toLowerCase().includes(q.trim().toLowerCase()));
 }
 
+// Compare Unicode code points to mirror production PostgreSQL's C.UTF-8 collation.
+function compareCodePoints(a: string, b: string) {
+  const sharedLength = Math.min(a.length, b.length);
+  for (let i = 0; i < sharedLength;) {
+    const left = a.codePointAt(i)!;
+    const right = b.codePointAt(i)!;
+    if (left !== right) return left - right;
+    i += left > 0xffff ? 2 : 1;
+  }
+  return a.length - b.length;
+}
+
 function jobOrder(a: StoredJob, b: StoredJob) {
   const bucket = Number(a.status === "finalizada") - Number(b.status === "finalizada");
   return bucket || a.startDate.localeCompare(b.startDate) || a.id - b.id;
@@ -143,20 +155,13 @@ export function createJobMockStore(seed = createV1Seed(), options?: { now?: () =
 
   function teamFailure(supervisorId: number, technicianIds: readonly number[]) {
     if (technicianIds.length > 100) return invalid(range("technicianIds"));
-    // D3 safe errors specify one technician-slot issue for a cross-role collision.
-    const collision = technicianIds.indexOf(supervisorId);
-    if (collision >= 0) return invalid(range(`technicianIds.${collision}`));
-
-    const issues: Issue[] = [];
-    if (!eligible(supervisorId, "supervisor")) issues.push(range("supervisorId"));
-    const seen = new Set<number>();
-    technicianIds.forEach((id, index) => {
-      const field = `technicianIds.${index}`;
-      if (seen.has(id)) issues.push({ field, code: "DUPLICATE" });
-      else if (!eligible(id, "technician")) issues.push(range(field));
-      seen.add(id);
-    });
-    if (issues.length) return invalid(...issues);
+    // Duplicates are structural errors at the HTTP layer. Keep the typed store's
+    // direct callers safe as well, before checking account eligibility.
+    const duplicate = technicianIds.findIndex((id, index) => technicianIds.indexOf(id) !== index);
+    if (duplicate >= 0) return invalid({ field: `technicianIds.${duplicate}`, code: "DUPLICATE" });
+    if (!eligible(supervisorId, "supervisor")) return invalid(range("supervisorId"));
+    const ineligible = technicianIds.findIndex(id => !eligible(id, "technician"));
+    if (ineligible >= 0) return invalid(range(`technicianIds.${ineligible}`));
   }
 
   function activeClient(id: number) {
@@ -216,7 +221,7 @@ export function createJobMockStore(seed = createV1Seed(), options?: { now?: () =
       return ok(role === "finance" || role === "reader" ? basicDetail(job) : operationalDetail(job));
     },
 
-    createJob(actor: Actor, input: CreateJobInput | (() => CreateJobInput), { key, fingerprint }: ReceiptInput): StoreResult<CreateResult> {
+    createJob(actor: Actor, input: CreateJobInput, { key, fingerprint }: ReceiptInput): StoreResult<CreateResult> {
       const auth = authorize(actor, manage);
       if (!auth.ok) return auth;
       const receiptKey = `${auth.value.accountId}:${key.toLowerCase()}`;
@@ -226,14 +231,12 @@ export function createJobMockStore(seed = createV1Seed(), options?: { now?: () =
           ? ok({ body: structuredClone(receipt.body), replayed: true })
           : fail("IDEMPOTENCY_KEY_REUSED");
       }
-      // Concurrency and idempotency: a reused key conflicts even if the changed payload is invalid.
-      const data = typeof input === "function" ? input() : input;
-      const { name, location, clientId, startDate, endDate, supervisorId, technicianIds = [] } = data;
-      const jobCode = data.jobCode.trim();
-      if (!activeClient(clientId)) return invalid(range("clientId"));
+      const { name, location, clientId, startDate, endDate, supervisorId, technicianIds = [] } = input;
+      const jobCode = input.jobCode.trim();
       if (endDate < startDate) return invalid(range("endDate"));
       const failure = teamFailure(supervisorId, technicianIds);
       if (failure) return failure;
+      if (!activeClient(clientId)) return invalid(range("clientId"));
       if ([...jobs.values()].some(job => job.jobCode === jobCode)) return fail("JOB_CODE_TAKEN");
 
       while (jobs.has(nextJobId)) nextJobId++;
@@ -241,7 +244,7 @@ export function createJobMockStore(seed = createV1Seed(), options?: { now?: () =
       const createdAt = timestamp();
       const job: StoredJob = {
         id, jobCode, name: name.trim(), location: location.trim(), clientId, startDate, endDate,
-        description: description(data.description),
+        description: description(input.description),
         assignments: team(supervisorId, technicianIds, createdAt), status: "en_proceso", closedAt: null,
         hasOperationalReferences: false, createdAt, updatedAt: createdAt, version: 1,
       };
@@ -260,14 +263,14 @@ export function createJobMockStore(seed = createV1Seed(), options?: { now?: () =
       if (input.version !== job.version) return fail("VERSION_CONFLICT");
       const clientId = input.clientId ?? job.clientId;
       const changingClient = clientId !== job.clientId;
-      if (changingClient && job.hasOperationalReferences) return fail("JOB_CLIENT_LOCKED");
-      if (changingClient && !activeClient(clientId)) return invalid(range("clientId"));
       const patch: Metadata = {
         clientId, name: input.name?.trim() ?? job.name, location: input.location?.trim() ?? job.location,
         startDate: input.startDate ?? job.startDate, endDate: input.endDate ?? job.endDate,
         description: input.description === undefined ? job.description : description(input.description),
       };
       if (patch.endDate < patch.startDate) return invalid(range("endDate"));
+      if (changingClient && job.hasOperationalReferences) return fail("JOB_CLIENT_LOCKED");
+      if (changingClient && !activeClient(clientId)) return invalid(range("clientId"));
       if ((Object.keys(patch) as (keyof Metadata)[]).every(key => patch[key] === job[key])) {
         return ok(operationalDetail(job));
       }
@@ -304,9 +307,8 @@ export function createJobMockStore(seed = createV1Seed(), options?: { now?: () =
       const auth = authorize(actor, manage);
       if (!auth.ok) return auth;
       const { role, q } = filters;
-      // D3 specifies display name then ID, without prescribing database collation.
       const rows = [...accounts.values()].filter(account => account.isActive && account.role === role && matchesText(q, account.displayName))
-        .sort((a, b) => a.displayName.localeCompare(b.displayName, "es-CL") || a.id - b.id);
+        .sort((a, b) => compareCodePoints(a.displayName, b.displayName) || a.id - b.id);
       return ok(paginate(rows, filters, ({ id, displayName }) => ({ id, displayName, role })));
     },
 
@@ -320,7 +322,7 @@ export function createJobMockStore(seed = createV1Seed(), options?: { now?: () =
         if (!account?.isActive || !isAssignmentRole(account.role)) return invalid(range("query.accountId"));
       }
       // D3 Agenda uses the current account role for eligibility, not to filter its assignments.
-      // D3 Agenda documents a raw-query default. The typed store requires explicit status.
+      // The D3 agenda requires explicit status. Omitting it is a 400 at the HTTP layer.
       const rows = [...jobs.values()].filter(job => accountId === undefined
         ? inScope(job, auth.value)
         : job.assignments.some(row => current(row) && row.accountId === accountId))
