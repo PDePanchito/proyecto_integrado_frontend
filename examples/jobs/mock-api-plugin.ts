@@ -73,7 +73,7 @@ export function jobsMockApi() {
               return account && { accountId: account.id, role: account.role };
             },
           });
-          const response = await handler(toRequest(req, url, controller.signal));
+          const response = await handler(toRequest(req, url, controller.signal), { wireFraming: true });
           if (!res.destroyed) await writeResponse(res, response);
         } catch (error) {
           if (!res.destroyed) next(error);

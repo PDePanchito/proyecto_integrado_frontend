@@ -26,8 +26,16 @@ const postHeaders = {
   ...writeHeaders,
   "Idempotency-Key": "a49ad44c-5129-473f-8027-0785b9298cf1",
 };
+const chunkedHeaders = { "Transfer-Encoding": "chunked" };
+const mutationCases = [
+  { method: "POST", path: "/api/jobs", headers: postHeaders,
+    required: ["name", "location", "clientId", "startDate", "endDate", "jobCode", "supervisorId"] },
+  { method: "PATCH", path: jobPath, headers: writeHeaders, required: ["version"] },
+  { method: "PUT", path: `${jobPath}/assignments`, headers: writeHeaders,
+    required: ["version", "supervisorId", "technicianIds"] },
+];
 
-function incoming({ path = "/api/jobs", method = "GET", host = `localhost:${port}`, headers = {}, body = "" }:
+function incoming({ path = "/api/jobs", method = "GET", host = `localhost:${port}`, headers = {}, body }:
   { path?: string; method?: string; host?: string; headers?: Record<string, string>; body?: string | null } = {}) {
   const socket = new Socket();
   Object.defineProperty(socket, "localPort", { value: port });
@@ -35,9 +43,14 @@ function incoming({ path = "/api/jobs", method = "GET", host = `localhost:${port
   req.method = method;
   req.url = path;
   req.headers.host = host;
-  req.rawHeaders = ["Host", host, ...Object.entries(headers).flat()];
-  if (body) {
-    for (let offset = 0; offset < body.length; offset += 4096) req.push(Buffer.from(body.slice(offset, offset + 4096)));
+  const entries = Object.entries(headers);
+  const bytes = typeof body === "string" ? Buffer.from(body) : undefined;
+  if (bytes && !entries.some(([name]) => ["content-length", "transfer-encoding"].includes(name.toLowerCase()))) {
+    entries.push(["Content-Length", String(bytes.byteLength)]);
+  }
+  req.rawHeaders = ["Host", host, ...entries.flat()];
+  if (bytes) {
+    for (let offset = 0; offset < bytes.length; offset += 4096) req.push(bytes.subarray(offset, offset + 4096));
   }
   if (body !== null) req.push(null);
   return req;
@@ -94,7 +107,8 @@ describe("jobs preview HTTP bridge", () => {
   });
 
   it("preserves the method, URL, Origin, repeatable headers, and cancellation signal", async () => {
-    const req = incoming({ method: "POST", headers: { Cookie: cookie, Origin: origin }, body: "unbuffered" });
+    const body = "unbuffered · Chillán";
+    const req = incoming({ method: "POST", headers: { Cookie: cookie, Origin: origin }, body });
     req.rawHeaders.push("X-List", "one", "x-list", "two", "Cookie", "other=1");
     const controller = new AbortController();
     const request = toRequest(req, new URL("/api/jobs?limit=1", origin), controller.signal);
@@ -103,7 +117,8 @@ describe("jobs preview HTTP bridge", () => {
     expect(request.headers.get("Origin")).toBe(origin);
     expect(request.headers.get("X-List")).toBe("one, two");
     expect(request.headers.get("Cookie")).toBe(`${cookie}; other=1`);
-    expect(await request.text()).toBe("unbuffered");
+    expect(request.headers.get("Content-Length")).toBe(String(Buffer.byteLength(body)));
+    expect(await request.text()).toBe(body);
     controller.abort();
     expect(request.signal.aborted).toBe(true);
     expect(toRequest(incoming({ method: "HEAD" }), new URL(origin), controller.signal).body).toBeNull();
@@ -128,6 +143,7 @@ describe("jobs preview HTTP bridge", () => {
     const list = await dispatch(middleware, incoming({ path: "/api/jobs?limit=1", headers: { Cookie: cookie } }));
     expect(list.res.statusCode).toBe(200);
     expect(list.headers.get("cache-control")).toBe("no-store");
+    expect(list.headers.get("x-omega-mock")).toBe("OMEGA_D3_MOCK_ONLY_V1");
     expect(JSON.parse(list.text())).toMatchObject({ items: [{ jobCode: "OBR-001" }], total: 3, limit: 1 });
     expect(list.next).not.toHaveBeenCalled();
     for (const headers of [{}, { Cookie: `${actorCookie}=unknown.demo` }] as Record<string, string>[]) {
@@ -139,7 +155,7 @@ describe("jobs preview HTTP bridge", () => {
 
   it("serves the requested agenda page for an authenticated account", async () => {
     const { res, text, next } = await dispatch(startMock(), incoming({
-      path: "/api/agenda?limit=1&offset=1", headers: { Cookie: cookie },
+      path: "/api/agenda?status=en_proceso&limit=1&offset=1", headers: { Cookie: cookie },
     }));
     expect(next).not.toHaveBeenCalled();
     expect(res.statusCode).toBe(200);
@@ -149,13 +165,63 @@ describe("jobs preview HTTP bridge", () => {
     });
   });
 
-  it("forwards the PATCH body and returns the edited job name", async () => {
-    const name = "Obra Demo Editada";
+  it.each(mutationCases)("requires a body for unframed $method", async ({ method, path, headers }) => {
+    const { res, text, next } = await dispatch(startMock(), incoming({ method, path, headers }));
+    expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(400);
+    expect(JSON.parse(text())).toEqual({ code: "VALIDATION_FAILED", details: [{ field: "body", code: "REQUIRED" }] });
+  });
+
+  it.each([true, false])("skips charset parsing for unframed PATCH (authenticated=%s)", async authenticated => {
+    const { Origin, Cookie, "X-Omega-Request": guard } = writeHeaders;
     const { res, text, next } = await dispatch(startMock(), incoming({
-      path: jobPath, method: "PATCH", headers: writeHeaders, body: JSON.stringify({ version: 1, name }),
+      method: "PATCH", path: jobPath, headers: {
+        Origin, "X-Omega-Request": guard, "Content-Type": "application/json; charset=latin1",
+        ...(authenticated ? { Cookie } : {}),
+      },
     }));
     expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(authenticated ? 400 : 401);
+    expect(JSON.parse(text())).toEqual(authenticated
+      ? { code: "VALIDATION_FAILED", details: [{ field: "body", code: "REQUIRED" }] }
+      : { code: "SESSION_REQUIRED" });
+  });
+
+  it.each(mutationCases)("rejects latin1 for $method framed with Content-Length: 0", async ({ method, path, headers }) => {
+    const { res, text, next } = await dispatch(startMock(), incoming({
+      method, path, headers: { ...headers, "Content-Type": "application/json; charset=latin1", "Content-Length": "0" },
+      body: "",
+    }));
+    expect(next).not.toHaveBeenCalled();
+    expect(res.statusCode).toBe(415);
+    expect(JSON.parse(text())).toEqual({ code: "UNSUPPORTED_MEDIA_TYPE" });
+  });
+
+  it.each(mutationCases)("validates an empty UTF-8 JSON object for $method framed with Content-Length: 0",
+    async ({ method, path, headers, required }) => {
+      const { res, text, next } = await dispatch(startMock(), incoming({
+        method, path, headers: { ...headers, "Content-Type": "application/json; charset=utf-8" }, body: "",
+      }));
+      expect(next).not.toHaveBeenCalled();
+      expect(res.statusCode).toBe(400);
+      expect(JSON.parse(text())).toEqual({
+        code: "VALIDATION_FAILED", details: required.map(field => ({ field, code: "REQUIRED" })),
+      });
+    });
+
+  it.each([
+    { framing: "content-length", headers: writeHeaders },
+    { framing: "chunked", headers: { ...writeHeaders, "transfer-encoding": "chunked" } },
+  ])("forwards the $framing PATCH body and returns the edited job name", async ({ framing, headers: requestHeaders }) => {
+    const name = "Obra Demo Editada";
+    const req = incoming({
+      path: jobPath, method: "PATCH", headers: requestHeaders, body: JSON.stringify({ version: 1, name }),
+    });
+    if (framing === "chunked") expect(req.rawHeaders).not.toContain("Content-Length");
+    const { res, headers, text, next } = await dispatch(startMock(), req);
+    expect(next).not.toHaveBeenCalled();
     expect(res.statusCode).toBe(200);
+    expect(headers.get("x-omega-mock")).toBe("OMEGA_D3_MOCK_ONLY_V1");
     expect(JSON.parse(text())).toMatchObject({ id: jobIds["OBR-001"], name, version: 2 });
   });
 
@@ -183,6 +249,7 @@ describe("jobs preview HTTP bridge", () => {
     const created = await send({ ...postHeaders, Origin: `http://127.0.0.1:${port}` }, JSON.stringify(job), `127.0.0.1:${port}`);
     expect(created.res.statusCode).toBe(201);
     expect(created.headers.get("cache-control")).toBe("no-store");
+    expect(created.headers.get("x-omega-mock")).toBe("OMEGA_D3_MOCK_ONLY_V1");
     const location = created.headers.get("location") as string;
     expect(location).toBe(`/api/jobs/${JSON.parse(created.text()).id}`);
 
@@ -197,7 +264,7 @@ describe("jobs preview HTTP bridge", () => {
   });
 
   it("aborts an incomplete upload when the client disconnects and skips writing", async () => {
-    const req = incoming({ method: "POST", headers: postHeaders, body: null });
+    const req = incoming({ method: "POST", headers: { ...postHeaders, ...chunkedHeaders }, body: null });
     const { res, text } = outgoing();
     const next = vi.fn();
     const pending = startMock()(req, res, next);
@@ -210,7 +277,7 @@ describe("jobs preview HTTP bridge", () => {
   });
 
   it("returns 413 after 103 KiB while the upload is still open", async () => {
-    const req = incoming({ method: "POST", headers: postHeaders, body: null });
+    const req = incoming({ method: "POST", headers: { ...postHeaders, ...chunkedHeaders }, body: null });
     const pending = dispatch(startMock(), req);
     for (let remaining = 103 * 1024; remaining > 0; remaining -= 4096) {
       req.push(Buffer.alloc(Math.min(remaining, 4096), "x"));

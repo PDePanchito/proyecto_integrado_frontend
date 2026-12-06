@@ -1,8 +1,10 @@
 // @vitest-environment node
 import { spawn } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build as viteBuild, normalizePath } from "vite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 let build: string;
@@ -16,9 +18,9 @@ function put(path: string, contents = "export {};") {
   return file;
 }
 
-function scan() {
+function scan(env: NodeJS.ProcessEnv = {}) {
   return new Promise<{ status: number | null; stdout: string; stderr: string }>((resolve, reject) => {
-    const child = spawn("bash", ["scripts/check-jobs-bundle.sh"], { env: { ...process.env, BUILD_DIR: build } });
+    const child = spawn("bash", ["scripts/check-jobs-bundle.sh"], { env: { ...process.env, BUILD_DIR: build, ...env } });
     let stdout = "";
     let stderr = "";
     child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; });
@@ -28,8 +30,8 @@ function scan() {
   });
 }
 
-async function failsWith(message: string) {
-  const result = await scan();
+async function failsWith(message: string, env?: NodeJS.ProcessEnv) {
+  const result = await scan(env);
   expect(result.status).toBe(1);
   expect(result.stdout).toBe("");
   expect(result.stderr).toContain(`Jobs bundle check failed: ${message}`);
@@ -53,6 +55,61 @@ describe("production jobs bundle checker", async () => {
     expect(result.stdout).toBe("Jobs bundle check passed (5 files scanned).\n");
     expect(result.stderr).toBe("");
   });
+
+  it("detects the handler in minified client JS without fixtures, a store, or an SSR copy", async () => {
+    const handler = normalizePath(fileURLToPath(new URL("../app/features/jobs/testing/job-mock.ts", import.meta.url)));
+    const marker = "OMEGA_D3_MOCK_ONLY_V1";
+    const replacement = "mutation-control";
+    const handlerEntry = `
+      import { createJobsMockFetch, createJobsMockHandler } from ${JSON.stringify(handler)};
+      globalThis.fetch = createJobsMockFetch(createJobsMockHandler({
+        store: {}, resolveActor: () => null, allowedOrigin: location.origin,
+      }));
+    `;
+    put("app/index.html", '<script type="module" src="./entry.js"></script>');
+    const bundle = async (source: string, mutateHandler = false) => {
+      put("app/entry.js", source);
+      await viteBuild({
+        configFile: false,
+        root: join(build, "app"),
+        mode: "production",
+        logLevel: "silent",
+        publicDir: false,
+        plugins: mutateHandler ? [{
+          name: "remove-jobs-bundle-marker",
+          enforce: "pre",
+          transform(code, id) {
+            if (id === handler) return code.replaceAll(marker, replacement);
+          },
+        }] : [],
+        build: {
+          outDir: join(build, "client"),
+          emptyOutDir: true,
+          minify: true,
+          sourcemap: false,
+          rolldownOptions: { output: { entryFileNames: "assets/index.js", comments: false } },
+        },
+      });
+      return readFileSync(join(build, client), "utf8");
+    };
+    const passed = { status: 0, stdout: "Jobs bundle check passed (3 files scanned).\n", stderr: "" };
+
+    const marked = await bundle(handlerEntry);
+    expect(marked).toContain(marker);
+    expect(marked).not.toMatch(/OBR-00[123]|tecnico2\.demo|job-mock|job-store|job\.fixtures|features\/jobs\/testing/);
+    expect(await failsWith("Mock-only content found")).toBe(
+      `${client}\nJobs bundle check failed: Mock-only content found in the bundle files listed above.\n`,
+    );
+
+    // Keep the same handler and its imports, changing only the sentinel in memory.
+    const mutated = await bundle(handlerEntry, true);
+    expect(mutated).toContain(replacement);
+    expect(mutated).not.toContain(marker);
+    expect(await scan()).toEqual(passed);
+
+    await bundle('document.body.textContent = "clean client";');
+    expect(await scan()).toEqual(passed);
+  }, 15_000);
 
   describe.each([client, "client/assets/lazy/chunk.js", entry, "server/chunks/index.js.map", "client/.vite/manifest.json"])("%s", path => {
     it.each([
@@ -92,6 +149,27 @@ describe("production jobs bundle checker", async () => {
     const link = "server/missing.js.map";
     symlinkSync("no-such-file", join(build, link));
     await failsWith(`Symbolic link found: ${link}`);
+  });
+
+  it("rejects a symlink in place of the server entry", async () => {
+    const target = put("server/real.js");
+    rmSync(join(build, entry));
+    symlinkSync(target, join(build, entry));
+    await failsWith(`Symbolic link found: ${entry}`);
+  });
+
+  it("fails closed when it cannot create the bundle inventory", async () => {
+    await failsWith("Could not create bundle inventory.", { TMPDIR: join(build, "missing") });
+  });
+
+  it("ignores an inventoried asset that disappears before scanning", async () => {
+    const find = put("bin/find", `#!/usr/bin/env bash
+printf '%s\\0' client server client/disappeared.js ${client} ${entry}
+`);
+    chmodSync(find, 0o755);
+    expect(await scan({ PATH: [dirname(find), process.env.PATH].join(delimiter) })).toEqual({
+      status: 0, stdout: "Jobs bundle check passed (2 files scanned).\n", stderr: "",
+    });
   });
 
   it("rejects a missing build directory", async () => {
