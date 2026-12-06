@@ -175,7 +175,11 @@ describe("real adapter against the D3 mock", () => {
     );
     await expect(api.replaceAssignments(two, { version: current.version, supervisorId: a["gerencia.demo"],
       technicianIds: [a["tecnico.demo"], a["tecnico.inactivo.demo"]] }, signal, current)).rejects.toMatchObject(
-      invalid(form, { supervisorId: account, "technicianIds.1": account }),
+      invalid(form, { supervisorId: account }),
+    );
+    await expect(api.replaceAssignments(two, { version: current.version, supervisorId: a["supervisor.demo"],
+      technicianIds: [a["tecnico.demo"], a["tecnico.inactivo.demo"]] }, signal, current)).rejects.toMatchObject(
+      invalid(form, { "technicianIds.1": account }),
     );
     await expect(api.listAgenda({ status: "en_proceso", accountId: a["tecnico.inactivo.demo"] }, signal))
       .rejects.toMatchObject(invalid("Revisa los filtros indicados.", { "query.accountId": account }));

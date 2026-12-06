@@ -4,6 +4,7 @@ import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import { accountIds as a, clientIds as c, createV1Seed, jobIds as j } from "./job.fixtures";
 import { createJobsMockFetch, createJobsMockHandler, isJobsMockPath, type JobsMockOptions } from "./job-mock";
+import { accountsQuery, agendaQuery, assignmentInput, createInput, listQuery, patchInput } from "./job-mock-validation";
 import { createJobMockStore, type MockActor } from "./job-store";
 
 const origin = "https://omega.example.test";
@@ -64,9 +65,16 @@ async function error(pending: Promise<Response>, status: number, code: string) {
   expect(await read(response, status)).toEqual({ code });
 }
 
-async function validation(pending: Promise<Response>, field: string, code: string) {
-  expect(await read(await pending, 400)).toEqual({ code: "VALIDATION_FAILED", details: [{ field, code }] });
+async function validationDetails(pending: Promise<Response>, details: readonly (readonly [string, string])[]) {
+  expect(await read(await pending, 400)).toEqual({
+    code: "VALIDATION_FAILED", details: details.map(([field, code]) => ({ field, code })),
+  });
 }
+
+const validation = (pending: Promise<Response>, field: string, code: string) =>
+  validationDetails(pending, [[field, code]]);
+const required = (...fields: string[]) => fields.map(field => [field, "REQUIRED"] as const);
+const createRequired = required("name", "location", "clientId", "startDate", "endDate", "jobCode", "supervisorId");
 
 const matchingIds = [j["OBR-001"], j["OBR-003"]];
 describe.each(Object.entries(roles))("%s raw operation matrix", (role, actor) => {
@@ -119,7 +127,7 @@ describe.each(Object.entries(roles))("%s raw operation matrix", (role, actor) =>
   });
 
   it("gates agenda and excludes operational detail", async () => {
-    const response = setup(actor).send(agenda);
+    const response = setup(actor).send(agenda + "?status=en_proceso");
     if (!scoped && !canManage) return deny(response);
     const body = await read(await response, 200);
     expect(body.total).toBe(scoped ? 1 : 2);
@@ -182,22 +190,32 @@ describe("transport and routing", () => {
     const resolveActor = vi.fn(() => null);
     const { send } = setup(null, { resolveActor });
     const wrongOrigin = { Origin: origin + "/" };
+    const oversized = " ".repeat(102401);
+    const withQuery = path + "?extra=1";
     for (const overrides of [
-      { "Content-Type": null }, { "Content-Type": "application/merge-patch+json" },
-      { "Content-Type": "application/json; charset=iso-8859-1" }, { "Content-Encoding": "gzip" },
+      wrongOrigin, { Origin: null }, { Origin: origin + ":444" }, { "X-Omega-Request": null }, { "X-Omega-Request": "0" },
     ]) {
-      await error(send(path, method, " ".repeat(102401), { ...wrongOrigin, ...overrides }), 415, "UNSUPPORTED_MEDIA_TYPE");
+      await error(send(withQuery, method, oversized, { "Content-Type": "text/plain", ...overrides }), 403, "REQUEST_ORIGIN_REJECTED");
     }
-    await error(send(path, method, " ".repeat(102401), wrongOrigin), 413, "PAYLOAD_TOO_LARGE");
-    for (const overrides of [wrongOrigin, { Origin: null }, { Origin: origin + ":444" },
-      { "X-Omega-Request": null }, { "X-Omega-Request": "0" }]) {
-      await error(send(path, method, "{", overrides), 403, "REQUEST_ORIGIN_REJECTED");
+    for (const type of [null, "text/plain", "application/merge-patch+json"]) {
+      await error(send(withQuery, method, oversized, { "Content-Type": type }), 415, "UNSUPPORTED_MEDIA_TYPE");
+    }
+    await validation(send(withQuery, method, oversized, { "Content-Type": "application/json; charset=latin1" }),
+      "query", "UNEXPECTED_PARAMETER");
+    await validation(send(withQuery, method, "{"), "query", "UNEXPECTED_PARAMETER");
+    for (const type of ["iso-8859-1", "utf8"]) {
+      await error(send(path, method, oversized, { "Content-Type": `application/json; charset=${type}` }), 415, "UNSUPPORTED_MEDIA_TYPE");
+    }
+    await error(send(path, method, "{}", { "Content-Type": "application/json; charset=utf-99" }), 415, "UNSUPPORTED_MEDIA_TYPE");
+    await error(send(path, method, oversized), 413, "PAYLOAD_TOO_LARGE");
+    for (const malformed of ["{", "\uFEFF{", " "]) {
+      await error(send(path, method, malformed), 400, "BAD_REQUEST");
+      await error(setup(roles.warehouse).send(path, method, malformed), 400, "BAD_REQUEST");
     }
     expect(resolveActor).not.toHaveBeenCalled();
-    await error(send(path, method, "{"), 401, "SESSION_REQUIRED");
-    await error(setup(roles.warehouse).send(path, method, "{"), 403, "FORBIDDEN");
-    await error(setup().send(path, method, "{"), 400, "BAD_REQUEST");
-    await error(setup().send(path, method), 400, "BAD_REQUEST");
+    await error(send(path, method, "\uFEFF{}"), 401, "SESSION_REQUIRED");
+    await error(setup(roles.warehouse).send(path, method, {}), 403, "FORBIDDEN");
+    await read(await setup().send(path, method, "\uFEFF" + JSON.stringify(body)), method === "POST" ? 201 : 200);
     await read(await setup().send(path, method, body, {
       "Content-Type": 'Application/JSON; Charset="UTF-8"', "Content-Encoding": "Identity",
     }), method === "POST" ? 201 : 200);
@@ -226,9 +244,124 @@ describe("transport and routing", () => {
     const boundary = body.padEnd(body.length + 102400 - new TextEncoder().encode(body).length);
     await read(await setup().send(jobs, "POST", boundary, { "Content-Type": "application/json; charset=utf-8" }), 201);
     await error(setup().send(jobs, "POST", boundary + " "), 413, "PAYLOAD_TOO_LARGE");
+  });
+
+  it("replaces a lone Latin-1 byte inside quoted UTF-8 JSON and persists the result", async () => {
+    const { handler, send } = setup();
+    const bytes = new TextEncoder().encode(JSON.stringify({ ...create, location: "San Ju@n" }));
+    bytes[bytes.indexOf(0x40)] = 0xe1;
+    await error(handler(new Request(origin + jobs, { method: "POST", body: bytes })), 403, "REQUEST_ORIGIN_REJECTED");
+    const response = await handler(new Request(origin + jobs, { method: "POST", headers: writeHeaders, body: bytes }));
+    expect(await read(response, 201)).toMatchObject({ location: "San Ju\uFFFDn" });
+    expect(await read(await send(response.headers.get("Location")!), 200)).toMatchObject({ location: "San Ju\uFFFDn" });
+  });
+
+  it.each([
+    "application/json; foo=bar",
+    ' Application/JSON ; foo="a;b"; ChArSeT = "UtF-8"; more=value ',
+    'application/json; charset=""',
+    'application/json; charset="utf-8:2000"',
+  ])("accepts JSON media type parameters in %s", async type => {
+    await read(await setup().send(jobs, "POST", create, { "Content-Type": type }), 201);
+  });
+
+  it("checks parser framing, encoding support and byte limits", async () => {
+    const { send } = setup(null);
+    await error(send(jobs, "POST", "{}", { "Content-Encoding": "unsupported" }), 415, "UNSUPPORTED_MEDIA_TYPE");
+    const tooLarge = { "Content-Length": "102401" };
+    await error(send(jobs, "POST", "{}", { ...tooLarge, "Content-Type": "application/json; charset=utf-99" }),
+      413, "PAYLOAD_TOO_LARGE");
+    await error(send(jobs, "POST", "{}", { ...tooLarge, "Content-Type": "application/json; charset=latin1" }),
+      415, "UNSUPPORTED_MEDIA_TYPE");
+    await validationDetails(setup().send(jobs, "POST", undefined, { "Content-Length": "0" }), createRequired);
+    await error(send(jobs, "POST", undefined, { "Content-Length": "0", "Content-Type": "application/json; charset=latin1" }),
+      415, "UNSUPPORTED_MEDIA_TYPE");
+  });
+
+  it.each([
+    [jobs, "POST"], [one, "PATCH"], [one + "/assignments", "PUT"],
+  ])("checks charset on an implicitly framed bodyless %s %s", async (path, method) => {
+    const request = new Request(origin + path, {
+      method, headers: { ...writeHeaders, "Content-Type": "application/json; charset=latin1" },
+    });
+    expect(request.headers.has("Content-Length")).toBe(false);
+    await error(setup().handler(request), 415, "UNSUPPORTED_MEDIA_TYPE");
+  });
+
+  it("skips parser checks only when a raw HTTP PATCH has no framing", async () => {
     const { handler } = setup();
-    await error(handler(new Request(origin + jobs, { method: "POST", headers: writeHeaders, body: Uint8Array.of(255) })), 400, "BAD_REQUEST");
-    await error(handler(new Request(origin + jobs, { method: "POST", body: Uint8Array.of(255) })), 415, "UNSUPPORTED_MEDIA_TYPE");
+    const context = { wireFraming: true };
+    const request = (framing: Record<string, string>, charset = "utf-8") => new Request(origin + one, {
+      method: "PATCH", headers: { ...writeHeaders, "Content-Type": `application/json; charset=${charset}`, ...framing },
+    });
+    await validation(handler(request({}, "latin1"), context), "body", "REQUIRED");
+    await validation(handler(request({ "Content-Length": "invalid" }), context), "body", "REQUIRED");
+    for (const framing of [{ "Content-Length": "0" }, { "Transfer-Encoding": "chunked" }] as Record<string, string>[]) {
+      await validation(handler(request(framing), context), "version", "REQUIRED");
+      await error(handler(request(framing, "latin1"), context), 415, "UNSUPPORTED_MEDIA_TYPE");
+    }
+  });
+
+  it.each([
+    ["string", (value: string) => value],
+    ["Uint8Array", (value: string) => new TextEncoder().encode(value)],
+    ["Blob", (value: string) => new Blob([value])],
+  ] as const)("checks implicit %s length before looking up an unsupported UTF decoder", async (_source, body) => {
+    const { handler } = setup();
+    const send = (size: number, charset: string) => handler(new Request(origin + jobs, {
+      method: "POST", headers: { ...writeHeaders, "Content-Type": `application/json; charset=${charset}` },
+      body: body(" ".repeat(size)),
+    }));
+    await error(send(102400, "utf-99"), 415, "UNSUPPORTED_MEDIA_TYPE");
+    await error(send(102401, "utf-99"), 413, "PAYLOAD_TOO_LARGE");
+    await error(send(102401, "latin1"), 415, "UNSUPPORTED_MEDIA_TYPE");
+  });
+
+  it.each([false, true])("rejects an unsupported UTF decoder before reading a chunked upload (explicit framing: %s)", async explicit => {
+    const pull = vi.fn();
+    const body = new ReadableStream<Uint8Array>({ pull }, { highWaterMark: 0 });
+    const headers = new Headers({ ...writeHeaders, "Content-Type": "application/json; charset=utf-99" });
+    if (explicit) headers.set("Transfer-Encoding", "chunked");
+    const init = { method: "POST", body, duplex: "half" as const, headers };
+    await error(setup().handler(new Request(origin + jobs, init)), 415, "UNSUPPORTED_MEDIA_TYPE");
+    expect(pull).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["utf-16le", 2, true, true], ["utf-16be", 2, false, false], ["utf-16", 2, false, true], ["utf-16", 2, true, false],
+    ["utf-32le", 4, true, false], ["utf-32be", 4, false, false], ["utf-32", 4, false, true], ["utf-32", 4, true, true],
+  ] as const)("decodes %s with width %s, LE %s and BOM %s", async (charset, width, little, bom) => {
+    const { handler } = setup();
+    const name = "Obra ☃";
+    const units = Array.from((bom ? "\uFEFF" : "") + JSON.stringify({ ...create, name }), char => char.codePointAt(0)!);
+    const bytes = new Uint8Array(units.length * width);
+    const view = new DataView(bytes.buffer);
+    units.forEach((unit, i) => {
+      if (width === 2) view.setUint16(i * width, unit, little);
+      else view.setUint32(i * width, unit, little);
+    });
+    const headers = { ...writeHeaders, "Content-Type": `application/json; charset=${charset}` };
+    expect(await read(await handler(new Request(origin + jobs, { method: "POST", headers, body: bytes })), 201))
+      .toMatchObject({ name });
+  });
+
+  it.each([
+    ["utf-16", Uint8Array.of(0x7b, 0x7d, 0x22)],
+    ["utf-32", Uint8Array.of(0xff, 0xff, 0xff, 0xff)],
+    ["utf-32be", Uint8Array.of(0x7b)],
+  ])("rejects malformed JSON under %s with no session", async (charset, body) => {
+    const headers = { ...writeHeaders, "Content-Type": `application/json; charset=${charset}` };
+    await error(setup(null).handler(new Request(origin + jobs, { method: "POST", headers, body })), 400, "BAD_REQUEST");
+  });
+
+  it.each([
+    ["utf-7", "A+- B+JgM-+A"],
+    ["utf-7-imap", "A&- B&JgM-&A"],
+  ])("decodes %s direct text and shifted sequences", async (charset, name) => {
+    const result = await setup().send(jobs, "POST", JSON.stringify({ ...create, name }), {
+      "Content-Type": `application/json; charset=${charset}`,
+    });
+    expect(await read(result, 201)).toMatchObject({ name: (charset === "utf-7" ? "A+" : "A&") + " B☃" });
   });
 
   it("rejects 102,401 accumulated bytes across two upload chunks", async () => {
@@ -258,6 +391,11 @@ describe("transport and routing", () => {
     vi.spyOn(get, "body", "get").mockReturnValue({ getReader } as unknown as ReadableStream);
     await validation(handler(get), "body", "UNEXPECTED_PARAMETER");
     expect(getReader).not.toHaveBeenCalled();
+    const anon = setup(null).send;
+    await validation(anon(jobs, "GET", undefined, { "Transfer-Encoding": "chunked" }), "body", "UNEXPECTED_PARAMETER");
+    await validation(anon(one + "?extra=1", "GET", undefined, { "Content-Length": "2" }), "query", "UNEXPECTED_PARAMETER");
+    await error(anon(agenda + "?extra=1"), 401, "SESSION_REQUIRED");
+    await read(await anon(jobs, "GET", undefined, { "Content-Length": "0" }), 401);
     await read(await setup().send(jobs, "GET", undefined, { "Content-Length": "0" }), 200);
   });
 
@@ -268,18 +406,22 @@ describe("transport and routing", () => {
     await error(send(jobs, "POST", create), 401, "SESSION_REQUIRED");
   });
 
-  it("checks operation permission before path syntax and record scope before inputs", async () => {
-    for (const id of ["0", "007", "2147483648", "-1", "1.2", "%38", "x", "2147483647"]) {
+  it("checks transport, permission, body structure and then path syntax or record scope", async () => {
+    for (const id of ["0", "007", "2147483648", "-1", "1.2", "%38", "abc", "999999", "2147483647"]) {
       const path = `${jobs}/${id}`;
       await error(setup().send(path), 404, "NOT_FOUND");
-      await error(setup().send(path, "PATCH", "{"), 404, "NOT_FOUND");
+      await error(setup().send(path, "PATCH", "{"), 400, "BAD_REQUEST");
+      await validation(setup().send(path, "PATCH", {}), "version", "REQUIRED");
+      await validationDetails(setup().send(`${path}/assignments`, "PUT", {}), required("version", "supervisorId", "technicianIds"));
+      await error(setup().send(path, "PATCH", patch), 404, "NOT_FOUND");
       await error(setup().send(`${path}/assignments`, "PUT", put), 404, "NOT_FOUND");
       await error(setup(roles.warehouse).send(path), 403, "FORBIDDEN");
       await error(setup(roles.finance).send(path, "PATCH", patch), 403, "FORBIDDEN");
       await error(setup(roles.technician).send(`${path}/assignments`, "PUT", put), 403, "FORBIDDEN");
     }
     for (const actor of [roles.supervisor, roles.technician]) {
-      await error(setup(actor).send(two + "?extra=1"), 404, "NOT_FOUND");
+      await validation(setup(actor).send(two + "?extra=1"), "query", "UNEXPECTED_PARAMETER");
+      await error(setup(actor).send(two), 404, "NOT_FOUND");
     }
     const seed = createV1Seed();
     seed.jobs[0].id = 2147483647;
@@ -316,16 +458,153 @@ describe("transport and routing", () => {
 });
 
 describe("independent JSON validation", () => {
+  function expectIssues(parse: () => unknown, details: readonly (readonly [string, string])[]) {
+    expect(parse).toThrow(expect.objectContaining({
+      envelope: { code: "VALIDATION_FAILED", details: details.map(([field, code]) => ({ field, code })) },
+    }));
+  }
+
   it.each([
-    ["jobCode", undefined, "REQUIRED"], ["jobCode", " ", "REQUIRED"], ["jobCode", null, "INVALID_TYPE"],
+    [-2_147_483_649, 1], [-2_147_483_648, 1], [-1, 1], [-1.5, 1], [0, 1], [1, 0], [1.5, 1],
+    [2_147_483_647, 0], [2_147_483_648, 1], [2 ** 53, 2], [Number.MAX_SAFE_INTEGER + 1, 2], [1e21, 2], [-(2 ** 53), 2],
+  ])("matches backend signed body integer checks for %s (%s issues per field)", (value, count) => {
+    const cases = [
+      [() => createInput({ ...create, clientId: value, supervisorId: value, technicianIds: [value] }),
+        ["clientId", "supervisorId", "technicianIds.0"]],
+      [() => patchInput({ name: "X", clientId: value, version: value }), ["clientId", "version"]],
+      [() => assignmentInput({ version: value, supervisorId: value, technicianIds: [value] }),
+        ["version", "supervisorId", "technicianIds.0"]],
+    ] as const;
+    for (const [parse, fields] of cases) {
+      if (count === 0) expect(parse()).toEqual(expect.objectContaining(
+        Object.fromEntries(fields.map(field => field === "technicianIds.0" ? ["technicianIds", [value]] : [field, value])),
+      ));
+      else expectIssues(parse, fields.flatMap(field => Array.from({ length: count }, () => [field, "OUT_OF_RANGE"])));
+    }
+  });
+
+  it("keeps both ordered range details in an unsafe PATCH response", async () => {
+    await validationDetails(setup().send(one, "PATCH", { name: "X", version: 2 ** 53 }), [
+      ["version", "OUT_OF_RANGE"], ["version", "OUT_OF_RANGE"],
+    ]);
+  });
+
+  const format = "INVALID_FORMAT";
+  const range = "OUT_OF_RANGE";
+  it.each([
+    ["-2147483649", [format, range]], ["-2147483648", [format, range]], ["-1", [format, range]], ["-1.5", [format, range]],
+    ["0", [range]], ["1", []], ["1.5", [format]], ["2147483647", []], ["2147483648", [range]],
+    [String(2 ** 53), [range]], [String(Number.MAX_SAFE_INTEGER + 1), [range]], ["1000000000000000000000", [range]],
+    ["1e21", [format, range]], ["-9007199254740992", [format, range]],
+  ] as const)("matches backend query integer checks for %s", (value, codes) => {
+    const jobsIds = ["clientId", "supervisorId", "technicianId"];
+    const jobsParams = new URLSearchParams(Object.fromEntries(jobsIds.map(field => [field, value])));
+    const agendaParams = new URLSearchParams({ status: "en_proceso", accountId: value });
+    const pageParams = new URLSearchParams({ limit: value, offset: value });
+    const details = (field: string, issues: readonly string[]) => issues.map(code => [`query.${field}`, code] as const);
+    if (codes.length) {
+      expectIssues(() => listQuery(jobsParams), jobsIds.flatMap(field => details(field, codes)));
+      expectIssues(() => agendaQuery(agendaParams), details("accountId", codes));
+    } else {
+      expect(listQuery(jobsParams)).toMatchObject(Object.fromEntries(jobsIds.map(field => [field, Number(value)])));
+      expect(agendaQuery(agendaParams)).toMatchObject({ accountId: Number(value) });
+    }
+    const pageDetails = [
+      ...details("limit", value === "2147483647" ? [range] : codes),
+      ...details("offset", value === "0" ? [] : codes),
+    ];
+    if (pageDetails.length) expectIssues(() => listQuery(pageParams), pageDetails);
+    else expect(listQuery(pageParams)).toMatchObject({ limit: 1, offset: 1 });
+    if (value === "0" || value === "2147483647") {
+      expect(listQuery(new URLSearchParams({ offset: value }))).toMatchObject({ offset: Number(value) });
+    }
+  });
+
+  it("accepts the last page limit and rejects the next one", () => {
+    expect(accountsQuery(new URLSearchParams({ role: "supervisor", limit: "100" }))).toMatchObject({ limit: 100 });
+    expectIssues(() => accountsQuery(new URLSearchParams({ role: "supervisor", limit: "101" })), [["query.limit", range]]);
+  });
+
+  it.each([
+    [jobs, "POST", createRequired],
+    [one, "PATCH", required("version")],
+    [one + "/assignments", "PUT", required("version", "supervisorId", "technicianIds")],
+  ] as const)("treats a zero-length %s %s body like {}", async (path, method, details) => {
+    for (const body of [undefined, "", {}]) await validationDetails(setup().send(path, method, body), details);
+  });
+
+  it("reports all strict-schema issues in order without leaking extra keys", async () => {
+    const { send } = setup();
+    await validationDetails(send(jobs, "POST", {
+      extra: "private", supervisorId: [], endDate: false, startDate: 12, clientId: "1",
+      location: null, name: 1, description: "a\t", jobCode: "",
+    }), [
+      ["name", "OUT_OF_RANGE"], ["description", "INVALID_FORMAT"], ["location", "REQUIRED"], ["clientId", "INVALID_TYPE"],
+      ["startDate", "OUT_OF_RANGE"], ["endDate", "INVALID_TYPE"], ["jobCode", "REQUIRED"], ["jobCode", "INVALID_FORMAT"],
+      ["supervisorId", "INVALID_TYPE"], ["body", "UNEXPECTED_PARAMETER"],
+    ]);
+    await validationDetails(send(one, "PATCH", { version: "a", name: "", endDate: "x" }), [
+      ["name", "REQUIRED"], ["endDate", "INVALID_FORMAT"], ["version", "INVALID_TYPE"],
+    ]);
+    await validationDetails(send(one, "PATCH", { version: 1, extra: true }), [
+      ["body", "UNEXPECTED_PARAMETER"], ["body", "REQUIRED"],
+    ]);
+    await validationDetails(send(one, "PATCH", { version: 0 }), [["version", "OUT_OF_RANGE"], ["body", "REQUIRED"]]);
+    await validationDetails(send(one + "/assignments", "PUT", {
+      extra: true, technicianIds: [1, 1, 2, 2], supervisorId: null, version: "a",
+    }), [
+      ["version", "INVALID_TYPE"], ["supervisorId", "INVALID_TYPE"],
+      ["technicianIds.1", "DUPLICATE"], ["technicianIds.3", "DUPLICATE"], ["body", "UNEXPECTED_PARAMETER"],
+    ]);
+    await validationDetails(send(one + "/assignments", "PUT", { ...put, technicianIds: [1, 1, 0, null] }), [
+      ["technicianIds.2", "OUT_OF_RANGE"], ["technicianIds.3", "INVALID_TYPE"],
+    ]);
+  });
+
+  it.each([{ technicianIds: [] }, { technicianIds: undefined }])("allows zero create technicians (%j) and empty replacements", async team => {
+    const { send } = setup();
+    const created = await read(await send(jobs, "POST", { ...create, ...team }), 201);
+    expect(created.technicians).toEqual([]);
+    const assigned = await read(await send(one + "/assignments", "PUT", put), 200);
+    expect(assigned.technicians).toEqual([]);
+  });
+
+  it("checks create interval, team and client in order, stopping at the first business failure", async () => {
+    const { send } = setup();
+    const badTeam = { ...create, supervisorId: 999, technicianIds: [998], clientId: 997 };
+    const badInterval = { ...badTeam, endDate: "2026-11-22" };
+    await validation(send(jobs, "POST", badInterval), "endDate", "OUT_OF_RANGE");
+    await validation(send(jobs, "POST", { ...badInterval, supervisorId: create.supervisorId, technicianIds: [] }),
+      "endDate", "OUT_OF_RANGE");
+    await validation(send(jobs, "POST", badTeam), "supervisorId", "OUT_OF_RANGE");
+    await validation(send(jobs, "POST", { ...badTeam, supervisorId: create.supervisorId }), "technicianIds.0", "OUT_OF_RANGE");
+    await validation(send(jobs, "POST", { ...create, clientId: badTeam.clientId }), "clientId", "OUT_OF_RANGE");
+    await read(await send(jobs, "POST", create), 201);
+  });
+
+  it("checks update versions before business validation, and PATCH dates before client changes", async () => {
+    const { send } = setup();
+    const badPatch = { version: 1, endDate: "2026-11-22", clientId: 999 };
+    await validation(send(one, "PATCH", badPatch), "endDate", "OUT_OF_RANGE");
+    await error(send(one, "PATCH", { ...badPatch, version: 2 }), 409, "VERSION_CONFLICT");
+    await error(send(one, "PATCH", { ...badPatch, endDate: create.endDate }), 409, "JOB_CLIENT_LOCKED");
+    await validation(send(two, "PATCH", { version: 1, location: "New", clientId: 999 }), "clientId", "OUT_OF_RANGE");
+    const badTeam = { ...put, supervisorId: 999, technicianIds: [998, 997] };
+    const path = one + "/assignments";
+    await error(send(path, "PUT", { ...badTeam, version: 2 }), 409, "VERSION_CONFLICT");
+    await validation(send(path, "PUT", badTeam), "supervisorId", "OUT_OF_RANGE");
+    await validation(send(path, "PUT", { ...badTeam, supervisorId: put.supervisorId }), "technicianIds.0", "OUT_OF_RANGE");
+  });
+
+  it.each([
+    ["jobCode", undefined, "REQUIRED"], ["jobCode", null, "INVALID_TYPE"],
     ["jobCode", "obr-1", "INVALID_FORMAT"], ["jobCode", "A.b", "INVALID_FORMAT"], ["jobCode", "_OBR", "INVALID_FORMAT"],
-    ["jobCode", "A".repeat(41), "INVALID_FORMAT"],
     ["name", undefined, "REQUIRED"], ["name", null, "REQUIRED"], ["name", " ", "REQUIRED"],
-    ["name", 1, "INVALID_TYPE"], ["name", "A\u007fB", "INVALID_FORMAT"], ["name", "A".repeat(201), "OUT_OF_RANGE"],
-    ["name", "😀".repeat(100) + "A", "OUT_OF_RANGE"],
+    ["name", 1, "OUT_OF_RANGE"], ["name", "A\u007fB", "INVALID_FORMAT"], ["name", "A".repeat(201), "OUT_OF_RANGE"],
+    ["name", "😀".repeat(200) + "A", "OUT_OF_RANGE"],
     ["location", undefined, "REQUIRED"], ["location", null, "REQUIRED"], ["location", "", "REQUIRED"],
     ["location", "x".repeat(501), "OUT_OF_RANGE"],
-    ["description", 1, "INVALID_TYPE"], ["description", "x".repeat(501), "OUT_OF_RANGE"],
+    ["description", 1, "OUT_OF_RANGE"], ["description", "x".repeat(501), "OUT_OF_RANGE"],
     ["description", "a\tb", "INVALID_FORMAT"],
     ["clientId", undefined, "REQUIRED"], ["clientId", "467", "INVALID_TYPE"], ["clientId", null, "INVALID_TYPE"],
     ["clientId", 0, "OUT_OF_RANGE"], ["clientId", 2147483648, "OUT_OF_RANGE"], ["clientId", 1.5, "OUT_OF_RANGE"],
@@ -338,7 +617,7 @@ describe("independent JSON validation", () => {
     ["supervisorId", undefined, "REQUIRED"], ["supervisorId", null, "INVALID_TYPE"], ["supervisorId", 999, "OUT_OF_RANGE"],
     ["supervisorId", a["gerencia.demo"], "OUT_OF_RANGE"],
     ["technicianIds", null, "INVALID_TYPE"], ["technicianIds", {}, "INVALID_TYPE"],
-    ["technicianIds", Array(101).fill(1), "OUT_OF_RANGE"],
+    ["technicianIds", Array.from({ length: 101 }, (_, i) => i + 1), "OUT_OF_RANGE"],
   ])("rejects create %s=%j as %s", async (field, value, code) => {
     await validation(setup().send(jobs, "POST", { ...create, [field]: value }), String(field), String(code));
   });
@@ -348,7 +627,7 @@ describe("independent JSON validation", () => {
     [[2147483648], "technicianIds.0", "OUT_OF_RANGE"],
     [[a["tecnico.inactivo.demo"]], "technicianIds.0", "OUT_OF_RANGE"],
     [[a["tecnico.demo"], a["tecnico.demo"]], "technicianIds.1", "DUPLICATE"],
-    [[a["tecnico.demo"], a["supervisor.demo"], a["supervisor.demo"]], "technicianIds.1", "OUT_OF_RANGE"],
+    [[a["tecnico.demo"], a["supervisor.demo"], a["supervisor.demo"]], "technicianIds.2", "DUPLICATE"],
   ])("reports technician array %j at the failing original slot", async (technicianIds, field, code) => {
     const { send } = setup();
     await validation(send(jobs, "POST", { ...create, technicianIds }), field, code);
@@ -356,26 +635,35 @@ describe("independent JSON validation", () => {
   });
 
   it.each([
-    [null, "INVALID_TYPE"], [[], "INVALID_TYPE"], ["42", "INVALID_TYPE"],
-    [{ status: "en_proceso" }, "UNEXPECTED_PARAMETER"], [{ budgetId: null }, "UNEXPECTED_PARAMETER"],
-    [{ closedAt: null }, "UNEXPECTED_PARAMETER"], [{ id: 1 }, "UNEXPECTED_PARAMETER"],
-    ['{"__proto__":{}}', "UNEXPECTED_PARAMETER"],
-  ])("rejects a non-object or non-strict body %j", async (body, code) => {
+    [null, "INVALID_TYPE"], [[], "INVALID_TYPE"], ["42", "OUT_OF_RANGE"],
+  ])("rejects a non-object body %j", async (body, code) => {
     await validation(setup().send(jobs, "POST", body), "body", code);
   });
 
+  it.each(["status", "budgetId", "closedAt", "id", "__proto__"])("rejects an unknown create field %s", async field => {
+    await validation(setup().send(jobs, "POST", { ...create, [field]: null }), "body", "UNEXPECTED_PARAMETER");
+  });
+
   it.each([
-    [null, "REQUIRED"], ["", "REQUIRED"], ["bad", "INVALID_FORMAT"], [`${key},${secondKey}`, "INVALID_FORMAT"],
+    [" ", "REQUIRED"], ["A".repeat(41), "OUT_OF_RANGE"],
+  ])("reports both job code checks for %j", async (jobCode, code) => {
+    await validationDetails(setup().send(jobs, "POST", { ...create, jobCode }), [
+      ["jobCode", code], ["jobCode", "INVALID_FORMAT"],
+    ]);
+  });
+
+  it.each([
+    [null, "REQUIRED"], ["", "INVALID_FORMAT"], ["bad", "INVALID_FORMAT"], [`${key},${secondKey}`, "INVALID_FORMAT"],
   ])("requires a single UUID header (%s)", async (value, code) => {
     await validation(setup().send(jobs, "POST", create, { "Idempotency-Key": value }), "Idempotency-Key", code);
   });
 
   it.each([
     { jobCode: " Z ", name: " N ", location: " L ", startDate: "0001-01-01", endDate: "9999-12-31", description: null },
-    { jobCode: "Z" + "_".repeat(39), name: "😀".repeat(100), location: "L".repeat(500), description: "d".repeat(500),
+    { jobCode: "Z" + "_".repeat(39), name: "😀".repeat(200), location: "L".repeat(500), description: "d".repeat(500),
       startDate: "2000-02-29", endDate: "2024-02-29" },
-    { jobCode: "OBR-0_1", name: "N".repeat(200), location: "😀".repeat(250), description: " \t " },
-    { description: undefined },
+    { jobCode: "OBR-0_1", name: "N".repeat(200), location: "😀".repeat(250), description: "   " },
+    { description: undefined }, { name: "D\u0085emo" },
   ])("accepts normalized boundary input %j", async fields => {
     await expect(read(await setup().send(jobs, "POST", { ...create, ...fields, technicianIds: undefined }), 201))
       .resolves.toMatchObject({ technicians: [], name: fields.name?.trim() ?? create.name,
@@ -443,27 +731,55 @@ describe("independent JSON validation", () => {
 });
 
 describe("independent query validation and filtering", () => {
+  it("requires an explicit agenda status and accepts both statuses", async () => {
+    const { send } = setup();
+    await validation(send(agenda), "query.status", "REQUIRED");
+    await validation(send(agenda + "?status=bad"), "query.status", "INVALID_FORMAT");
+    await read(await send(agenda + "?status=en_proceso"), 200);
+    expect(await read(await send(agenda + "?status=finalizada"), 200))
+      .toMatchObject({ total: 1, items: [{ status: "finalizada" }] });
+  });
+
+  it("reports query details in schema order and checks intervals only after structural validation", async () => {
+    const { send } = setup();
+    await validationDetails(send(jobs + "?limit=0&offset=x&status=bad&from=2026-13-01"), [
+      ["query.limit", "OUT_OF_RANGE"], ["query.offset", "INVALID_FORMAT"], ["query.offset", "OUT_OF_RANGE"],
+      ["query.from", "INVALID_FORMAT"], ["query.status", "INVALID_FORMAT"],
+    ]);
+    await validationDetails(send(agenda + "?extra=1&accountId=0&from=2024-02-29&to=2024-02-28&offset=-1"), [
+      ["query.offset", "INVALID_FORMAT"], ["query.offset", "OUT_OF_RANGE"], ["query.status", "REQUIRED"],
+      ["query.accountId", "OUT_OF_RANGE"], ["query", "UNEXPECTED_PARAMETER"],
+    ]);
+    await validationDetails(send(accounts + "?extra=1&q=%09&role=invalid&limit=101"), [
+      ["query.limit", "OUT_OF_RANGE"], ["query.role", "INVALID_FORMAT"],
+      ["query.q", "INVALID_FORMAT"], ["query.q", "REQUIRED"], ["query", "UNEXPECTED_PARAMETER"],
+    ]);
+    await validationDetails(send(jobs + "?clientId="), [
+      ["query.clientId", "INVALID_FORMAT"], ["query.clientId", "OUT_OF_RANGE"],
+    ]);
+  });
+
   it.each([
     [jobs, "sort=asc", "query", "UNEXPECTED_PARAMETER"], [jobs, "limit[x]=2", "query", "UNEXPECTED_PARAMETER"],
-    [jobs, "page=2", "query", "UNEXPECTED_PARAMETER"], [agenda, "clientId=467", "query", "UNEXPECTED_PARAMETER"],
+    [jobs, "page=2", "query", "UNEXPECTED_PARAMETER"], [agenda, "status=en_proceso&clientId=467", "query", "UNEXPECTED_PARAMETER"],
     [accounts, "role=supervisor&status=en_proceso", "query", "UNEXPECTED_PARAMETER"],
     [jobs, "limit=1&limit=2", "query.limit", "INVALID_TYPE"], [jobs, "limit=0", "query.limit", "OUT_OF_RANGE"],
-    [jobs, "limit=101", "query.limit", "OUT_OF_RANGE"], [jobs, "offset=-1", "query.offset", "INVALID_FORMAT"],
+    [jobs, "limit=101", "query.limit", "OUT_OF_RANGE"],
     [jobs, "offset=2147483648", "query.offset", "OUT_OF_RANGE"],
     [jobs, "limit=%2B1", "query.limit", "INVALID_FORMAT"], [jobs, "limit=1.5", "query.limit", "INVALID_FORMAT"],
-    [jobs, "clientId=", "query.clientId", "INVALID_FORMAT"], [jobs, "clientId=0", "query.clientId", "OUT_OF_RANGE"],
+     [jobs, "clientId=0", "query.clientId", "OUT_OF_RANGE"],
     [jobs, "status=FINALIZADA", "query.status", "INVALID_FORMAT"], [jobs, "status=finalizada&status=finalizada", "query.status", "INVALID_TYPE"],
     [jobs, "q=%20", "query.q", "REQUIRED"], [jobs, "q=a%00b", "query.q", "INVALID_FORMAT"],
     [jobs, "q=" + "a".repeat(101), "query.q", "OUT_OF_RANGE"],
-    [accounts, "role=technician&q=" + "😀".repeat(50) + "x", "query.q", "OUT_OF_RANGE"],
+    [accounts, "role=technician&q=" + "😀".repeat(100) + "x", "query.q", "OUT_OF_RANGE"],
     [accounts, "", "query.role", "REQUIRED"], [accounts, "role=management", "query.role", "INVALID_FORMAT"],
     [accounts, "role=supervisor&role=technician", "query.role", "INVALID_TYPE"],
-    [agenda, "from=2024-02-29&to=2024-02-28", "query.to", "OUT_OF_RANGE"],
-    [agenda, "to=2026-02-29", "query.to", "INVALID_FORMAT"],
-    [agenda, "accountId=0", "query.accountId", "OUT_OF_RANGE"],
-    [agenda, "accountId=" + a["tecnico.inactivo.demo"], "query.accountId", "OUT_OF_RANGE"],
-    [agenda, "accountId=" + a["gerencia.demo"], "query.accountId", "OUT_OF_RANGE"],
-    [agenda, "accountId=2147483647", "query.accountId", "OUT_OF_RANGE"],
+    [agenda, "status=en_proceso&from=2024-02-29&to=2024-02-28", "query.to", "OUT_OF_RANGE"],
+    [agenda, "status=en_proceso&to=2026-02-29", "query.to", "INVALID_FORMAT"],
+    [agenda, "status=en_proceso&accountId=0", "query.accountId", "OUT_OF_RANGE"],
+    [agenda, "status=en_proceso&accountId=" + a["tecnico.inactivo.demo"], "query.accountId", "OUT_OF_RANGE"],
+    [agenda, "status=en_proceso&accountId=" + a["gerencia.demo"], "query.accountId", "OUT_OF_RANGE"],
+    [agenda, "status=en_proceso&accountId=2147483647", "query.accountId", "OUT_OF_RANGE"],
   ])("rejects %s?%s at %s", async (path, query, field, code) => {
     await validation(setup().send(path + "?" + query), field, code);
   });
@@ -474,7 +790,9 @@ describe("independent query validation and filtering", () => {
         await error(setup(actor).send(`${jobs}?${filter}=bad&${filter}=also-bad`), 403, "FORBIDDEN");
       }
     }
+    await error(setup(roles.reader).send(jobs + "?accountId=bad"), 403, "FORBIDDEN");
     for (const actor of [roles.supervisor, roles.technician]) {
+      await error(setup(actor).send(agenda + "?technicianId=bad"), 403, "FORBIDDEN");
       await error(setup(actor).send(`${agenda}?accountId=${actor.accountId}`), 403, "FORBIDDEN");
       await error(setup(actor).send(agenda + "?accountId=x&sort=asc"), 403, "FORBIDDEN");
     }
@@ -487,15 +805,15 @@ describe("independent query validation and filtering", () => {
     const store = createJobMockStore(seed);
     const { send } = setup(roles.management, { store });
     await read(await send(`${two}/assignments`, "PUT", { ...put, supervisorId: accountId }), 200);
-    expect(await read(await send(`${agenda}?accountId=${accountId}`), 200)).toMatchObject({
+    expect(await read(await send(`${agenda}?status=en_proceso&accountId=${accountId}`), 200)).toMatchObject({
       total: 2, items: [{ id: j["OBR-001"] }, { id: j["OBR-002"] }],
     });
     for (const [role, id] of [["supervisor", j["OBR-002"]], ["technician", j["OBR-001"]]] as const) {
-      expect(await read(await setup({ role, accountId }, { store }).send(agenda), 200))
+      expect(await read(await setup({ role, accountId }, { store }).send(agenda + "?status=en_proceso"), 200))
         .toMatchObject({ total: 1, items: [{ id }] });
     }
     await read(await send(`${one}/assignments`, "PUT", { ...put, supervisorId: a["supervisor.demo"] }), 200);
-    expect(await read(await send(`${agenda}?accountId=${accountId}`), 200)).toMatchObject({
+    expect(await read(await send(`${agenda}?status=en_proceso&accountId=${accountId}`), 200)).toMatchObject({
       total: 1, items: [{ id: j["OBR-002"] }],
     });
   });
@@ -512,8 +830,8 @@ describe("independent query validation and filtering", () => {
   it.each([
     [jobs, "from=2026-12-05", [j["OBR-002"]]],
     [jobs, "to=2026-11-23", [j["OBR-001"], j["OBR-003"]]],
-    [agenda, "from=2026-12-05", [j["OBR-002"]]],
-    [agenda, "to=2026-11-23", [j["OBR-001"]]],
+    [agenda, "status=en_proceso&from=2026-12-05", [j["OBR-002"]]],
+    [agenda, "status=en_proceso&to=2026-11-23", [j["OBR-001"]]],
   ] as const)("filters %s with only %s", async (path, query, ids) => {
     const body = await read(await setup().send(`${path}?${query}`), 200);
     expect(body.total).toBe(ids.length);
@@ -582,10 +900,6 @@ describe("create receipts", () => {
     for (const changed of [
       { ...create, name: ` ${create.name}` }, { ...create, description: null },
       { ...create, technicianIds: create.technicianIds.slice().reverse() },
-      { ...create, clientId: { a: null, z: [{ z: 1, a: "demo" }] } }, null, [create],
-      JSON.stringify({ ...create, description: null }).replace('"description":null', '"description":1e999'),
-      JSON.stringify({ ...create, description: null }).replace('"description":null', '"description":-1e999'),
-      JSON.stringify({ ...create, description: null }).replace('"description":null', '"description":-0'),
     ]) {
       await error(send(jobs, "POST", changed), 409, "IDEMPOTENCY_KEY_REUSED");
     }
@@ -610,16 +924,24 @@ describe("create receipts", () => {
     expect(await read(await send(jobs + "?q=OBR-NEW"), 200)).toMatchObject({ total: 1 });
   });
 
-  it("canonicalizes nested object keys and safely compares deeply nested invalid payloads", async () => {
+  it("validates the key and body before consulting a successful receipt", async () => {
     const { store, send } = setup();
+    const original = await read(await send(jobs, "POST", create), 201);
     const make = vi.spyOn(store, "createJob");
+    await validation(send(jobs, "POST", {}, { "Idempotency-Key": "bad" }), "Idempotency-Key", "INVALID_FORMAT");
+    await validationDetails(send(jobs, "POST", {}), createRequired);
+    for (const body of [null, [create], "[".repeat(20000) + "0" + "]".repeat(20000)]) {
+      await validation(send(jobs, "POST", body), "body", "INVALID_TYPE");
+    }
     await validation(send(jobs, "POST", { ...create, description: { z: [{ b: 2, a: 1 }], a: 3 } }),
       "description", "INVALID_TYPE");
-    await validation(send(jobs, "POST", { ...create, description: { a: 3, z: [{ a: 1, b: 2 }] } }),
-      "description", "INVALID_TYPE");
-    expect(make.mock.calls[0][2].fingerprint).toBe(make.mock.calls[1][2].fingerprint);
-    await read(await send(jobs, "POST", create), 201);
-    await error(send(jobs, "POST", "[".repeat(20000) + "0" + "]".repeat(20000)), 409, "IDEMPOTENCY_KEY_REUSED");
+    for (const value of ["1e999", "-1e999", "-0"]) {
+      await validation(send(jobs, "POST", JSON.stringify({ ...create, description: null }).replace('"description":null', `"description":${value}`)),
+        "description", "OUT_OF_RANGE");
+    }
+    expect(make).not.toHaveBeenCalled();
+    await error(send(jobs, "POST", { ...create, name: "Different" }), 409, "IDEMPOTENCY_KEY_REUSED");
+    expect(await read(await send(jobs, "POST", create), 201)).toEqual(original);
   });
 });
 
