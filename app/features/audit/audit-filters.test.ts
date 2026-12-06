@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { emptyFilters, filterQuery, updateFilters, type AuditFilters } from "./audit-filters";
+import { actionsFor, auditModules, emptyFilters, entitiesFor, filterQuery, updateFilters, type AuditFilters } from "./audit-filters";
 
 const filters = (change: Partial<AuditFilters>): AuditFilters => ({ ...emptyFilters, ...change });
 const recordError = "Escribe un número válido, por ejemplo 41 (o MOV-403 para movimientos).";
@@ -53,4 +53,20 @@ it("keeps actions, record types and movement types consistent with the module", 
   expect(updateFilters(draft, { module: "inventory" })).toMatchObject({ action: "all", entity: "all" });
   expect(filterQuery(updateFilters(emptyFilters, { action: "count.create", movementType: "merma" })))
     .toEqual({ query: { action: "count.create" } });
+});
+
+it("lists the actions and record types of every module once", () => {
+  expect(auditModules).toEqual(["inventory", "clients", "jobs", "costing", "files"]);
+  expect(actionsFor("jobs")).toEqual(["job.create", "job.update", "job.assign"]);
+  expect(actionsFor("costing")).toEqual(["job.close", "labor_rate.create"]);
+  expect(actionsFor("files")).toEqual(["file.upload", "file.attach", "file.delete"]);
+  expect(actionsFor("all")).toHaveLength(20);
+  expect(entitiesFor("costing")).toEqual(["job", "labor_rate"]);
+  expect(entitiesFor("all")).toEqual(["warehouse", "movement", "reversal_request", "count", "client", "job", "labor_rate", "file"]);
+});
+
+it("keeps the job record type when moving between the jobs and costing modules", () => {
+  const draft = updateFilters(emptyFilters, { module: "jobs", action: "job.assign", entity: "job", recordId: "31" });
+  expect(updateFilters(draft, { module: "costing" })).toMatchObject({ module: "costing", action: "all", entity: "job", recordId: "31" });
+  expect(updateFilters(draft, { module: "files" })).toMatchObject({ module: "files", action: "all", entity: "all" });
 });

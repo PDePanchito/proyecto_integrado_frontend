@@ -245,3 +245,80 @@ it("does not end the session for a request abandoned on unmount", async () => {
   }
 });
 
+it("shows job, costing and file operations with their job and accounts", async () => {
+  const jobEvents = [
+    {
+      id: uuid(20), occurredAt: "2026-12-01T13:30:00.000Z", actor: { kind: "user", id: 7, displayName: "Gerencia Demo" },
+      module: "jobs", action: "job.assign", entity: "job", outcome: "success", record: { kind: "job", id: 31, label: "OBR-001" },
+      related: [{ kind: "account", id: 21, label: "Supervisor Demo" }, { kind: "account", id: 24, label: "Técnica Demo" }],
+      details: { supervisorIdBefore: 21, supervisorIdAfter: 21, addedTechnicianIds: [24], removedTechnicianIds: [] },
+    },
+    {
+      id: uuid(21), occurredAt: "2026-12-01T12:00:00.000Z", actor: { kind: "system" }, module: "files", action: "file.delete",
+      entity: "file", outcome: "success", record: { kind: "file", id: 57, label: null }, related: [],
+      details: { jobId: null, sheetId: null, reason: "orphan_expired" },
+    },
+  ];
+  serve(() => Response.json(page(jobEvents)));
+  render(<AuditHistory />);
+  const grid = await screen.findByRole("grid", { name: "Historial de auditoría" });
+  const [, assign, expired] = within(grid).getAllByRole("row");
+  expect(within(assign).getByText("Asignación de obra actualizada")).toBeVisible();
+  expect(within(assign).getByText("Obras")).toBeVisible();
+  expect(within(assign).getByText("OBR-001")).toBeVisible();
+  expect(within(assign).getByText("Supervisor Demo (sin cambio)")).toBeVisible();
+  expect(within(assign).getByText("Técnica Demo")).toBeVisible();
+  expect(within(expired).getByText("Sistema")).toBeVisible();
+  expect(within(expired).getByText("Archivo eliminado")).toBeVisible();
+  expect(within(expired).getByText("Archivos")).toBeVisible();
+  expect(within(expired).getByText("Vencido sin asociar a una obra (24 horas)")).toBeVisible();
+});
+
+it("narrows actions and record types to the costing module", async () => {
+  const fetcher = serve();
+  const user = userEvent.setup();
+  render(<AuditHistory />);
+  await screen.findByRole("grid");
+  await choose(user, /Módulo/, "Costeo");
+  await user.click(screen.getByRole("button", { name: /Acción/ }));
+  expect((await screen.findAllByRole("option")).map(option => option.textContent))
+    .toEqual(["Todas las acciones", "Obra finalizada", "Tarifa de mano de obra registrada"]);
+  await user.keyboard("{Escape}");
+  await choose(user, /Tipo de registro/, "Obra");
+  await user.type(screen.getByLabelText("N.º de registro"), "31");
+  await user.click(screen.getByRole("button", { name: "Buscar" }));
+  await waitFor(() => expect(eventQueries(fetcher).at(-1)).toEqual({
+    module: "costing", entity: "job", recordId: "31", limit: "20", offset: "0",
+  }));
+});
+
+it("distinguishes an empty history from a search without results", async () => {
+  const fetcher = serve(() => Response.json(page([], 0)));
+  const user = userEvent.setup();
+  render(<AuditHistory />);
+  expect(await screen.findByText("Aún no hay operaciones registradas")).toBeVisible();
+  await choose(user, /Módulo/, "Clientes");
+  await user.click(screen.getByRole("button", { name: "Buscar" }));
+  expect(await screen.findByText("Sin resultados para estos filtros")).toBeVisible();
+  expect(eventQueries(fetcher).at(-1)).toEqual({ module: "clients", limit: "20", offset: "0" });
+});
+
+it("loads every page of people for the Responsable filter and survives when they are unavailable", async () => {
+  const people = Array.from({ length: 101 }, (_, index) => ({ id: index + 1, displayName: `Persona ${String(index + 1).padStart(3, "0")}` }));
+  const fetcher = serve(undefined, url => {
+    const offset = Number(url.searchParams.get("offset"));
+    return Response.json({ items: people.slice(offset, offset + 100), total: people.length, limit: 100, offset });
+  });
+  const user = userEvent.setup();
+  const view = render(<AuditHistory />);
+  await screen.findByRole("grid");
+  await user.click(screen.getByRole("button", { name: /Responsable/ }));
+  expect(await screen.findByRole("option", { name: "Persona 101" })).toBeInTheDocument();
+  expect(requested(fetcher, "/api/audit/actors").map(query => query.offset)).toEqual(["0", "100"]);
+  view.unmount();
+
+  serve(undefined, () => Response.json({ code: "AUDIT_UNAVAILABLE" }, { status: 503 }));
+  render(<AuditHistory />);
+  expect(await screen.findByRole("grid")).toBeVisible();
+  expect(await screen.findByText(/No pudimos cargar la lista de responsables/)).toBeVisible();
+});

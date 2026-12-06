@@ -24,15 +24,25 @@ const actionsByModule = {
     "count.create", "count.authorize", "count.reject",
   ],
   clients: ["client.create", "client.update", "client.contact.update", "client.delete"],
+  jobs: ["job.create", "job.update", "job.assign"],
+  costing: ["job.close", "labor_rate.create"],
+  files: ["file.upload", "file.attach", "file.delete"],
 } as const;
+// Closing a job is a costing action on a job record, so `job` belongs to both modules.
 const entitiesByModule = {
   inventory: ["warehouse", "movement", "reversal_request", "count"],
   clients: ["client"],
+  jobs: ["job"],
+  costing: ["job", "labor_rate"],
+  files: ["file"],
 } as const;
 export const movementTypes = ["ingreso_compra", "egreso_obra", "devolucion_obra", "merma", "reversa", "ajuste_conteo"] as const;
 
-const byModule = (lists: Record<"inventory" | "clients", readonly string[]>, module: string): readonly string[] =>
-  module === "inventory" || module === "clients" ? lists[module] : [...lists.inventory, ...lists.clients];
+type AuditModule = keyof typeof actionsByModule;
+export const auditModules = Object.keys(actionsByModule) as AuditModule[];
+const isModule = (value: string): value is AuditModule => Object.hasOwn(actionsByModule, value);
+const byModule = (lists: Record<AuditModule, readonly string[]>, module: string): readonly string[] =>
+  isModule(module) ? lists[module] : [...new Set(auditModules.flatMap(key => lists[key]))];
 export const actionsFor = (module: string) => byModule(actionsByModule, module);
 export const entitiesFor = (module: string) => byModule(entitiesByModule, module);
 

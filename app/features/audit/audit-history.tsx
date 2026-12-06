@@ -9,7 +9,7 @@ import {
   type AuditAccount, type AuditErrorView, type AuditEvent, type AuditFilterQuery, type AuditPage,
 } from "./audit-api";
 import {
-  actionsFor, anyValue, emptyFilters, entitiesFor, filterQuery, movementTypes, updateFilters,
+  actionsFor, anyValue, auditModules, emptyFilters, entitiesFor, filterQuery, movementTypes, updateFilters,
   type AuditFilters, type FilterErrors,
 } from "./audit-filters";
 import {
@@ -214,7 +214,7 @@ export function AuditHistory() {
         <FilterSelect label="Responsable" value={draft.actor} items={accountItems} hint={accountHint}
           onChange={value => change({ actor: value })} />
         <FilterSelect label="Módulo" value={draft.module} onChange={value => change({ module: value })}
-          items={options("Todos los módulos", moduleLabels, ["inventory", "clients"])} />
+          items={options("Todos los módulos", moduleLabels, auditModules)} />
         <FilterSelect label="Acción" value={draft.action} onChange={value => change({ action: value })}
           items={options("Todas las acciones", actionLabels, actionsFor(draft.module))} />
         {draft.action === "movement.create" &&
@@ -256,7 +256,7 @@ export function AuditHistory() {
             ? <CollectionFeedback state="empty" title="Sin resultados para estos filtros"
               message="Prueba con otro rango de fechas o limpia los filtros." />
             : <CollectionFeedback state="empty" title="Aún no hay operaciones registradas"
-              message="Cuando se registren operaciones de inventario o clientes, aparecerán aquí." />)}
+              message="Cuando se registren operaciones de inventario, clientes, obras, costeo o archivos, aparecerán aquí." />)}
         {page && totalPages > 1 && results.state !== "error" &&
           <Pagination aria-label="Páginas del historial">
             <Pagination.Content className="flex-wrap">

@@ -53,3 +53,71 @@ it("names people, unavailable accounts and the system differently", () => {
   expect(actorName({ kind: "user", id: 7, displayName: "Gerencia Demo" })).toBe("Gerencia Demo");
   expect(actorName({ kind: "user", id: 7, displayName: null })).toBe("Cuenta 7");
 });
+
+const team = [{ kind: "account", id: 21, label: "Supervisor Demo" }, { kind: "account", id: 24, label: "Técnica Demo" },
+  { kind: "account", id: 25, label: null }];
+const job = { kind: "job", id: 31, label: "OBR-001" };
+
+it("names the client and the team of a new job", () => {
+  const view = describeEvent(event({
+    module: "jobs", action: "job.create", entity: "job", record: job,
+    related: [{ kind: "client", id: 41, label: null }, ...team],
+    details: { clientId: 41, supervisorId: 21, technicianIds: [24, 25], name: "Obra privada" },
+  }));
+  expect(view).toEqual({
+    operation: "Obra creada", variant: undefined, failure: undefined, record: { kind: "Obra", text: "OBR-001" },
+    details: [["Cliente", "N.º 41"], ["Supervisor", "Supervisor Demo"], ["Técnicos", "Técnica Demo, Cuenta 25"]],
+  });
+});
+
+it("says whether a job edit or assignment changed the client or supervisor", () => {
+  const update = (before: number, after: number) => describeEvent(event({
+    module: "jobs", action: "job.update", entity: "job", record: job,
+    related: [{ kind: "client", id: before, label: null }, { kind: "client", id: after, label: null }],
+    details: { clientIdBefore: before, clientIdAfter: after },
+  })).details;
+  expect(update(41, 41)).toEqual([["Cliente", "N.º 41 (sin cambio)"]]);
+  expect(update(41, 42)).toEqual([["Cliente", "de N.º 41 a N.º 42"]]);
+  const twin = { kind: "account", id: 22, label: "Supervisor Demo" };
+  expect(describeEvent(event({
+    module: "jobs", action: "job.assign", entity: "job", record: job, related: [...team, twin],
+    details: { supervisorIdBefore: 21, supervisorIdAfter: 22, addedTechnicianIds: [25], removedTechnicianIds: [24] },
+  })).details).toEqual([
+    ["Supervisor", "de Supervisor Demo a Supervisor Demo"], ["Técnicos agregados", "Cuenta 25"], ["Técnicos retirados", "Técnica Demo"],
+  ]);
+});
+
+it("describes job closures and labor rates without amounts", () => {
+  const close = describeEvent(event({
+    module: "costing", action: "job.close", entity: "job", record: job, details: { status: "finalizada", snapshotVersion: 1 },
+  }));
+  expect(close).toMatchObject({ operation: "Obra finalizada", record: { kind: "Obra", text: "OBR-001" }, details: [["Estado", "Finalizada"]] });
+  const rate = describeEvent(event({
+    module: "costing", action: "labor_rate.create", entity: "labor_rate", record: { kind: "labor_rate", id: 3, label: null },
+    details: { hourlyRate: 15000, reason: "Ajuste anual" },
+  }));
+  expect(rate).toMatchObject({
+    operation: "Tarifa de mano de obra registrada", record: { kind: "Tarifa de mano de obra", text: "N.º 3" }, details: [],
+  });
+  expect(JSON.stringify(rate)).not.toMatch(/15000|Ajuste/);
+});
+
+it("describes uploaded, attached and deleted files by type, size, job and reason", () => {
+  const file = (action: string, details: Record<string, unknown>, related = [job]) => describeEvent(event({
+    module: "files", action, entity: "file", record: { kind: "file", id: 57, label: null }, related, details,
+  }));
+  expect(file("file.upload", {
+    jobId: 31, sheetId: null, kind: "signature", slot: "signature", contentType: "image/png", byteSize: 1536, storageKey: "b5/x",
+  })).toMatchObject({
+    operation: "Archivo subido", record: { kind: "Archivo", text: "N.º 57" },
+    details: [["Tipo", "Firma"], ["Tamaño", "1,5 KB"], ["Obra", "OBR-001"]],
+  });
+  expect(file("file.upload", { jobId: null, sheetId: null, kind: "document", slot: "document", byteSize: 3 * 1024 * 1024 }, []).details)
+    .toEqual([["Tipo", "Documento PDF"], ["Tamaño", "3 MB"]]);
+  expect(file("file.attach", { jobId: 31, sheetId: 8, slot: "before" }).details)
+    .toEqual([["Tipo", "Foto antes"], ["Obra", "OBR-001"], ["Hoja de servicio", "N.º 8"]]);
+  expect(file("file.delete", { jobId: 31, sheetId: null, reason: "author" }).details)
+    .toEqual([["Obra", "OBR-001"], ["Motivo", "Eliminado por quien lo subió"]]);
+  expect(file("file.delete", { jobId: null, sheetId: null, reason: "orphan_expired" }, []).details)
+    .toEqual([["Motivo", "Vencido sin asociar a una obra (24 horas)"]]);
+});

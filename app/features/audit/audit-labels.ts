@@ -1,8 +1,9 @@
 import type { AuditActor, AuditEvent, AuditReference } from "./audit-api";
 
-export const moduleLabels = { inventory: "Inventario", clients: "Clientes" } as const;
+export const moduleLabels = { inventory: "Inventario", clients: "Clientes", jobs: "Obras", costing: "Costeo", files: "Archivos" } as const;
 export const entityLabels = {
   warehouse: "Bodega", movement: "Movimiento", reversal_request: "Solicitud de reversa", count: "Conteo", client: "Cliente",
+  job: "Obra", labor_rate: "Tarifa de mano de obra", file: "Archivo",
 } as const;
 export const actionLabels = {
   "warehouse.create": "Creación de bodega",
@@ -17,6 +18,14 @@ export const actionLabels = {
   "client.update": "Cliente actualizado",
   "client.contact.update": "Contacto de cliente actualizado",
   "client.delete": "Cliente eliminado",
+  "job.create": "Obra creada",
+  "job.update": "Obra actualizada",
+  "job.assign": "Asignación de obra actualizada",
+  "job.close": "Obra finalizada",
+  "labor_rate.create": "Tarifa de mano de obra registrada",
+  "file.upload": "Archivo subido",
+  "file.attach": "Archivo asociado a una obra",
+  "file.delete": "Archivo eliminado",
 } as const;
 export const movementTypeLabels = {
   ingreso_compra: "Ingreso por compra",
@@ -26,7 +35,11 @@ export const movementTypeLabels = {
   reversa: "Reversa",
   ajuste_conteo: "Ajuste por conteo",
 } as const;
-const referenceLabels = { ...entityLabels, job: "Obra", item: "Artículo" } as const;
+const referenceLabels = { ...entityLabels, item: "Artículo" } as const;
+const slotLabels = {
+  before: "Foto antes", during: "Foto durante", after: "Foto después", signature: "Firma", document: "Documento PDF",
+} as const;
+const fileDeleteReasons = { author: "Eliminado por quien lo subió", orphan_expired: "Vencido sin asociar a una obra (24 horas)" } as const;
 const clientFieldLabels = {
   rut: "RUT",
   legalName: "Razón social",
@@ -49,6 +62,9 @@ export function labelOf(labels: Readonly<Record<string, string>>, value: unknown
 }
 
 const positive = (value: unknown): value is number => typeof value === "number" && Number.isSafeInteger(value) && value > 0;
+const sizeFormat = new Intl.NumberFormat("es-CL", { maximumFractionDigits: 1 });
+const fileSize = (bytes: number) => bytes < 1024 * 1024
+  ? `${sizeFormat.format(bytes / 1024)} KB` : `${sizeFormat.format(bytes / (1024 * 1024))} MB`;
 
 // Callers always show the record type next to this text, so the fallback is just the number.
 export function referenceText(reference: AuditReference) {
@@ -90,6 +106,24 @@ export function describeEvent(event: AuditEvent): EventDescription {
   const place = () => {
     add("Bodega", reference("warehouse", data.warehouseId));
     add("Artículo", reference("item", data.itemId));
+  };
+  // Accounts read like actors: their display name, or "Cuenta N" when the name is unavailable.
+  const account = (id: unknown) => positive(id)
+    ? related.find(item => item.kind === "account" && item.id === id)?.label ?? `Cuenta ${id}`
+    : undefined;
+  const accounts = (ids: unknown) => Array.isArray(ids)
+    ? ids.map(account).filter(name => name !== undefined).join(", ")
+    : undefined;
+  // Compares IDs, not names, because two accounts can share a display name.
+  const transition = (before: unknown, after: unknown, name: (id: unknown) => string | undefined) => {
+    const from = name(before), to = name(after);
+    if (!from || !to) return undefined;
+    return before === after ? `${from} (sin cambio)` : `de ${from} a ${to}`;
+  };
+  const client = (id: unknown) => reference("client", id);
+  const fileContext = () => {
+    add("Obra", reference("job", data.jobId));
+    add("Hoja de servicio", positive(data.sheetId) ? `N.º ${data.sheetId}` : undefined);
   };
 
   switch (event.action) {
@@ -143,6 +177,35 @@ export function describeEvent(event: AuditEvent): EventDescription {
     }
     case "client.delete":
       add("Versión", versions);
+      break;
+    case "job.create":
+      add("Cliente", client(data.clientId));
+      add("Supervisor", account(data.supervisorId));
+      add("Técnicos", accounts(data.technicianIds));
+      break;
+    case "job.update":
+      add("Cliente", transition(data.clientIdBefore, data.clientIdAfter, client));
+      break;
+    case "job.assign":
+      add("Supervisor", transition(data.supervisorIdBefore, data.supervisorIdAfter, account));
+      add("Técnicos agregados", accounts(data.addedTechnicianIds));
+      add("Técnicos retirados", accounts(data.removedTechnicianIds));
+      break;
+    case "job.close":
+      if (data.status === "finalizada") add("Estado", "Finalizada");
+      break;
+    case "file.upload":
+      add("Tipo", labelOf(slotLabels, data.slot));
+      add("Tamaño", positive(data.byteSize) ? fileSize(data.byteSize) : undefined);
+      fileContext();
+      break;
+    case "file.attach":
+      add("Tipo", labelOf(slotLabels, data.slot));
+      fileContext();
+      break;
+    case "file.delete":
+      fileContext();
+      add("Motivo", labelOf(fileDeleteReasons, data.reason));
       break;
   }
 
