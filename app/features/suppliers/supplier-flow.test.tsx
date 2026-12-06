@@ -1,0 +1,163 @@
+import { act, render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { createMemoryRouter, Outlet, RouterProvider } from "react-router";
+import { afterEach, expect, it, vi } from "vitest";
+import { SessionBoundary } from "../auth/session-boundary";
+import SupplierRoute from "./supplier-route";
+import { supplierFixture as supplier, supplierWithoutBankFixture as readOnly } from "./supplier.fixtures";
+
+const session = (role: string) => ({ user: { id: 1, role, displayName: "Persona ficticia" },
+  idleExpiresAt: new Date(Date.now() + 1800000).toISOString(), expiresAt: new Date(Date.now() + 28800000).toISOString() });
+function open(path: string, role = "finance", withBoundary = false) {
+  const router = createMemoryRouter([{ path: "/", element: withBoundary ? <SessionBoundary /> : <Outlet context={session(role)} />,
+    children: [{ path: "suppliers/:supplierId?/:action?", Component: SupplierRoute }] }], { initialEntries: [path] });
+  render(<RouterProvider router={router} />); return router;
+}
+const body = (fetcher: ReturnType<typeof vi.fn>, method: string) => JSON.parse(fetcher.mock.calls.find(call => call[1]?.method === method)![1].body);
+afterEach(() => { vi.unstubAllGlobals(); });
+
+it("lets Finance create a supplier with a bank account and shows the saved ficha", async () => {
+  const user = userEvent.setup();
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json(supplier, { status: 201 })).mockResolvedValue(Response.json(supplier));
+  vi.stubGlobal("fetch", fetcher); const router = open("/suppliers/new");
+  await user.type(screen.getByRole("textbox", { name: "Código del proveedor" }), "prv-01");
+  await user.type(screen.getByRole("textbox", { name: "RUT" }), "66.666.666-6");
+  await user.type(screen.getByRole("textbox", { name: "Razón social" }), supplier.legalName);
+  await user.type(screen.getByRole("textbox", { name: "Giro comercial" }), supplier.businessLine);
+  await user.type(screen.getByRole("textbox", { name: "Plazo de pago (días)" }), "30");
+  await user.type(screen.getByRole("textbox", { name: "Nombre del contacto" }), supplier.contact.name);
+  await user.type(screen.getByRole("textbox", { name: "Correo electrónico" }), supplier.contact.email!);
+  await user.type(screen.getByRole("textbox", { name: "Teléfono" }), "+56 9 0000 0001");
+  await user.click(screen.getByRole("button", { name: "Agregar cuenta bancaria" }));
+  await user.type(screen.getByRole("textbox", { name: "Banco" }), "Banco Demo");
+  await user.click(screen.getByRole("button", { name: /Tipo de cuenta/ }));
+  await user.click(await screen.findByRole("option", { name: "Cuenta corriente" }));
+  await user.type(screen.getByRole("textbox", { name: "Número de cuenta" }), "demo-0000-0001");
+  await user.click(screen.getByRole("button", { name: "Guardar proveedor" }));
+  await screen.findByRole("heading", { name: "Ficha del proveedor" });
+  expect(router.state.location.pathname).toBe("/suppliers/21");
+  expect(body(fetcher, "POST")).toEqual({ supplierCode: "PRV-01", rut: "66666666-6", legalName: supplier.legalName, businessLine: supplier.businessLine,
+    contact: supplier.contact, paymentDays: 30, paymentTerms: null, bankAccount: supplier.bankAccount });
+  expect(await screen.findByText("DEMO-0000-0001")).toBeVisible(); expect(screen.getByText("Cuenta corriente")).toBeVisible();
+});
+it("keeps the draft and shows duplicate RUT and code errors beside their fields", async () => {
+  const fetcher = vi.fn().mockResolvedValue(Response.json({ code: "VALIDATION_FAILED", details: [
+    { field: "rut", code: "DUPLICATE" }, { field: "supplierCode", code: "DUPLICATE" }] }, { status: 400 }));
+  vi.stubGlobal("fetch", fetcher); open("/suppliers/new");
+  const fill: [string, string][] = [["Código del proveedor", "PRV-01"], ["RUT", "66666666-6"], ["Razón social", "Otro nombre"],
+    ["Giro comercial", "Giro"], ["Plazo de pago (días)", "0"], ["Nombre del contacto", "Contacto"], ["Teléfono", "+56900000001"]];
+  for (const [label, value] of fill) await userEvent.type(screen.getByRole("textbox", { name: label }), value);
+  await userEvent.click(screen.getByRole("button", { name: "Guardar proveedor" }));
+  const code = screen.getByRole("textbox", { name: "Código del proveedor" });
+  expect(await screen.findByText("Este código ya está asignado a otro proveedor.")).toBeVisible();
+  expect(screen.getByText(/Este RUT ya está registrado como proveedor/)).toBeVisible();
+  expect(code).toHaveValue("PRV-01"); expect(code).toHaveAttribute("aria-invalid", "true");
+  expect(screen.getByRole("textbox", { name: "Razón social" })).toHaveValue("Otro nombre");
+  expect(body(fetcher, "POST")).toMatchObject({ bankAccount: null, paymentDays: 0, contact: { email: null } });
+});
+it("validates before sending and focuses the first invalid field", async () => {
+  const fetcher = vi.fn().mockResolvedValue(Response.json(supplier)); vi.stubGlobal("fetch", fetcher); open("/suppliers/21/edit");
+  const days = await screen.findByRole("textbox", { name: "Plazo de pago (días)" });
+  await userEvent.clear(days); await userEvent.type(days, "400");
+  await userEvent.click(screen.getByRole("button", { name: "Guardar proveedor" }));
+  expect(days).toHaveFocus(); expect(screen.getByText("Ingresa un número entero de días entre 0 y 365.")).toBeVisible();
+  expect(screen.queryByRole("textbox", { name: "Código del proveedor" })).toBeNull(); expect(screen.getByText("PRV-01")).toBeVisible();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+});
+it("edits the same supplier, removes the account and returns to the updated ficha", async () => {
+  const saved = { ...supplier, bankAccount: null, paymentDays: 45, version: 2 };
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json(supplier)).mockImplementation(() => Promise.resolve(Response.json(saved)));
+  vi.stubGlobal("fetch", fetcher); const router = open("/suppliers/21/edit");
+  const days = await screen.findByRole("textbox", { name: "Plazo de pago (días)" });
+  await userEvent.clear(days); await userEvent.type(days, "45");
+  await userEvent.click(screen.getByRole("button", { name: "Quitar cuenta bancaria" }));
+  await userEvent.click(screen.getByRole("button", { name: "Guardar proveedor" }));
+  expect(await screen.findByText("Sin cuenta bancaria registrada.")).toBeVisible();
+  expect(router.state.location.pathname).toBe("/suppliers/21"); expect(screen.getByText("45 días")).toBeVisible();
+  expect(fetcher.mock.calls[1][0].href).toMatch(/\/api\/suppliers\/21$/);
+  expect(body(fetcher, "PATCH")).toMatchObject({ version: 1, paymentDays: 45, bankAccount: null });
+});
+it("blocks a second save after a version conflict and links to the current ficha", async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json(supplier)).mockResolvedValueOnce(Response.json({ code: "VERSION_CONFLICT" }, { status: 409 }));
+  vi.stubGlobal("fetch", fetcher); open("/suppliers/21/edit");
+  await userEvent.click(await screen.findByRole("button", { name: "Guardar proveedor" }));
+  expect(await screen.findByRole("link", { name: /Abrir versión actual/ })).toHaveAttribute("href", "/suppliers/21");
+  expect(screen.getByRole("button", { name: "Guardar proveedor" })).toBeDisabled(); expect(fetcher).toHaveBeenCalledTimes(2);
+});
+it("lets Management edit only the contact and never shows bank data", async () => {
+  const fetcher = vi.fn().mockImplementation(() => Promise.resolve(Response.json(readOnly)));
+  vi.stubGlobal("fetch", fetcher); const router = open("/suppliers/21", "management");
+  await screen.findByText(supplier.legalName);
+  expect(screen.queryByRole("heading", { name: "Datos bancarios" })).toBeNull();
+  expect(screen.queryByRole("button", { name: "Desactivar proveedor" })).toBeNull();
+  await userEvent.click(screen.getByRole("link", { name: "Editar contacto" }));
+  const phone = await screen.findByRole("textbox", { name: "Teléfono" });
+  expect(screen.queryByRole("textbox", { name: "RUT" })).toBeNull(); expect(screen.queryByText(/Datos bancarios/)).toBeNull();
+  await userEvent.clear(phone);
+  await userEvent.click(screen.getByRole("button", { name: "Guardar proveedor" }));
+  await screen.findByRole("heading", { name: "Ficha del proveedor" });
+  expect(body(fetcher, "PATCH")).toEqual({ version: 1, contact: { ...supplier.contact, phone: null } });
+  await act(() => router.navigate("/suppliers/new")); expect(screen.getByRole("alert")).toHaveTextContent(/no tiene permiso para crear/);
+});
+it("lets Warehouse read suppliers without editing or creating", async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ items: [{ ...readOnly, isActive: false }], total: 1, limit: 20, offset: 0 }))
+    .mockResolvedValue(Response.json(readOnly));
+  vi.stubGlobal("fetch", fetcher); const router = open("/suppliers", "warehouse");
+  const row = (await screen.findByRole("link", { name: supplier.legalName })).closest("tr")!;
+  expect(within(row).getByText("Inactivo")).toBeVisible(); expect(within(row).getByText("30 días")).toBeVisible();
+  expect(screen.queryByRole("link", { name: "Nuevo proveedor" })).toBeNull();
+  await userEvent.click(screen.getByRole("link", { name: supplier.legalName }));
+  await screen.findByText(supplier.contact.name);
+  expect(screen.queryByRole("link", { name: /Editar/ })).toBeNull(); expect(screen.queryByText("Datos bancarios")).toBeNull();
+  for (const path of ["/suppliers/new", "/suppliers/21/edit"]) {
+    await act(() => router.navigate(path)); expect(screen.getByRole("alert")).toHaveTextContent(/no tiene permiso/);
+  }
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+it.each(["supervisor", "technician", "reader"])("denies %s every supplier route before fetching", async role => {
+  const fetcher = vi.fn(); vi.stubGlobal("fetch", fetcher); const router = open("/suppliers", role);
+  for (const path of ["/suppliers", "/suppliers/new", "/suppliers/21", "/suppliers/21/edit"]) {
+    await act(() => router.navigate(path)); expect(screen.getByRole("alert")).toHaveTextContent(/no tiene permiso/);
+  }
+  expect(fetcher).not.toHaveBeenCalled();
+});
+it.each(["/suppliers/0", "/suppliers/021", "/suppliers/2147483648", "/suppliers/new/edit", "/suppliers/21/delete", "/suppliers?page=0", "/suppliers?page=1&page=2"])(
+  "rejects invalid path or pagination %s before transport", path => {
+    const fetcher = vi.fn(); vi.stubGlobal("fetch", fetcher); open(path);
+    expect(screen.getByRole("alert")).toHaveTextContent(/no es válida/); expect(fetcher).not.toHaveBeenCalled();
+  },
+);
+it("deactivates only after confirmation and can reactivate", async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json(supplier))
+    .mockResolvedValueOnce(Response.json({ ...supplier, isActive: false, version: 2 }))
+    .mockResolvedValueOnce(Response.json({ ...supplier, isActive: true, version: 3 }));
+  vi.stubGlobal("fetch", fetcher); open("/suppliers/21");
+  await userEvent.click(await screen.findByRole("button", { name: "Desactivar proveedor" }));
+  await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Cancelar" }));
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  await userEvent.click(screen.getByRole("button", { name: "Desactivar proveedor" }));
+  await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Sí, desactivar proveedor" }));
+  expect(await screen.findByText("Inactivo")).toBeVisible();
+  expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({ isActive: false, version: 1 });
+  await userEvent.click(screen.getByRole("button", { name: "Reactivar proveedor" }));
+  expect(await screen.findByText("Activo")).toBeVisible();
+  expect(JSON.parse(fetcher.mock.calls[2][1].body)).toEqual({ isActive: true, version: 2 });
+});
+it("keeps the ficha and asks to reread it when deactivation fails", async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json(supplier)).mockResolvedValueOnce(Response.json({ code: "VERSION_CONFLICT" }, { status: 409 }));
+  vi.stubGlobal("fetch", fetcher); open("/suppliers/21");
+  await userEvent.click(await screen.findByRole("button", { name: "Desactivar proveedor" }));
+  await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Sí, desactivar proveedor" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(/cambió mientras lo editabas/);
+  expect(screen.queryByRole("button", { name: "Desactivar proveedor" })).toBeNull();
+  expect(screen.getByRole("link", { name: "Consultar ficha actual" })).toHaveAttribute("href", "/suppliers/21");
+});
+it.each(["read", "save"])("clears protected supplier data after a %s request returns 401", async operation => {
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json(session("finance")));
+  if (operation === "save") fetcher.mockResolvedValueOnce(Response.json(supplier));
+  fetcher.mockResolvedValue(Response.json({ code: "SESSION_REQUIRED" }, { status: 401 })); vi.stubGlobal("fetch", fetcher);
+  open(operation === "save" ? "/suppliers/21/edit" : "/suppliers/21", "finance", true);
+  if (operation === "save") await userEvent.click(await screen.findByRole("button", { name: "Guardar proveedor" }));
+  expect(await screen.findByRole("heading", { name: "Iniciar sesión" })).toBeVisible();
+  expect(screen.queryByText("DEMO-0000-0001")).toBeNull(); expect(screen.queryByDisplayValue("DEMO-0000-0001")).toBeNull();
+});

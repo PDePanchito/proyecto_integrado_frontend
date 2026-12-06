@@ -30,7 +30,7 @@ after(async () => {
   }
 });
 
-for (const path of ["/", "/clients", "/clients/123", "/panel/inicio"]) {
+for (const path of ["/", "/clients", "/clients/123", "/suppliers", "/suppliers/123", "/panel/inicio"]) {
   test("renders direct navigation to " + path + " without exposing server configuration", async () => {
     const response = await fetch(origin + path);
     assert.equal(response.status, 200);
