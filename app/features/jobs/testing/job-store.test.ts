@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { CreateJobInput, ReplaceJobAssignmentsInput } from "../job";
+import type { AssignableAccountFilters, CreateJobInput, ReplaceJobAssignmentsInput } from "../job";
 import { decodeAgendaItem, decodeAssignablePage, decodeJobDetail, decodeRegisterPage } from "../job-decoders";
 import { accountIds as A, clientIds as C, createV1Seed, jobIds as J, OMEGA_D3_MOCK_ONLY_V1 } from "./job.fixtures";
 import { createJobMockStore, type JobMockStore, type MockActor, type StoreResult } from "./job-store";
@@ -828,6 +828,31 @@ describe("assignable accounts and agenda", () => {
     }
     const store = createJobMockStore(seed);
     expect(ids(store.listAssignableAccounts(management, { role: "technician", q: "50%_" }))).toEqual([tech2, tech]);
+  });
+
+  it("preserves Unicode code-point order with search and pagination", () => {
+    const seed = createV1Seed();
+    const names = ["𝒜 B", "Ana B", "Ñ", "alba", "Álvaro", "𝒜", "O", "Ana", "ｚ", "Zoe", "𝒜 A", "N"];
+    seed.accounts.push(...names.map((displayName, index) => ({
+      id: 2000 + index, username: `ordering-${index}.demo`, displayName, role: "technician" as const, isActive: true,
+    })));
+    const store = createJobMockStore(seed);
+    const filters = { role: "technician" } as const;
+    const list = (options: Omit<AssignableAccountFilters<"technician">, "role"> = {}) =>
+      value(store.listAssignableAccounts(management, { ...filters, ...options }));
+    const labels = (page: ReturnType<typeof list>) => page.items.map(item => item.displayName);
+
+    expect(labels(list())).toEqual([
+      "Ana", "Ana B", "N", "O", "Técnica de prueba", "Técnico Demo Dos", "Zoe", "alba", "Álvaro", "Ñ", "ｚ", "𝒜", "𝒜 A", "𝒜 B",
+    ]);
+    expect(labels(list({ limit: 2, offset: 10 }))).toEqual(["ｚ", "𝒜"]);
+
+    const filtered = list({ q: "A", limit: 2, offset: 1 });
+    expect(labels(filtered)).toEqual(["Ana B", "Técnica de prueba"]);
+    expect(filtered).toMatchObject({ total: 6, limit: 2, offset: 1 });
+    expect(list({ q: "alvaro" })).toEqual({ items: [], total: 0, limit: 20, offset: 0 });
+    expect(store.listAssignableAccounts(null, filters)).toEqual(error("SESSION_REQUIRED"));
+    expect(store.listAssignableAccounts(technician, filters)).toEqual(error("FORBIDDEN"));
   });
 
   it.each([

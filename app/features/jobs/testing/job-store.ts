@@ -53,6 +53,18 @@ function matchesText(q: string | undefined, ...values: string[]) {
   return q === undefined || values.some(value => value.toLowerCase().includes(q.trim().toLowerCase()));
 }
 
+// Compare Unicode code points to mirror production PostgreSQL's C.UTF-8 collation.
+function compareCodePoints(a: string, b: string) {
+  const sharedLength = Math.min(a.length, b.length);
+  for (let i = 0; i < sharedLength;) {
+    const left = a.codePointAt(i)!;
+    const right = b.codePointAt(i)!;
+    if (left !== right) return left - right;
+    i += left > 0xffff ? 2 : 1;
+  }
+  return a.length - b.length;
+}
+
 function jobOrder(a: StoredJob, b: StoredJob) {
   const bucket = Number(a.status === "finalizada") - Number(b.status === "finalizada");
   return bucket || a.startDate.localeCompare(b.startDate) || a.id - b.id;
@@ -297,9 +309,8 @@ export function createJobMockStore(seed = createV1Seed(), options?: { now?: () =
       const auth = authorize(actor, manage);
       if (!auth.ok) return auth;
       const { role, q } = filters;
-      // D3 specifies display name then ID, without prescribing database collation.
       const rows = [...accounts.values()].filter(account => account.isActive && account.role === role && matchesText(q, account.displayName))
-        .sort((a, b) => a.displayName.localeCompare(b.displayName, "es-CL") || a.id - b.id);
+        .sort((a, b) => compareCodePoints(a.displayName, b.displayName) || a.id - b.id);
       return ok(paginate(rows, filters, ({ id, displayName }) => ({ id, displayName, role })));
     },
 
@@ -313,7 +324,7 @@ export function createJobMockStore(seed = createV1Seed(), options?: { now?: () =
         if (!account?.isActive || !isAssignmentRole(account.role)) return invalid(range("query.accountId"));
       }
       // D3 Agenda uses the current account role for eligibility, not to filter its assignments.
-      // D3 Agenda documents a raw-query default. The typed store requires explicit status.
+      // The D3 agenda requires explicit status. Omitting it is a 400 at the HTTP layer.
       const rows = [...jobs.values()].filter(job => accountId === undefined
         ? inScope(job, auth.value)
         : job.assignments.some(row => current(row) && row.accountId === accountId))
