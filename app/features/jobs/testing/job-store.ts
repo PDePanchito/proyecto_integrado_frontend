@@ -184,6 +184,11 @@ export function createJobMockStore(seed = createV1Seed(), options?: { now?: () =
   return {
     marker: OMEGA_D3_MOCK_ONLY_V1,
 
+    // Transport and session: check the active account and operation before parsing service input.
+    authorizeOperation(actor: Actor, operation: "read" | "manage" | "agenda") {
+      return authorize(actor, { read, manage, agenda }[operation]);
+    },
+
     listJobs(actor: Actor, filters: JobFilters = {}): StoreResult<JobPage<BudgetPlaceholder<JobSummary>>> {
       const auth = authorize(actor, read);
       if (!auth.ok) return auth;
@@ -211,7 +216,7 @@ export function createJobMockStore(seed = createV1Seed(), options?: { now?: () =
       return ok(role === "finance" || role === "reader" ? basicDetail(job) : operationalDetail(job));
     },
 
-    createJob(actor: Actor, input: CreateJobInput, { key, fingerprint }: ReceiptInput): StoreResult<CreateResult> {
+    createJob(actor: Actor, input: CreateJobInput | (() => CreateJobInput), { key, fingerprint }: ReceiptInput): StoreResult<CreateResult> {
       const auth = authorize(actor, manage);
       if (!auth.ok) return auth;
       const receiptKey = `${auth.value.accountId}:${key.toLowerCase()}`;
@@ -221,8 +226,10 @@ export function createJobMockStore(seed = createV1Seed(), options?: { now?: () =
           ? ok({ body: structuredClone(receipt.body), replayed: true })
           : fail("IDEMPOTENCY_KEY_REUSED");
       }
-      const { name, location, clientId, startDate, endDate, supervisorId, technicianIds = [] } = input;
-      const jobCode = input.jobCode.trim();
+      // Concurrency and idempotency: a reused key conflicts even if the changed payload is invalid.
+      const data = typeof input === "function" ? input() : input;
+      const { name, location, clientId, startDate, endDate, supervisorId, technicianIds = [] } = data;
+      const jobCode = data.jobCode.trim();
       if (!activeClient(clientId)) return invalid(range("clientId"));
       if (endDate < startDate) return invalid(range("endDate"));
       const failure = teamFailure(supervisorId, technicianIds);
@@ -234,7 +241,7 @@ export function createJobMockStore(seed = createV1Seed(), options?: { now?: () =
       const createdAt = timestamp();
       const job: StoredJob = {
         id, jobCode, name: name.trim(), location: location.trim(), clientId, startDate, endDate,
-        description: description(input.description),
+        description: description(data.description),
         assignments: team(supervisorId, technicianIds, createdAt), status: "en_proceso", closedAt: null,
         hasOperationalReferences: false, createdAt, updatedAt: createdAt, version: 1,
       };

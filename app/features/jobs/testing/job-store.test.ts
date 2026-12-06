@@ -932,3 +932,39 @@ it("never aliases returned collections, details, history or receipts into store 
   expect(value(store.getJob(technician, clean.id))).toEqual(clean);
   expect(ids(store.listAssignableAccounts(management, { role: "technician" }))).toEqual([tech, tech2]);
 });
+
+describe("operation authorization before parsing", () => {
+  it("applies the operation-specific permission to an active session", () => {
+    const store = createJobMockStore();
+    expect(value(store.authorizeOperation(reader, "read"))).toEqual(reader);
+    expect(store.authorizeOperation(warehouse, "read")).toEqual(error("FORBIDDEN"));
+    expect(value(store.authorizeOperation(management, "manage"))).toEqual(management);
+    expect(store.authorizeOperation(supervisor, "manage")).toEqual(error("FORBIDDEN"));
+    expect(value(store.authorizeOperation(supervisor, "agenda"))).toEqual(supervisor);
+    expect(store.authorizeOperation(reader, "agenda")).toEqual(error("FORBIDDEN"));
+    expect(store.authorizeOperation(null, "read")).toEqual(error("SESSION_REQUIRED"));
+    store.fixtures.deactivateAccount(management.accountId);
+    expect(store.authorizeOperation(management, "manage")).toEqual(error("SESSION_REQUIRED"));
+  });
+});
+
+describe("lazy create receipts", () => {
+  it("evaluates lazy input only for an authorized create without a receipt", () => {
+    const store = fresh();
+    const invalidInput = () => { throw new Error("Invalid create payload"); };
+    expect(store.createJob(reader, invalidInput, receipt)).toEqual(error("FORBIDDEN"));
+    expect(() => store.createJob(management, invalidInput, receipt)).toThrow("Invalid create payload");
+
+    let evaluations = 0;
+    const saved = value(store.createJob(management, () => {
+      evaluations++;
+      return creation;
+    }, receipt));
+    expect(saved.replayed).toBe(false);
+    expect(saved.body).toEqual(value(store.getJob(management, saved.body.id)));
+    expect(evaluations).toBe(1);
+    expect(value(store.createJob(management, invalidInput, receipt))).toEqual({ ...saved, replayed: true });
+    expect(store.createJob(management, invalidInput, { ...receipt, fingerprint: "changed" }))
+      .toEqual(error("IDEMPOTENCY_KEY_REUSED"));
+  });
+});
