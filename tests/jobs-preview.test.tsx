@@ -260,9 +260,12 @@ describe("example account chooser", () => {
       "Técnico", "Técnico", "Solo lectura", "Solo lectura", "Técnico"];
     const { unmount } = render(<JobsPreview />);
     expect(screen.getByText("Las pantallas de obras llegarán en un cambio posterior.")).toBeVisible();
+    expect(select()).toHaveAccessibleName("Elige una cuenta de ejemplo");
     const options = within(select()).getAllByRole("option");
-    expect(options.map(option => option.textContent)).toEqual(["Sin cuenta seleccionada",
-      ...createV1Seed().accounts.map((account, i) => `${account.displayName} · ${labels[i]} · cuenta de ejemplo`)]);
+    const optionTexts = options.map(option => option.textContent);
+    expect(optionTexts).toEqual(["Sin cuenta seleccionada",
+      ...createV1Seed().accounts.map((account, i) => `${account.displayName} · ${labels[i]}`)]);
+    expect(optionTexts.join("\n")).not.toMatch(/cuenta de ejemplo/i);
     expect(options).toHaveLength(12);
     expect(clear()).toBeDisabled();
     const cookieWrite = vi.spyOn(document, "cookie", "set");
@@ -273,6 +276,16 @@ describe("example account chooser", () => {
     unmount();
     render(<JobsPreview />);
     expect(select()).toHaveValue("gerencia.demo");
+  });
+
+  it("constrains the chooser and card width and lets the selected status wrap", () => {
+    document.cookie = exampleAccountCookie("tecnico.inactivo.demo");
+    render(<JobsPreview />);
+    const chooser = select();
+    expect(screen.getByRole("main")).toHaveClass("w-full", "min-w-0", "max-w-xl", "grid-cols-1");
+    expect(chooser.closest("section")).toHaveClass("min-w-0", "max-w-full", "grid-cols-1");
+    expect(chooser).toHaveClass("w-full", "min-w-0", "max-w-full", "box-border", "min-h-11");
+    expect(screen.getByRole("status")).toHaveClass("wrap-anywhere");
   });
 
   it("refreshes a cookie changed by another tab on focus and visibility changes", () => {
