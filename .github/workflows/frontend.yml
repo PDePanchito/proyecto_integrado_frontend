@@ -22,4 +22,7 @@ jobs:
       - run: yarn lint
       - run: yarn test
       - run: yarn build
+        env:
+          OMEGA_JOBS_MOCK: "1"
+      - run: yarn check:jobs-bundle
       - run: yarn test:worker
