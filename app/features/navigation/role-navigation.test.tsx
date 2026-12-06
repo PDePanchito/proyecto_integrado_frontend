@@ -17,9 +17,9 @@ function openPreview(path: string) {
 }
 
 it.each([
-  ["management", ["Resumen", "Clientes", "Obras", "Correcciones", "Usuarios"]],
-  ["finance", ["Oficina", "Clientes", "Obras", "Cobros", "Usuarios"]],
-  ["warehouse", ["Inventario", "Movimientos", "Búsqueda por QR"]],
+  ["management", ["Resumen", "Clientes", "Proveedores", "Obras", "Correcciones", "Usuarios"]],
+  ["finance", ["Oficina", "Clientes", "Proveedores", "Obras", "Cobros", "Usuarios"]],
+  ["warehouse", ["Inventario", "Movimientos", "Búsqueda por QR", "Proveedores"]],
   ["supervisor", ["Mi equipo", "Obras", "Hojas de servicio"]],
   ["technician", ["Mi jornada", "Mis obras", "Hojas de servicio", "Registrar servicio"]],
   ["reader", ["Registros autorizados"]],
