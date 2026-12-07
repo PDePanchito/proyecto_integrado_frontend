@@ -378,7 +378,7 @@ describe("atomic creation", () => {
     [{ technicianIds: [inactive] }, "technicianIds.0"],
     [{ technicianIds: [sup2] }, "technicianIds.0"],
     [{ technicianIds: [tech, sup] }, "technicianIds.1"],
-    [{ technicianIds: [inactive, sup] }, "technicianIds.1"],
+    [{ technicianIds: [inactive, sup] }, "technicianIds.0"],
     [{ technicianIds: [tech, tech2, tech] }, "technicianIds.2", "DUPLICATE"],
     [{ endDate: "2026-11-22" }, "endDate"],
   ] as const)("rejects %j without persisting a job, team, or receipt", (...[patch, field, code]) => {
@@ -401,14 +401,11 @@ describe("atomic creation", () => {
     expect(ids(store.listJobs(management))).toEqual([second, closed]);
   });
 
-  it("does not assign an inactive supervisor and aggregates independent team failures", () => {
+  it("rejects an inactive supervisor before checking technician eligibility", () => {
     const store = fresh();
     store.fixtures.deactivateAccount(sup);
-    expect(store.createJob(management, { ...creation, technicianIds: [inactive] }, receipt)).toEqual({
-      ok: false, error: { code: "VALIDATION_FAILED", details: [
-        { field: "supervisorId", code: "OUT_OF_RANGE" }, { field: "technicianIds.0", code: "OUT_OF_RANGE" },
-      ] },
-    });
+    expect(store.createJob(management, { ...creation, technicianIds: [inactive] }, receipt))
+      .toEqual(validation("supervisorId"));
   });
 
   it("applies the 0/1/100/101 technician boundaries atomically to create and PUT", () => {
@@ -657,11 +654,8 @@ describe("metadata PATCH and assignment PUT", () => {
     expect(ids(store.listJobs(management, { technicianId: tech }))).toEqual([first, closed]);
     expect(value(store.getJob(management, first)).version).toBe(1);
     expect(store.replaceAssignments(management, first, replacement)).toEqual(validation("technicianIds.0"));
-    expect(store.replaceAssignments(management, second, { ...replacement, supervisorId: sup2 })).toEqual({
-      ok: false, error: { code: "VALIDATION_FAILED", details: [
-        { field: "supervisorId", code: "OUT_OF_RANGE" }, { field: "technicianIds.0", code: "OUT_OF_RANGE" },
-      ] },
-    });
+    expect(store.replaceAssignments(management, second, { ...replacement, supervisorId: sup2 }))
+      .toEqual(validation("supervisorId"));
     expect(value(store.updateJob(management, first, { version: 1, name: "Nombre de prueba" })).version).toBe(2);
     expect(value(store.replaceAssignments(management, first, { ...replacement, version: 2, technicianIds: [] })).technicians).toEqual([]);
   });
@@ -672,7 +666,7 @@ describe("metadata PATCH and assignment PUT", () => {
     [{ technicianIds: [74] }, "technicianIds.0"],
     [{ technicianIds: [sup2] }, "technicianIds.0"],
     [{ technicianIds: [tech, sup] }, "technicianIds.1"],
-    [{ technicianIds: [inactive, sup] }, "technicianIds.1"],
+    [{ technicianIds: [inactive, sup] }, "technicianIds.0"],
     [{ technicianIds: [tech, tech] }, "technicianIds.1", "DUPLICATE"],
   ] as const)("rejects invalid full replacement %j without affecting detail or history", (...[patch, field, code]) => {
     const store = createJobMockStore();
@@ -956,4 +950,19 @@ it("never aliases returned collections, details, history or receipts into store 
   expect(value(store.createJob(management, creation, receipt)).body).toEqual(clean);
   expect(value(store.getJob(technician, clean.id))).toEqual(clean);
   expect(ids(store.listAssignableAccounts(management, { role: "technician" }))).toEqual([tech, tech2]);
+});
+
+describe("operation authorization before parsing", () => {
+  it("applies the operation-specific permission to an active session", () => {
+    const store = createJobMockStore();
+    expect(value(store.authorizeOperation(reader, "read"))).toEqual(reader);
+    expect(store.authorizeOperation(warehouse, "read")).toEqual(error("FORBIDDEN"));
+    expect(value(store.authorizeOperation(management, "manage"))).toEqual(management);
+    expect(store.authorizeOperation(supervisor, "manage")).toEqual(error("FORBIDDEN"));
+    expect(value(store.authorizeOperation(supervisor, "agenda"))).toEqual(supervisor);
+    expect(store.authorizeOperation(reader, "agenda")).toEqual(error("FORBIDDEN"));
+    expect(store.authorizeOperation(null, "read")).toEqual(error("SESSION_REQUIRED"));
+    store.fixtures.deactivateAccount(management.accountId);
+    expect(store.authorizeOperation(management, "manage")).toEqual(error("SESSION_REQUIRED"));
+  });
 });
