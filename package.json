@@ -7,6 +7,8 @@
     "build": "react-router build",
     "dev": "react-router dev",
     "preview:components": "vite --config examples/components/vite.config.ts",
+    "preview:jobs": "node examples/jobs/serve.ts",
+    "check:jobs-bundle": "bash scripts/check-jobs-bundle.sh",
     "start": "vite preview",
     "lint": "eslint . --max-warnings=0",
     "typecheck": "react-router typegen && tsc",

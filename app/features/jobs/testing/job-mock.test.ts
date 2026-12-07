@@ -34,6 +34,7 @@ const put = { version: 1, supervisorId: a["supervisor2.demo"], technicianIds: []
 const writeHeaders = {
   Origin: origin, "X-Omega-Request": "1", "Content-Type": "application/json", "Idempotency-Key": key,
 };
+const mockMarker = "OMEGA_D3_MOCK_ONLY_V1";
 
 function setup(actor: MockActor | null = roles.management, options: Partial<JobsMockOptions> = {}) {
   const store = options.store ?? createJobMockStore();
@@ -55,6 +56,7 @@ async function read(response: Response, status: number) {
   expect(response.status).toBe(status);
   expect(response.headers.get("Content-Type")).toBe("application/json");
   expect(response.headers.get("Cache-Control")).toBe("no-store");
+  expect(response.headers.get("X-Omega-Mock")).toBe(mockMarker);
   expect(response.headers.has("Set-Cookie")).toBe(false);
   return response.json();
 }
@@ -868,9 +870,12 @@ describe("create receipts", () => {
     const body = await read(original, 201);
     const location = original.headers.get("Location");
     expect(location).toBe(`${jobs}/${body.id}`);
+    expect(Object.fromEntries(original.headers)).toEqual({
+      "cache-control": "no-store", "content-type": "application/json", location, "x-omega-mock": mockMarker,
+    });
 
     const replay = await send(jobs, "POST", create, { "Idempotency-Key": uuid.toUpperCase() });
-    expect(replay.headers.get("Location")).toBe(location);
+    expect(Object.fromEntries(replay.headers)).toEqual(Object.fromEntries(original.headers));
     expect(await read(replay, 201)).toEqual(body);
   });
 
@@ -973,6 +978,7 @@ describe("fault injection and abort", () => {
     expect(stalled.status).toBe(502);
     expect(stalled.headers.get("Cache-Control")).toBe("no-store");
     expect(stalled.headers.get("Content-Type")).toBe("application/json");
+    expect(stalled.headers.get("X-Omega-Mock")).toBe(mockMarker);
     expect(stalled.bodyUsed).toBe(false);
     await stalled.body!.cancel();
     expect(cancel).toHaveBeenCalledOnce();
@@ -1033,10 +1039,15 @@ describe("fault injection and abort", () => {
     await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce());
   });
 
-  it("preserves a response with no body", async () => {
-    const { handler } = setup(null, { intercept: () => new Response(null, { status: 204 }) });
+  it.each([204, 304])("marks a %s response without adding a body", async status => {
+    const { handler } = setup(null, { intercept: () => new Response(null, {
+      status, headers: { "X-Omega-Mock": "injected", ETag: '"example"' },
+    }) });
     const response = await createJobsMockFetch(handler)(jobs);
-    expect(response.status).toBe(204);
+    expect(response.status).toBe(status);
+    expect(Object.fromEntries(response.headers)).toEqual({
+      "cache-control": "no-store", "content-type": "application/json", etag: '"example"', "x-omega-mock": mockMarker,
+    });
     expect(response.body).toBeNull();
   });
 

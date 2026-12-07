@@ -66,8 +66,17 @@ function unwrap<T>(result: StoreResult<T>): T {
   throw new MockHttpError(statuses[result.error.code], result.error);
 }
 
+function responseHeaders(initial?: HeadersInit) {
+  const headers = new Headers(initial);
+  headers.set("Cache-Control", "no-store");
+  // Keep this literal in the handler so the production guard can detect a handler-only chunk.
+  headers.set("X-Omega-Mock", "OMEGA_D3_MOCK_ONLY_V1");
+  return headers;
+}
+
 function response(body: unknown, status = 200, location?: string) {
-  const headers = { "Cache-Control": "no-store", ...(location === undefined ? {} : { Location: location }) };
+  const headers = responseHeaders();
+  if (location !== undefined) headers.set("Location", location);
   return Response.json(body, { status, headers });
 }
 
@@ -204,8 +213,7 @@ export function createJobsMockHandler({ store, resolveActor, allowedOrigin, inte
       request.signal.throwIfAborted();
       if (fault) {
         // Mock-only: preserve the injected stream (including broken/proxy bodies) without reading it.
-        const headers = new Headers(fault.headers);
-        headers.set("Cache-Control", "no-store");
+        const headers = responseHeaders(fault.headers);
         headers.set("Content-Type", "application/json");
         headers.delete("Set-Cookie");
         return new Response(fault.body, { headers, status: fault.status, statusText: fault.statusText });

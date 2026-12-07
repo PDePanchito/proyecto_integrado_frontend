@@ -22,4 +22,8 @@ jobs:
       - run: yarn lint
       - run: yarn test
       - run: yarn build
+        env:
+          # Build with the preview flag on to prove the mock still stays out of production bundles.
+          OMEGA_JOBS_MOCK: "1"
+      - run: yarn check:jobs-bundle
       - run: yarn test:worker
