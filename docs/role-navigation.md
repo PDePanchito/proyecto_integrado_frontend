@@ -4,6 +4,21 @@ Run `yarn dev`, open the local app and select an example profile. Each profile o
 
 The development route is `/vista-previa/:role/:section?`. Its loader checks both the profile and the section. Production builds expose the public landing page. The profile chooser and preview route are development tools and do not create a session or access business records.
 
+## Jobs and agenda (D3)
+
+PR 3a adds protected placeholders for the register (`/jobs`), detail (`/jobs/:jobId`) and agenda (`/agenda`). The job route only accepts ASCII digits as an ID and rejects action segments. The server remains the authority for permissions.
+
+| Role | Register | Detail | Agenda |
+| --- | --- | --- | --- |
+| Management | Obras | Obra | Agenda |
+| Finance | Obras | Obra | No access |
+| Supervisor | Obras | Obra | Agenda |
+| Technician | Mis obras | Obra | Mi jornada |
+| Reader | Registro de obras | Obra | No access |
+| Warehouse | No access | No access | No access |
+
+PR 3a leaves all menu entries and landing destinations unchanged. In 3b, «Obras», «Mis obras» and «Registro de obras» will link to `/jobs?status=en_proceso`, and `/panel/jobs` and `/panel/assigned` will redirect there for roles with those sections. In 3d, «Agenda» and «Mi jornada» will link to `/agenda`. The technician landing stays at `/panel/day`, which will redirect technicians to `/agenda`.
+
 ## Adding a screen
 
 1. Put the screen beside its feature and register its real route in `app/routes.ts`.

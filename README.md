@@ -36,6 +36,10 @@ yarn install --frozen-lockfile
 yarn dev
 ```
 
+### Run the local jobs mock preview
+
+Run `yarn preview:jobs` and open the URL Vite prints. The launcher enables the mock for this process only and works on Windows, macOS, and Linux. Use `yarn preview:jobs --port 5174 --strictPort` to pick a port without falling back to another one. The default host is `127.0.0.1`, and `--host` accepts only `127.0.0.1`, `localhost`, or `::1`.
+
 ### Build for production
 
 ```bash

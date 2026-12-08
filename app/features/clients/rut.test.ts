@@ -1,5 +1,23 @@
 import { expect, it } from "vitest";
-import { normalizeRut, rutError } from "./rut";
+import { normalizeRut, normalizeRutSearch, rutError } from "./rut";
+
+it.each([
+  ["66.666.666-6", "66666666-6"],
+  ["6.666.666-K", "6666666-K"],
+  ["6.666.666-k", "6666666-k"],
+  ["12.345.678-9", "12345678-9"],
+])("normalizes dotted RUT search %s", (value, expected) => {
+  expect(normalizeRutSearch(value)).toBe(expected);
+});
+
+it.each([
+  "", " ", " 66.666.666-6 ", "66666666-6", "66 666 666-6", "Frío S.A.", "Empresa 1.000 Ltda",
+  "12.345.678", "1.234.567", "1.000", "1.234", "123.456", "66.666.666-", "66 .666.666-6",
+  "66.666.666-6 ", "66.666.666-66",
+  "1.5", "12.34", "66.66.666-6", "66..666", "66.666.", "123.456.789-0", "66.666.666-X", "66.\t666.666-6",
+])("leaves nonmatching or untrimmed RUT search %j unchanged", value => {
+  expect(normalizeRutSearch(value)).toBe(value);
+});
 
 it.each([
   ["77.777.777-7", "77777777-7"], ["12345678-5", "12345678-5"], ["12 345 678-5", "12345678-5"],
