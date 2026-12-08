@@ -4,6 +4,8 @@ export default [
   index("routes/_index.tsx"),
   route("clients/:clientId?/:action?", "features/clients/client-route.tsx"),
   route("suppliers/:supplierId?/:action?", "features/suppliers/supplier-route.tsx"),
+  route("jobs/:jobId?/:action?", "features/jobs/job-route.tsx"),
+  route("agenda", "features/jobs/agenda-route.tsx"),
   route("panel/:section", "features/navigation/protected-route.tsx"),
   ...(process.env.NODE_ENV === "development" && process.env.OMEGA_LOGIN_ENABLED !== "true"
     ? [route("vista-previa/:role/:section?", "features/navigation/preview-route.tsx")]

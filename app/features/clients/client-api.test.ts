@@ -380,11 +380,13 @@ it.each([0, 1.5, 107374184])("rejects invalid selector page %s before fetch", as
 it.each([
   { name: "blank", q: "   ", message: "Ingresa un texto de búsqueda." },
   { name: "control character", q: "a\u0000b", message: "Revisa el formato del texto de búsqueda." },
+  { name: "control character within a dotted RUT", q: "66.\t666.666-6", message: "Revisa el formato del texto de búsqueda." },
   ...[
     ["101 ASCII units", "a".repeat(101)],
     ["101 units with a surrogate pair", "a".repeat(99) + "🔧"],
     ["100 emojis", "🔧".repeat(100)],
     ["101 units with a lone high surrogate", "a".repeat(100) + "\ud83d"],
+    ["101 units in a spaced dotted RUT", "66." + " ".repeat(89) + "666.666-6"],
   ].map(([name, q]) => ({ name, q, message: "Usa un texto de búsqueda de hasta 100 caracteres." })),
 ])("rejects selector search with $name before fetch", async ({ q, message }) => {
   const fetcher = vi.fn();
@@ -397,6 +399,11 @@ it.each([
 
 it.each([
   { name: "one character", q: "a", sent: "a" },
+  { name: "a dotted RUT", q: "66.666.666-6", sent: "66666666-6" },
+  { name: "a dotted RUT with trailing space", q: "66.666.666-6 ", sent: "66666666-6" },
+  { name: "a dotted legal name", q: "Frío S.A.", sent: "Frío S.A." },
+  { name: "a legal name with a dotted number", q: "Empresa 1.000", sent: "Empresa 1.000" },
+  { name: "a bare dotted number", q: "1.000", sent: "1.000" },
   { name: "100 ASCII units", q: "a".repeat(100), sent: "a".repeat(100) },
   { name: "50 emojis", q: "🔧".repeat(50), sent: "🔧".repeat(50) },
   { name: "100 units with a lone high surrogate", q: "a".repeat(99) + "\ud83d", sent: "a".repeat(99) + "\ufffd" },

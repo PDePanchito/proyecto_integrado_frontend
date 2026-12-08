@@ -30,7 +30,8 @@ after(async () => {
   }
 });
 
-for (const path of ["/", "/clients", "/clients/123", "/suppliers", "/suppliers/123", "/panel/inicio"]) {
+const sessionCheckPaths = ["/jobs", "/jobs/2", "/agenda"];
+for (const path of ["/", "/clients", "/clients/123", "/suppliers", "/suppliers/123", "/panel/inicio", ...sessionCheckPaths]) {
   test("renders direct navigation to " + path + " without exposing server configuration", async () => {
     const response = await fetch(origin + path);
     assert.equal(response.status, 200);
@@ -38,9 +39,22 @@ for (const path of ["/", "/clients", "/clients/123", "/suppliers", "/suppliers/1
     assert.equal(response.headers.get("cache-control"), "private, no-store");
     const html = await response.text();
     assert.match(html, /lang="es-CL"/);
+    if (sessionCheckPaths.includes(path)) assert.match(html, /Cargando…/);
     assert.doesNotMatch(html, /fyag-omega-backend|OMEGA_API_ORIGIN|SESSION_SIGNING_KEY/);
   });
 }
+test("returns an uncached HTML 404 for invalid job URLs", async () => {
+  for (const path of ["/jobs/0", "/jobs/007", "/jobs/2147483648", "/jobs/99999999999999999999", "/jobs/new",
+    "/jobs/007/edit", "/jobs/1/edit", "/jobs/2/edit", "/jobs/2147483647/edit", "/jobs/2/otra"]) {
+    const response = await fetch(origin + path);
+    assert.equal(response.status, 404, path);
+    assert.match(response.headers.get("content-type"), /text\/html/);
+    assert.equal(response.headers.get("cache-control"), "private, no-store");
+    const html = await response.text();
+    assert.match(html, /Página no encontrada/);
+    assert.doesNotMatch(html, /fyag-omega-backend|OMEGA_API_ORIGIN|SESSION_SIGNING_KEY/);
+  }
+});
 test("does not publish prototype routes in the production build", async () => {
   assert.equal((await fetch(origin + "/vista-previa/finance")).status, 404);
 });

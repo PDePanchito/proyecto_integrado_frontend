@@ -3,7 +3,7 @@ import { AppError, isTimeoutError } from "../../lib/http/errors";
 import { checkNameOrder, decodePageProjection, isStoredText, isUtcTimestamp, utcInstant } from "../../lib/http/response-data";
 import { translateSessionError } from "../auth/session-errors";
 import { clientInput, maxInteger, pageSize, type Client, type ClientInput, type ClientPage } from "./client";
-import { normalizeRut } from "./rut";
+import { normalizeRut, normalizeRutSearch } from "./rut";
 
 const object = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const integer = (value: unknown, min = 1): value is number => Number.isInteger(value) && Number(value) >= min && Number(value) <= maxInteger;
@@ -219,7 +219,7 @@ export async function listClientsForSelector(page: number, signal: AbortSignal, 
 
   function load(search?: string) {
     const params = new URLSearchParams({ limit: String(pageSize), offset: String(offset) });
-    if (search !== undefined) params.set("q", search);
+    if (search !== undefined) params.set("q", normalizeRutSearch(search));
     const send = createHttpClient({
       baseUrl: new URL("/api/", window.location.origin).href,
       translateError: (body, status) => translateSelector(body, status, search !== undefined),

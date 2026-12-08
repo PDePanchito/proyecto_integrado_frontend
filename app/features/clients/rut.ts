@@ -1,5 +1,13 @@
 export const withoutControls = (value: string) => [...value].every(character => character.charCodeAt(0) >= 32 && character.charCodeAt(0) !== 127);
 
+// Legal names can contain dotted numbers, but rarely contain a complete RUT with a verifier.
+// Only strip dots from complete RUTs so other searches still match names literally.
+export function normalizeRutSearch(trimmedSearch: string): string {
+  return /^\d{1,2}\.\d{3}\.\d{3}-[\dkK]$/.test(trimmedSearch)
+    ? trimmedSearch.replace(/\./g, "")
+    : trimmedSearch;
+}
+
 // Match the delivered API: require the hyphen, reject leading zeroes and validate the supplied DV.
 export function normalizeRut(input: string): string | null {
   if (!withoutControls(input) || input.trim().length > 32) return null;

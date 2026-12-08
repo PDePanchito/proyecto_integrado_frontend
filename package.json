@@ -7,6 +7,8 @@
     "build": "react-router build",
     "dev": "react-router dev",
     "preview:components": "vite --config examples/components/vite.config.ts",
+    "preview:jobs": "node examples/jobs/serve.ts",
+    "check:jobs-bundle": "bash scripts/check-jobs-bundle.sh",
     "start": "vite preview",
     "lint": "eslint . --max-warnings=0",
     "typecheck": "react-router typegen && tsc",
@@ -49,6 +51,7 @@
     "@types/react-dom": "19.3.0",
     "@typescript-eslint/eslint-plugin": "8.31.1",
     "@typescript-eslint/parser": "8.31.1",
+    "content-type": "2.1.0",
     "eslint": "9.25.1",
     "eslint-import-resolver-typescript": "4.4.5",
     "eslint-plugin-import": "2.32.0",
@@ -62,7 +65,8 @@
     "typescript": "5.6.3",
     "vite": "8.3.1",
     "vitest": "5.1.0",
-    "wrangler": "4.169.0"
+    "wrangler": "4.169.0",
+    "zod": "4.6.7"
   },
   "engines": {
     "node": "^26.13.1"
