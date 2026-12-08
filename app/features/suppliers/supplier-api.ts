@@ -47,7 +47,7 @@ const fieldMessages: Record<string, Record<string, string>> = {
   "bankAccount.accountType": { INVALID_FORMAT: supplierMessages.accountType },
   "bankAccount.accountNumber": { INVALID_FORMAT: supplierMessages.accountNumber },
 };
-function translate(body: unknown, status: number) {
+function translate(body: unknown, status: number, editing = false) {
   const session = translateSessionError(body, status);
   if (session) return session;
   if (!object(body)) return;
@@ -60,12 +60,13 @@ function translate(body: unknown, status: number) {
           !/^(supplierCode|rut|legalName|businessLine|paymentDays|paymentTerms|isActive|version|body|contact(\.(name|email|phone))?|bankAccount(\.(bank|accountType|accountNumber))?)$/.test(detail.field)) continue;
       const field = detail.field === "contact" ? "contact.email" : detail.field === "bankAccount" ? "bankAccount.bank" : detail.field;
       fields[field] = detail.field === "contact" && detail.code === "REQUIRED" ? "Ingresa un correo electrónico o un teléfono de contacto."
+        : editing && field === "rut" && detail.code === "DUPLICATE" ? "Este RUT pertenece a otro registro. Revisa el RUT antes de guardar."
         : fieldMessages[field]?.[detail.code] ?? (Object.hasOwn(messages, detail.code) ? messages[detail.code] : "Revisa este campo. El servidor rechazó su valor.");
     }
     return new SupplierFailure(body.code, status, "No pudimos guardar el proveedor. Revisa los campos indicados y vuelve a intentarlo.", fields);
   }
 }
-function request() { return createHttpClient({ baseUrl: new URL("/api/", window.location.origin).href, translateError: translate }); }
+function request(editing = false) { return createHttpClient({ baseUrl: new URL("/api/", window.location.origin).href, translateError: (body, status) => translate(body, status, editing) }); }
 const options = { credentials: "same-origin", cache: "no-store" } as const;
 const headers = { "Content-Type": "application/json", "X-Omega-Request": "1" };
 async function authenticated<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -98,14 +99,14 @@ function payload(value: SupplierInput, current: Supplier | undefined, mode: Supp
 }
 export function saveSupplier(value: SupplierInput, current: Supplier | undefined, mode: SupplierFormMode, signal: AbortSignal) {
   const body = payload(value, current, mode);
-  return authenticated(request()(current ? "suppliers/" + current.id : "suppliers", {
+  return authenticated(request(Boolean(current))(current ? "suppliers/" + current.id : "suppliers", {
     ...options, signal, headers, action: "guardar el proveedor", method: current ? "PATCH" : "POST",
     body: JSON.stringify(current ? { ...body, version: current.version } : body),
     decode: (response, status) => { if (status !== (current ? 200 : 201)) throw new Error("Invalid save status"); return decodeSupplier(response); },
   }), signal);
 }
 export function setSupplierActive(supplier: Supplier, isActive: boolean, signal: AbortSignal) {
-  return authenticated(request()("suppliers/" + supplier.id, {
+  return authenticated(request(true)("suppliers/" + supplier.id, {
     ...options, signal, headers, method: "PATCH", action: isActive ? "reactivar el proveedor" : "desactivar el proveedor",
     body: JSON.stringify({ isActive, version: supplier.version }),
     decode: (response, status) => { if (status !== 200) throw new Error("Invalid save status"); return decodeSupplier(response); },

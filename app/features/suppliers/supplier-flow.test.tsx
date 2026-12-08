@@ -55,6 +55,15 @@ it("keeps the draft and shows duplicate RUT and code errors beside their fields"
   expect(screen.getByRole("textbox", { name: "Razón social" })).toHaveValue("Otro nombre");
   expect(body(fetcher, "POST")).toMatchObject({ bankAccount: null, paymentDays: 0, contact: { email: null } });
 });
+it("shows the neutral duplicate RUT message when editing an existing supplier", async () => {
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json(supplier))
+    .mockResolvedValue(Response.json({ code: "VALIDATION_FAILED", details: [{ field: "rut", code: "DUPLICATE" }] }, { status: 400 }));
+  vi.stubGlobal("fetch", fetcher); open("/suppliers/21/edit");
+  await userEvent.click(await screen.findByRole("button", { name: "Guardar proveedor" }));
+  expect(await screen.findByText("Este RUT pertenece a otro registro. Revisa el RUT antes de guardar.")).toBeVisible();
+  expect(screen.queryByText(/ya está registrado como proveedor/)).toBeNull();
+  expect(fetcher.mock.calls[1][1].method).toBe("PATCH");
+});
 it("validates before sending and focuses the first invalid field", async () => {
   const fetcher = vi.fn().mockResolvedValue(Response.json(supplier)); vi.stubGlobal("fetch", fetcher); open("/suppliers/21/edit");
   const days = await screen.findByRole("textbox", { name: "Plazo de pago (días)" });

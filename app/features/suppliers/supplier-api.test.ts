@@ -101,6 +101,15 @@ it("maps duplicate, format and range details to the supplier fields", async () =
   });
   expect(supplierError(failure)).toMatch(/No pudimos guardar el proveedor/);
 });
+it("uses a neutral duplicate RUT message when editing a supplier", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ code: "VALIDATION_FAILED", details: [
+    { field: "rut", code: "DUPLICATE" }, { field: "supplierCode", code: "DUPLICATE" },
+  ] }, { status: 400 })));
+  const failure = await saveSupplier(input(), supplier, "edit", signal()).catch(error => error);
+  expect(failure).toBeInstanceOf(SupplierFailure);
+  expect(failure.fields.rut).toBe("Este RUT pertenece a otro registro. Revisa el RUT antes de guardar.");
+  expect(failure.fields.supplierCode).toBe("Este código ya está asignado a otro proveedor.");
+});
 it.each([
   [409, { code: "VERSION_CONFLICT" }, /cambió mientras lo editabas/], [404, { code: "NOT_FOUND" }, /no está disponible/],
   [500, { code: "INTERNAL_ERROR" }, /servidor no pudo/], [403, { code: "FORBIDDEN" }, /no tiene permiso/],
