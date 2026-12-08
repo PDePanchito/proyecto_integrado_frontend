@@ -13,7 +13,7 @@ import {
 } from "react-router";
 import { I18nProvider } from "react-aria-components";
 
-import { DefaultLayout } from "components/default-layout";
+import { DefaultLayout } from "../components/default-layout";
 
 import { SessionBoundary } from "./features/auth/session-boundary";
 import { loginMode, runtimeSettingsContext } from "./features/auth/session.server";
@@ -23,7 +23,7 @@ export const headers = () => ({ "Cache-Control": "private, no-store" });
 
 export function loader({ request, context }: LoaderFunctionArgs) {
   const mode = loginMode(context.get(runtimeSettingsContext));
-  if (mode === "disabled" && /^\/(panel|clients)(\/|$)/.test(new URL(request.url).pathname)) {
+  if (mode === "disabled" && /^\/(panel|clients|jobs|agenda)(\/|$)/.test(new URL(request.url).pathname)) {
     throw new Response(null, { status: 404, headers: headers() });
   }
   return data(mode, { headers: headers() });
@@ -64,7 +64,7 @@ export default function App() {
 
 export function ErrorBoundary() {
   const error = useRouteError();
-  const missing = isRouteErrorResponse(error) && error.status === 404;
+  const missing = (isRouteErrorResponse(error) || error instanceof Response) && error.status === 404;
   const title = missing ? "Página no encontrada" : "No se pudo cargar la página";
   return (
     <DefaultLayout>

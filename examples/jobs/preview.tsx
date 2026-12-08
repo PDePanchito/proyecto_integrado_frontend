@@ -36,7 +36,7 @@ export function JobsPreview() {
           <h1 className="text-3xl font-semibold">Vista previa de obras</h1>
           <p className="mt-2 text-muted">Las pantallas de obras llegarán en un cambio posterior.</p>
         </header>
-        <section className="grid min-w-0 max-w-full grid-cols-1 gap-3 rounded-2xl bg-surface p-4 shadow-surface">
+        <section className="grid w-full min-w-0 max-w-full grid-cols-1 gap-3 rounded-2xl bg-surface px-2 py-4 shadow-surface sm:p-4">
           <label htmlFor="example-account" className="font-semibold">Elige una cuenta de ejemplo</label>
           <select ref={chooser} id="example-account" className="box-border min-h-11 w-full min-w-0 max-w-full rounded-lg border border-(--field-border) bg-surface px-2"
             value={alias} onChange={event => choose(event.target.value)}>
@@ -49,7 +49,8 @@ export function JobsPreview() {
             ? <p role="status" className="wrap-anywhere">Cuenta de ejemplo seleccionada: {account.displayName} · {profiles[account.role].label}
               {!account.isActive && " (inactiva: el servidor responderá sin sesión)"}</p>
             : <CollectionFeedback state="empty" title="Sin cuenta activa" message="Elige una cuenta para simular su sesión." />}
-          <Button variant="secondary" isDisabled={!account} onPress={() => {
+          <Button className="box-border h-auto min-h-11 w-full min-w-0 max-w-full whitespace-normal wrap-anywhere px-2 py-2 text-center sm:w-fit"
+            variant="secondary" isDisabled={!account} onPress={() => {
             chooser.current?.focus();
             choose("");
           }}>Quitar selección</Button>
