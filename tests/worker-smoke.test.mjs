@@ -43,8 +43,9 @@ for (const path of ["/", "/clients", "/clients/123", "/panel/inicio", ...session
     assert.doesNotMatch(html, /fyag-omega-backend|OMEGA_API_ORIGIN|SESSION_SIGNING_KEY/);
   });
 }
-test("returns an uncached HTML 404 for unknown job URLs", async () => {
-  for (const path of ["/jobs/new", "/jobs/2/edit", "/jobs/2/otra"]) {
+test("returns an uncached HTML 404 for invalid job URLs", async () => {
+  for (const path of ["/jobs/0", "/jobs/007", "/jobs/2147483648", "/jobs/99999999999999999999", "/jobs/new",
+    "/jobs/007/edit", "/jobs/1/edit", "/jobs/2/edit", "/jobs/2147483647/edit", "/jobs/2/otra"]) {
     const response = await fetch(origin + path);
     assert.equal(response.status, 404, path);
     assert.match(response.headers.get("content-type"), /text\/html/);

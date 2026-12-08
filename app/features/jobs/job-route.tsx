@@ -2,9 +2,10 @@ import { useLocation, useOutletContext, useParams, type LoaderFunctionArgs } fro
 import type { SessionView } from "../auth/session";
 import { WorkspaceLayout } from "../navigation/workspace-layout";
 import { canReadJobs, jobsTitle } from "./job-access";
+import { parseJobId } from "./job-query";
 
 export function loader({ params: { jobId, action } }: LoaderFunctionArgs) {
-  if (action !== undefined || (jobId !== undefined && !/^[0-9]+$/.test(jobId))) {
+  if (action !== undefined || (jobId !== undefined && parseJobId(jobId) === undefined)) {
     throw new Response(null, { status: 404, headers: { "Cache-Control": "private, no-store" } });
   }
   return null;

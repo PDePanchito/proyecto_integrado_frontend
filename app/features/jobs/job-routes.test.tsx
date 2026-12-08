@@ -99,7 +99,15 @@ it.each(roles.flatMap(({ role, profile, register, agenda, menu }) => [
   expect(fetcher).not.toHaveBeenCalled();
 });
 
-it.each(["/jobs/new", "/jobs/abc", "/jobs/2/edit", "/jobs/2/otra", "/jobs/007/edit", "/jobs/２", "/jobs/2%0A"])(
+const invalidIds = [
+  "0", "00", "007", "01", "2147483648", "9999999999", "99999999999999999999",
+  "-1", "+1", "%201", "1%20", "1.0", "1e3", "0x1", "２", "%0A", "2%0A", "abc", "new",
+];
+
+it.each([
+  ...invalidIds.flatMap(id => [`/jobs/${id}`, `/jobs/${id}/edit`]),
+  "/jobs/1/edit", "/jobs/2/edit", "/jobs/2147483647/edit", "/jobs/2/otra",
+])(
   "returns a root 404 for %s", async path => {
     const { router } = open(path, sessionFor("management"));
     expect(await screen.findByRole("heading", { name: "Página no encontrada" })).toBeVisible();
@@ -108,7 +116,7 @@ it.each(["/jobs/new", "/jobs/abc", "/jobs/2/edit", "/jobs/2/otra", "/jobs/007/ed
   },
 );
 
-it.each(["/jobs", "/jobs/2", "/jobs/007", "/jobs/0", "/jobs/2147483648"])("accepts %s in the job loader", async path => {
+it.each(["/jobs", "/jobs/1", "/jobs/2", "/jobs/31", "/jobs/999999999", "/jobs/2147483647"])("accepts %s in the job loader", async path => {
   const { router } = open(path, sessionFor("management"));
   expect(await screen.findByRole("heading", { name: path === "/jobs" ? "Obras" : "Obra" })).toBeVisible();
   expect(router.state.errors).toBeNull();
@@ -128,13 +136,13 @@ it("moves focus on route changes and uses the root 404 after client navigation",
   const heading = screen.getByRole("heading", { name: "Obra" });
   expect(heading).toHaveFocus();
   screen.getByRole("link", { name: "Mi jornada" }).focus();
-  await act(() => router.navigate("/jobs/007"));
+  await act(() => router.navigate("/jobs/31"));
   expect(heading).toHaveFocus();
   await act(() => router.navigate("/agenda"));
   expect(screen.getByRole("heading", { name: "Mi jornada" })).toHaveFocus();
   await act(() => router.navigate("/jobs"));
   expect(screen.getByRole("heading", { name: "Mis obras" })).toHaveFocus();
-  await act(() => router.navigate("/jobs/new"));
+  await act(() => router.navigate("/jobs/007"));
   expect(screen.getByRole("heading", { name: "Página no encontrada" })).toBeVisible();
   expect(router.state.errors?.root).toMatchObject({ status: 404 });
 });
