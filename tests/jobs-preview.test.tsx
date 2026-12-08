@@ -350,8 +350,11 @@ describe("example account chooser", () => {
     render(<JobsPreview />);
     const chooser = select();
     expect(screen.getByRole("main")).toHaveClass("w-full", "min-w-0", "max-w-xl", "grid-cols-1");
-    expect(chooser.closest("section")).toHaveClass("min-w-0", "max-w-full", "grid-cols-1");
+    expect(chooser.closest("section")).toHaveClass("grid", "w-full", "min-w-0", "max-w-full", "grid-cols-1", "gap-3",
+      "rounded-2xl", "bg-surface", "px-2", "py-4", "shadow-surface", "sm:p-4");
     expect(chooser).toHaveClass("w-full", "min-w-0", "max-w-full", "box-border", "min-h-11");
+    expect(clear()).toHaveClass("box-border", "h-auto", "min-h-11", "w-full", "min-w-0", "max-w-full", "whitespace-normal",
+      "wrap-anywhere", "px-2", "py-2", "text-center", "sm:w-fit");
     expect(screen.getByRole("status")).toHaveClass("wrap-anywhere");
   });
 
