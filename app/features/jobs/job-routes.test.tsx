@@ -16,6 +16,7 @@ const roles = [
     ["summary", "Resumen", "/panel/summary"], ["clients", "Clientes", "/clients"],
     ["suppliers", "Proveedores", "/suppliers"], ["jobs", "Obras", "/panel/jobs"],
     ["corrections", "Correcciones", "/panel/corrections"], ["users", "Usuarios", "/panel/users"],
+    ["audit", "Auditoría", "/panel/audit"],
   ] },
   { role: "finance", profile: "Administración y finanzas", register: "Obras", agenda: undefined, menu: [
     ["office", "Oficina", "/panel/office"], ["clients", "Clientes", "/clients"],
