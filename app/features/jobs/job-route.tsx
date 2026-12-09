@@ -11,7 +11,7 @@ import { parseJobId } from "./job-query";
 export function loader({ params: { jobId, action } }: LoaderFunctionArgs) {
   const notFound = { status: 404, headers: { "Cache-Control": "private, no-store" } };
   if (action !== undefined || jobId === "new") throw new Response(null, notFound);
-  // Preserve the HTTP 404 without bypassing the session or the detail's unavailable state.
+  // Preserve the uncached document 404 and session shell on direct requests.
   if (jobId !== undefined && parseJobId(jobId) === undefined) return data(null, notFound);
   return null;
 }
@@ -31,17 +31,17 @@ export default function JobRoute() {
   if (!session) throw new Response(null, { status: 404 });
   const role = session.user.role;
   const readKey = JSON.stringify([session.user.id, role, session.expiresAt, key]);
+  const id = parseJobId(jobId);
+  if (jobId !== undefined && id === undefined) throw new Response(null, { status: 404 });
   if (role === "warehouse") return <WorkspaceLayout session={session} focusKey={readKey} focusHeading={outletVisible} screen={undefined} />;
-  if (jobId === undefined) {
+  if (id === undefined) {
     return <WorkspaceLayout session={session} focusKey={readKey} focusHeading={outletVisible} screen={{
       label: jobsTitle(role)!, description: "Consulta las obras correspondientes a tu perfil.",
     }}>
       <JobList key={readKey} role={role} />
     </WorkspaceLayout>;
   }
-  const id = parseJobId(jobId);
-  // Malformed IDs focus the unavailable state instead of the page heading.
-  return <WorkspaceLayout session={session} focusKey={readKey} focusHeading={outletVisible && id !== undefined} screen={{
+  return <WorkspaceLayout session={session} focusKey={readKey} focusHeading={outletVisible} screen={{
     label: "Obra", description: "Consulta la ficha de la obra.",
   }}>
     <JobDetail key={readKey} id={id} role={role} outletVisible={outletVisible} />

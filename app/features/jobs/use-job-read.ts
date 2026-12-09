@@ -1,5 +1,6 @@
 import { useContext, useLayoutEffect, useState } from "react";
 import { UNSAFE_DataRouterContext, useLocation, useNavigation } from "react-router";
+import { AppError } from "../../lib/http/errors";
 import { SessionReadContext } from "../auth/session-boundary";
 
 type Read<T, E> =
@@ -7,7 +8,11 @@ type Read<T, E> =
   | { state: "ready"; result: T }
   | ({ state: "error" } & E);
 
-export function useJobRead<T, E>(request: ((signal: AbortSignal) => Promise<T>) | undefined, describeError: (error: unknown) => E) {
+export function useJobRead<T, E>(
+  request: ((signal: AbortSignal) => Promise<T>) | undefined,
+  describeError: (error: unknown) => E,
+  retryInterruptedRead = false,
+) {
   const { router } = useContext(UNSAFE_DataRouterContext)!;
   const session = useContext(SessionReadContext);
   const runtime = session?.runtime;
@@ -16,14 +21,20 @@ export function useJobRead<T, E>(request: ((signal: AbortSignal) => Promise<T>) 
   const locationKey = useLocation().key;
   const [attempt, setAttempt] = useState(0);
   const [settled, setSettled] = useState<{ attempt: number; value: Read<T, E> }>();
+  const [interruption, setInterruption] = useState<"waiting" | "queued">();
+  const waitingForRetry = interruption === "waiting";
+  const access = runtime?.snapshot();
+  const offline = access?.state === "active" && access.suspended === "offline";
   useLayoutEffect(() => {
     if (paused) {
       setSettled(undefined);
       return;
     }
-    if (!request) return;
+    if (!request || waitingForRetry) return;
+    setInterruption(undefined);
     const controller = new AbortController();
     const { signal } = controller;
+    let mayBeOfflineFailure = true;
     const notice = setTimeout(() => setSettled({ attempt, value: { state: "loading", slow: true } }), 4_000);
     const cancel = () => {
       controller.abort();
@@ -37,6 +48,8 @@ export function useJobRead<T, E>(request: ((signal: AbortSignal) => Promise<T>) 
       const access = runtime.snapshot();
       if (access.state !== "active") cancel();
       else if (access.suspended) {
+        if (retryInterruptedRead && access.suspended === "offline" && mayBeOfflineFailure)
+          setInterruption("waiting");
         cancel();
         // Restart even if React batches a fast verification with the suspension.
         setAttempt(n => n + 1);
@@ -44,10 +57,14 @@ export function useJobRead<T, E>(request: ((signal: AbortSignal) => Promise<T>) 
     });
     void request(signal).then(
       result => {
+        mayBeOfflineFailure = false;
         if (!signal.aborted) setSettled({ attempt, value: { state: "ready", result } });
       },
       error => {
-        if (!signal.aborted) setSettled({ attempt, value: { state: "error", ...describeError(error) } });
+        if (!signal.aborted) {
+          mayBeOfflineFailure = error instanceof AppError && error.code === "NETWORK";
+          setSettled({ attempt, value: { state: "error", ...describeError(error) } });
+        }
       },
     ).finally(() => clearTimeout(notice));
     return () => {
@@ -55,7 +72,13 @@ export function useJobRead<T, E>(request: ((signal: AbortSignal) => Promise<T>) 
       unsubscribeSession?.();
       cancel();
     };
-  }, [attempt, request, describeError, paused, runtime, router, locationKey]);
+  }, [attempt, request, describeError, paused, runtime, router, locationKey, retryInterruptedRead, waitingForRetry]);
   const read: Read<T, E> = !paused && settled?.attempt === attempt ? settled.value : { state: "loading", slow: false };
-  return { read, pending, retry: () => setAttempt(n => n + 1) };
+  return {
+    read, pending, offline, interrupted: interruption !== undefined,
+    retry: () => {
+      if (waitingForRetry) setInterruption("queued");
+      setAttempt(n => n + 1);
+    },
+  };
 }

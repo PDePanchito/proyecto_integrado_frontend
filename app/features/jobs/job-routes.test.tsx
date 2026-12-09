@@ -113,7 +113,7 @@ it.each(roles.flatMap(({ role, profile, register, agenda, menu }) => [
 
 const invalidIds = [
   "0", "00", "007", "01", "2147483648", "9999999999", "99999999999999999999",
-  "-1", "+1", "%201", "1%20", "1.0", "1e3", "0x1", "２", "%0A", "2%0A", "abc",
+  "-1", "+1", "+8", "%201", "1%20", "1.0", "1.5", "1e3", "1e1", "00000000001", "0x1", "２", "%0A", "2%0A", "abc",
 ];
 
 it.each([
@@ -128,18 +128,22 @@ it.each([
   },
 );
 
-it("keeps malformed detail paths uncached and HTTP 404 without crossing into the root error boundary", async () => {
+it.each(invalidIds)("keeps the worker's uncached document 404 and session shell for malformed ID %s", async id => {
   const { query } = createStaticHandler([{ id: "jobs", path: "/jobs/:jobId?/:action?", loader }]);
-  const response = await query(new Request("https://omega.example.test/jobs/007"));
+  const response = await query(new Request(`https://omega.example.test/jobs/${id}`));
   expect(response).toMatchObject({
     statusCode: 404, errors: null,
     loaderHeaders: { jobs: new Headers({ "Cache-Control": "private, no-store" }) },
   });
 });
 
-it.each(invalidIds)("shows an unavailable detail without fetching malformed ID %s", async id => {
-  const { fetcher } = open(`/jobs/${id}`, sessionFor("management"));
-  expect(await screen.findByRole("alert")).toHaveTextContent("La obra no está disponible.");
+it.each([...invalidIds, "new"])("shows the same page 404 without fetching job ID %s", async id => {
+  const { fetcher, router, onError } = open(`/jobs/${id}`, sessionFor("management"));
+  expect(await screen.findByRole("heading", { name: "Página no encontrada", level: 1 })).toBeVisible();
+  expect(screen.getByText("Revisa la dirección o vuelve al inicio.")).toBeVisible();
+  expect(screen.getByRole("link", { name: "Volver al inicio" })).toHaveAttribute("href", "/");
+  expect(screen.queryByText("La obra no está disponible.")).not.toBeInTheDocument();
+  expect(router.state.errors?.root ?? onError.mock.calls[0][0]).toHaveProperty("status", 404);
   expect(fetcher).not.toHaveBeenCalled();
 });
 
@@ -170,8 +174,7 @@ it("moves focus on route changes and uses the root 404 after client navigation",
   await act(() => router.navigate("/jobs"));
   expect(screen.getByRole("heading", { name: "Mis obras" })).toHaveFocus();
   await act(() => router.navigate("/jobs/007"));
-  expect(screen.getByRole("alert")).toHaveTextContent("La obra no está disponible.");
-  expect(router.state.errors).toBeNull();
+  expect(screen.getByRole("heading", { name: "Página no encontrada" })).toBeVisible();
 });
 
 it("preserves the technician landing, section focus and forbidden fallback under /panel", async () => {

@@ -60,7 +60,7 @@ function open(path: To = jobPath, role: AccountRole = "management", boundary = f
     ],
   }], { initialEntries: [path] });
   return {
-    ...render(<RouterProvider router={router} />), router,
+    ...render(<main id="contenido"><RouterProvider router={router} /></main>), router,
     change: (next: SessionView) => act(() => change(next)),
   };
 }
@@ -133,9 +133,9 @@ it.each([
   expect(fetcher.mock.lastCall![1]).toMatchObject({ method: "GET", cache: "no-store", credentials: "same-origin" });
 });
 
-it.each([jobPath, "/jobs/007"])("denies warehouse before validating or fetching %s", async path => {
+it("denies warehouse without fetching a valid detail path", async () => {
   const fetcher = mockJobs("warehouse");
-  open(path, "warehouse");
+  open(jobPath, "warehouse");
   expect(await screen.findByRole("heading", { name: "Acceso restringido" })).toHaveFocus();
   expect(screen.getByText(new RegExp(denied.replace(".", "\\.")))).toBeVisible();
   expect(screen.queryByText(unavailable)).not.toBeInTheDocument();
@@ -251,6 +251,79 @@ it.each(["offline", "invalid JSON", "wrong projection"] as const)("allows a keyb
   expect(String(fetcher.mock.calls[1][0])).toBe(String(fetcher.mock.calls[0][0]));
 });
 
+it.each(["before", "after"] as const)("shows the detail network alert when the offline event is %s the GET rejection", async order => {
+  const fetcher = mockJobs();
+  const access = session("management");
+  const restore = deferred<Response>();
+  let online = true;
+  vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
+  function disconnect() {
+    online = false;
+    window.dispatchEvent(new Event("offline"));
+  }
+  mockSessionChecks(fetcher, Promise.resolve(Response.json(access)), restore.promise);
+  const mock = fetcher.getMockImplementation()!;
+  fetcher.mockImplementationOnce(mock).mockImplementationOnce(() => {
+    if (order === "before") disconnect();
+    return Promise.reject(new TypeError("Failed to fetch"));
+  });
+  open(jobPath, "management", true);
+  if (order === "after") {
+    expect(await screen.findByRole("alert")).toHaveTextContent(connection);
+    act(disconnect);
+  }
+  expect(await screen.findByText("Conéctate a internet para continuar.")).toBeVisible();
+  expect(within(detail()).getByRole("alert")).toHaveTextContent(connection);
+  expect(detail()).toHaveFocus();
+  const retry = within(detail()).getByRole("button", { name: "Reintentar" });
+  expect(retry).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "Obra", level: 1 })).not.toBeInTheDocument();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher.mock.calls[1][1]?.signal?.aborted).toBe(true);
+
+  // A retry clicked while offline is deferred until the session is verified again.
+  if (order === "before") await userEvent.click(retry);
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  act(() => {
+    online = true;
+    window.dispatchEvent(new Event("online"));
+  });
+  await expectOutletHidden();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await act(async () => { restore.resolve(Response.json(access)); });
+  if (order === "after") {
+    expect(await screen.findByRole("alert")).toHaveTextContent(connection);
+    expect(fetcher).toHaveBeenCalledTimes(3);
+    await userEvent.click(within(detail()).getByRole("button", { name: "Reintentar" }));
+  }
+  expect(await screen.findByText(jobName)).toBeVisible();
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(fetcher.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+    "/api/auth/session", "/api" + jobPath, "/api/auth/session", "/api" + jobPath,
+  ]);
+});
+
+it("still shows the 500 message after retrying an interrupted read", async () => {
+  const access = session("management");
+  const fetcher = mockJobs();
+  let online = true;
+  vi.spyOn(navigator, "onLine", "get").mockImplementation(() => online);
+  fetcher.mockResolvedValueOnce(Response.json(access)).mockImplementationOnce(() => {
+    online = false;
+    window.dispatchEvent(new Event("offline"));
+    return Promise.reject(new TypeError("Failed to fetch"));
+  }).mockResolvedValueOnce(Response.json(access)).mockResolvedValueOnce(problem(500, "INTERNAL_ERROR"));
+  open(jobPath, "management", true);
+  expect(await screen.findByRole("alert")).toHaveTextContent(connection);
+  act(() => {
+    online = true;
+    window.dispatchEvent(new Event("online"));
+  });
+  expect(await screen.findByRole("heading", { name: "Obra", level: 1 })).toBeVisible();
+  await userEvent.click(within(detail()).getByRole("button", { name: "Reintentar" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent(server);
+});
+
 it.each(["fetch", "response body"])("announces a slow %s at 4 s and times out at 15 s", async phase => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const cancel = vi.fn();
@@ -362,23 +435,6 @@ it("returns by keyboard to the exact applied filters and numbered page", async (
   expect(screen.getByText("Página 2 de 2 · Total de obras: 21")).toBeVisible();
   expect(router.state.location.search).toBe(query);
   expect(new URL(String(fetcher.mock.lastCall![0])).searchParams.get("offset")).toBe("20");
-});
-
-it("focuses the malformed ID error when the session check reveals it", async () => {
-  const access = session("management");
-  const check = deferred<Response>();
-  const fetcher = mockJobs();
-  mockSessionChecks(fetcher, Promise.resolve(Response.json(access)), check.promise);
-  const { router } = open("/jobs", "management", true);
-  await screen.findByRole("grid");
-  await act(() => router.navigate("/jobs/007"));
-  await expectOutletHidden();
-  await act(async () => { check.resolve(Response.json(access)); });
-  expect(await screen.findByRole("alert")).toHaveTextContent(unavailable);
-  expect(detail()).toHaveFocus();
-  expect(fetcher.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
-    "/api/auth/session", "/api/jobs", "/api/auth/session",
-  ]);
 });
 
 it.each(["https://example.test", "//example.test", 100, "?q=A#B"])("only allows the register as return destination for state %s", async registerSearch => {

@@ -1,9 +1,11 @@
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Link, useLocation } from "react-router";
 import { CollectionFeedback } from "../../components/collection-feedback";
+import { AppError } from "../../lib/http/errors";
 import type { JobAssignment, JobDetail as JobRecord, JobReadRole } from "./job";
 import { createJobsApi } from "./job-api";
-import { jobError, jobUnavailable } from "./job-errors";
+import { jobError } from "./job-errors";
 import { registerLinkStyle } from "./job-pagination";
 import { useJobRead } from "./use-job-read";
 
@@ -67,7 +69,9 @@ function describeError(error: unknown) {
   return { feedback: jobError(error, "read") };
 }
 
-export function JobDetail({ id, role, outletVisible }: { id: number | undefined; role: JobReadRole; outletVisible: boolean }) {
+const offlineFeedback = describeError(new AppError("NETWORK", "cargar la obra", "")).feedback;
+
+export function JobDetail({ id, role, outletVisible }: { id: number; role: JobReadRole; outletVisible: boolean }) {
   const { state } = useLocation();
   const search: unknown = state?.registerSearch;
   // Only the query is retained. The pathname is fixed, even for manipulated history state.
@@ -75,18 +79,16 @@ export function JobDetail({ id, role, outletVisible }: { id: number | undefined;
     pathname: "/jobs",
     search: typeof search === "string" && search.startsWith("?") && !search.includes("#") ? search : "",
   };
-  const request = useMemo(() => id === undefined ? undefined
-    : (signal: AbortSignal) => jobsApi.getJob(id, role, signal), [id, role]);
-  const { read, pending, retry } = useJobRead(request, describeError);
+  const request = useMemo(() => (signal: AbortSignal) => jobsApi.getJob(id, role, signal), [id, role]);
+  const { read, pending, offline, interrupted, retry } = useJobRead(request, describeError, true);
   const region = useRef<HTMLElement>(null);
-  const feedback = pending ? undefined : id === undefined ? jobUnavailable : read.state === "error" ? read.feedback : undefined;
+  const feedback = pending ? undefined : interrupted ? offlineFeedback : read.state === "error" ? read.feedback : undefined;
+  const showOffline = offline && interrupted && !pending;
   useLayoutEffect(() => {
-    if (outletVisible && feedback) region.current!.focus();
-  }, [outletVisible, feedback]);
+    if ((outletVisible && feedback) || showOffline) region.current!.focus();
+  }, [outletVisible, feedback, showOffline]);
 
-  return <div className={detailStyle}>
-    <Link className={`${registerLinkStyle} w-fit max-w-full`} to={register}>Volver al registro</Link>
-    <section ref={region} aria-label="Detalle de la obra" tabIndex={-1}
+  const results = <section ref={region} aria-label="Detalle de la obra" tabIndex={-1}
       className="grid min-w-0 gap-4 [&_[role=alert]]:min-w-0 [&_[role=alert]]:max-w-full [&_[role=status]]:flex-wrap [&_button]:h-auto [&_button]:max-w-full [&_button]:whitespace-normal">
       {feedback
         ? <CollectionFeedback state="error" message={feedback.message} onRetry={feedback.recovery === "retry" ? () => {
@@ -96,6 +98,15 @@ export function JobDetail({ id, role, outletVisible }: { id: number | undefined;
         : read.state === "ready" ? <DetailRecord job={read.result} />
           : <CollectionFeedback state="loading" message={read.state === "loading" && read.slow
             ? "Omega está tardando en responder…" : "Cargando la obra…"} />}
-    </section>
-  </div>;
+    </section>;
+
+  // The protected outlet is hidden offline. Only the generic retry UI can
+  // leave it, never a record, link with history state, or session data.
+  return <>
+    <div className={detailStyle}>
+      <Link className={`${registerLinkStyle} w-fit max-w-full`} to={register}>Volver al registro</Link>
+      {!showOffline && results}
+    </div>
+    {showOffline && createPortal(results, document.getElementById("contenido")!)}
+  </>;
 }
