@@ -1,4 +1,5 @@
 import { Table } from "@heroui/react";
+import { clsx } from "clsx";
 import type { RecordTableColumns } from "./record-table.types";
 
 type Props<T extends { id: string }> = {
@@ -10,7 +11,7 @@ type Props<T extends { id: string }> = {
 export function RecordTable<T extends { id: string }>({ label, columns, rows }: Props<T>) {
   return (
     <Table className="min-w-0 max-w-full">
-      <Table.ScrollContainer className="max-w-full overflow-x-auto">
+      <Table.ScrollContainer className="min-w-0 max-w-full overflow-x-auto" role="region" aria-label={label} tabIndex={0}>
         <Table.Content aria-label={label}>
           <Table.Header>
             {columns.map((column, index) => (
@@ -23,7 +24,7 @@ export function RecordTable<T extends { id: string }>({ label, columns, rows }: 
             {rows.map((row) => (
               <Table.Row key={row.id} id={row.id}>
                 {columns.map((column) => (
-                  <Table.Cell key={column.id} className="whitespace-normal wrap-anywhere">
+                  <Table.Cell key={column.id} className={clsx("whitespace-normal break-normal hyphens-none", column.cellClassName)}>
                     {column.render(row)}
                   </Table.Cell>
                 ))}

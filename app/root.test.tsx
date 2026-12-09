@@ -1,8 +1,8 @@
 import { render, screen } from "@testing-library/react";
-import { createMemoryRouter, RouterContextProvider, RouterProvider } from "react-router";
+import { createMemoryRouter, RouterContextProvider, RouterProvider, type ShouldRevalidateFunctionArgs } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { runtimeSettingsContext } from "./features/auth/session.server";
-import App, { ErrorBoundary, Layout, loader } from "./root";
+import App, { ErrorBoundary, Layout, loader, shouldRevalidate } from "./root";
 
 vi.mock("../components/theme-switch", () => ({ ThemeSwitch: () => null }));
 
@@ -76,3 +76,24 @@ it("sets the document locale and theme in the SSR layout", () => {
   expect(document.type).toBe("html");
   expect(document.props).toMatchObject({ lang: "es-CL", className: "omega-theme" });
 });
+
+it.each([
+  ["/jobs", "/jobs?q=Demo", undefined, true, false],
+  ["/jobs/?status=en_proceso", "/jobs?status=finalizada", undefined, true, false],
+  ["/jobs?status=finalizada", "/jobs/?status=en_proceso", undefined, true, false],
+  ["/jobs/?status=en_proceso", "/jobs/?status=en_proceso", undefined, true, true],
+  ["/jobs/", "/jobs/2/?q=Demo", undefined, true, true],
+  ["/jobs?q=Demo", "/jobs?q=Demo", undefined, true, true],
+  ["/jobs", "/jobs?q=Demo", "POST", true, true],
+  ["/jobs", "/jobs/2", undefined, true, true],
+  ["/", "/jobs?q=Demo", undefined, true, true],
+  ["/agenda", "/agenda?status=finalizada", undefined, false, false],
+] as const)("preserves the root revalidation default outside register query navigation (%s to %s, %s)",
+  (current, next, formMethod, defaultShouldRevalidate, expected) => {
+    const args: ShouldRevalidateFunctionArgs = {
+      currentUrl: new URL(current, "https://omega.example"), nextUrl: new URL(next, "https://omega.example"),
+      currentParams: {}, nextParams: {}, formMethod, defaultShouldRevalidate,
+    };
+    expect(shouldRevalidate(args)).toBe(expected);
+  },
+);

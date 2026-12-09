@@ -7,18 +7,18 @@ import ProtectedSection from "../navigation/protected-route";
 import { destinations, type NavigationRole } from "../navigation/role-navigation";
 import AgendaRoute from "./agenda-route";
 import { agendaTitle, canReadAgenda, canReadJobs, jobsTitle } from "./job-access";
-import JobRoute, { loader } from "./job-route";
+import JobRoute, { loader, shouldRevalidate } from "./job-route";
 
 vi.mock("../../../components/theme-switch", () => ({ ThemeSwitch: () => null }));
 
 const roles = [
   { role: "management", profile: "Gerencia", register: "Obras", agenda: "Agenda", menu: [
-    ["summary", "Resumen", "/panel/summary"], ["clients", "Clientes", "/clients"], ["jobs", "Obras", "/panel/jobs"],
+    ["summary", "Resumen", "/panel/summary"], ["clients", "Clientes", "/clients"], ["jobs", "Obras", "/jobs?status=en_proceso"],
     ["corrections", "Correcciones", "/panel/corrections"], ["users", "Usuarios", "/panel/users"],
     ["audit", "Auditoría", "/panel/audit"],
   ] },
   { role: "finance", profile: "Administración y finanzas", register: "Obras", agenda: undefined, menu: [
-    ["office", "Oficina", "/panel/office"], ["clients", "Clientes", "/clients"], ["jobs", "Obras", "/panel/jobs"],
+    ["office", "Oficina", "/panel/office"], ["clients", "Clientes", "/clients"], ["jobs", "Obras", "/jobs?status=en_proceso"],
     ["collections", "Cobros", "/panel/collections"], ["users", "Usuarios", "/panel/users"],
   ] },
   { role: "warehouse", profile: "Bodega", register: undefined, agenda: undefined, menu: [
@@ -26,19 +26,21 @@ const roles = [
     ["search", "Búsqueda por QR", "/panel/search"],
   ] },
   { role: "supervisor", profile: "Supervisión", register: "Obras", agenda: "Agenda", menu: [
-    ["team", "Mi equipo", "/panel/team"], ["jobs", "Obras", "/panel/jobs"], ["sheets", "Hojas de servicio", "/panel/sheets"],
+    ["team", "Mi equipo", "/panel/team"], ["jobs", "Obras", "/jobs?status=en_proceso"], ["sheets", "Hojas de servicio", "/panel/sheets"],
   ] },
   { role: "technician", profile: "Técnico", register: "Mis obras", agenda: "Mi jornada", menu: [
-    ["day", "Mi jornada", "/panel/day"], ["assigned", "Mis obras", "/panel/assigned"],
+    ["day", "Mi jornada", "/panel/day"], ["assigned", "Mis obras", "/jobs?status=en_proceso"],
     ["sheets", "Hojas de servicio", "/panel/sheets"], ["service", "Registrar servicio", "/panel/service"],
   ] },
   { role: "reader", profile: "Solo lectura", register: "Registro de obras", agenda: undefined, menu: [
-    ["records", "Registros autorizados", "/panel/records"],
+    ["records", "Registros autorizados", "/panel/records"], ["register", "Registro de obras", "/jobs?status=en_proceso"],
   ] },
 ] as const;
 
+const registerFor = (role: NavigationRole) => roles.find(item => item.role === role)!.register;
+
 const unavailable = "Tu perfil no tiene permiso para realizar esta acción. Solicita acceso a la persona administradora.";
-const registerText = "El registro de obras estará disponible en una próxima versión.";
+const registerText = "Consulta las obras correspondientes a tu perfil.";
 const detailText = "La ficha de obra estará disponible en una próxima versión.";
 const agendaText = "La agenda estará disponible en una próxima versión.";
 const sessionFor = (role: NavigationRole): SessionView => ({
@@ -47,6 +49,10 @@ const sessionFor = (role: NavigationRole): SessionView => ({
 });
 
 function open(path: string, session?: SessionView) {
+  const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async input => {
+    const offset = Number(new URL(String(input)).searchParams.get("offset"));
+    return Response.json({ items: [], total: 0, limit: 20, offset });
+  });
   const onError = vi.fn();
   const router = createMemoryRouter([{
     id: "root",
@@ -55,13 +61,13 @@ function open(path: string, session?: SessionView) {
     ErrorBoundary,
     HydrateFallback: () => null,
     children: [
-      { path: "jobs/:jobId?/:action?", Component: JobRoute, loader },
+      { path: "jobs/:jobId?/:action?", Component: JobRoute, loader, shouldRevalidate },
       { path: "agenda", Component: AgendaRoute },
       { path: "panel/:section", Component: ProtectedSection },
     ],
   }], { initialEntries: [path] });
   render(<RouterProvider router={router} onError={onError} />, { onCaughtError: () => {} });
-  return { router, onError };
+  return { router, onError, fetcher };
 }
 
 it.each(roles)("mirrors both backend read permissions and titles for $role", ({ role, register, agenda }) => {
@@ -75,18 +81,19 @@ it.each(roles.flatMap(({ role, profile, register, agenda, menu }) => [
   { role, profile, menu, path: "/jobs", label: register, body: registerText },
   { role, profile, menu, path: "/jobs/2", label: register ? "Obra" : undefined, body: detailText },
   { role, profile, menu, path: "/agenda", label: agenda, body: agendaText },
-]))("$role opens $path with the expected access and unchanged menu", async ({ role, profile, menu, path, label, body }) => {
-  const fetcher = vi.spyOn(globalThis, "fetch");
+]))("$role opens $path with the expected access and menu", async ({ role, profile, menu, path, label, body }) => {
   const session = sessionFor(role);
-  const { router } = open(path, session);
+  const { router, fetcher } = open(path, session);
   const title = label ?? "Acceso restringido";
   const heading = await screen.findByRole("heading", { level: 1, name: title });
   expect(heading).toHaveAttribute("tabindex", "-1");
-  expect(heading).toHaveClass("wrap-anywhere");
-  expect(heading.closest("section")).toHaveClass("wrap-anywhere");
+  expect(heading).toHaveClass("break-normal", "hyphens-manual");
+  expect(heading.closest("section")).toHaveClass("@container");
   await waitFor(() => expect(heading).toHaveFocus());
   expect(document.title).toBe(`${title} · Omega FYAG`);
-  expect(screen.getByText(label ? body : unavailable)).toBeVisible();
+  const description = screen.getByText(label ? body : unavailable);
+  expect(description).toBeVisible();
+  expect(description).toHaveClass("break-words");
   const back = screen.queryByRole("link", { name: "Volver al inicio" });
   if (label) expect(back).not.toBeInTheDocument();
   else expect(back).toHaveAttribute("href", "/");
@@ -97,7 +104,10 @@ it.each(roles.flatMap(({ role, profile, register, agenda, menu }) => [
   const nav = screen.getByRole("navigation", { name: `Navegación de ${profile}` });
   expect(within(nav).getAllByRole("link").map(link => [link.textContent, link.getAttribute("href")]))
     .toEqual(menu.map(([, text, href]) => [text, href]));
-  expect(fetcher).not.toHaveBeenCalled();
+  const active = within(nav).queryByRole("link", { current: "page" });
+  if (path.startsWith("/jobs") && registerFor(role)) expect(active).toHaveTextContent(registerFor(role)!);
+  else expect(active).not.toBeInTheDocument();
+  expect(fetcher).toHaveBeenCalledTimes(Number(path === "/jobs" && Boolean(label)));
 });
 
 const invalidIds = [
@@ -155,9 +165,27 @@ it("preserves the technician landing, section focus and forbidden fallback under
   expect(screen.getByRole("link", { name: "Mi jornada" })).toHaveAttribute("aria-current", "page");
   await act(() => router.navigate("/panel/assigned"));
   expect(screen.getByRole("heading", { name: "Mis obras" })).toHaveFocus();
-  expect(router.state.location.pathname).toBe("/panel/assigned");
+  expect(router.state.location).toMatchObject({ pathname: "/jobs", search: "?status=en_proceso" });
   await act(() => router.navigate("/panel/jobs"));
   expect(screen.getByRole("heading", { name: "Acceso restringido" })).toHaveFocus();
   expect(screen.getByText(unavailable)).toBeVisible();
   expect(screen.getByRole("link", { name: "Volver al inicio" })).toHaveAttribute("href", "/");
+});
+
+it.each(roles.flatMap(({ role }) => ["jobs", "assigned"].map(section => ({ role, section }))))(
+  "$role can only follow the $section bookmark if it owns that section", async ({ role, section }) => {
+    const { router, fetcher } = open(`/panel/${section}`, sessionFor(role));
+    const owned = section === "jobs" ? ["management", "finance", "supervisor"].includes(role) : role === "technician";
+    expect(await screen.findByRole("heading", { name: owned ? registerFor(role)! : "Acceso restringido" })).toBeVisible();
+    expect(router.state.location.pathname).toBe(owned ? "/jobs" : `/panel/${section}`);
+    expect(router.state.location.search).toBe(owned ? "?status=en_proceso" : "");
+    if (owned) expect(router.state.historyAction).toBe("REPLACE");
+    expect(fetcher).toHaveBeenCalledTimes(Number(owned));
+  },
+);
+
+it("keeps the reader preview section out of the legacy panel", () => {
+  const { fetcher } = open("/panel/register", sessionFor("reader"));
+  expect(screen.getByRole("heading", { name: "Acceso restringido" })).toBeVisible();
+  expect(fetcher).not.toHaveBeenCalled();
 });

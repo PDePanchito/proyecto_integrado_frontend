@@ -14,6 +14,7 @@ const sections = {
   day: ["Mi jornada", "Consulta las tareas asignadas para tu jornada."],
   assigned: ["Mis obras", "Consulta las obras que tienes asignadas."],
   service: ["Registrar servicio", "Registra el trabajo realizado en una de tus obras."],
+  register: ["Registro de obras", "Consulta el registro de obras de solo lectura."],
   records: ["Registros autorizados", "Consulta los registros disponibles para tu perfil de lectura."],
   audit: ["Auditoría", "Consulta quién realizó cada operación registrada, cuándo y sobre qué registro."],
 } as const;
@@ -27,7 +28,7 @@ export const profiles = {
   warehouse: { label: "Bodega", sections: ["inventory", "movements", "search"] },
   supervisor: { label: "Supervisión", sections: ["team", "jobs", "sheets"] },
   technician: { label: "Técnico", sections: ["day", "assigned", "sheets", "service"] },
-  reader: { label: "Solo lectura", sections: ["records"] },
+  reader: { label: "Solo lectura", sections: ["records", "register"] },
 } as const satisfies Record<string, Profile>;
 
 export type NavigationRole = keyof typeof profiles;
@@ -36,8 +37,17 @@ export function isNavigationRole(value: string): value is NavigationRole {
   return Object.hasOwn(profiles, value);
 }
 
+const registerDestination = "/jobs?status=en_proceso";
+
+const routeTargets: Partial<Record<Section, string>> = {
+  clients: "/clients",
+  jobs: registerDestination,
+  assigned: registerDestination,
+  register: registerDestination,
+};
+
 export function destinations(role: NavigationRole) {
   return profiles[role].sections.map(id => ({
-    id, label: sections[id][0], description: sections[id][1],
+    id, label: sections[id][0], description: sections[id][1], target: routeTargets[id],
   }));
 }
