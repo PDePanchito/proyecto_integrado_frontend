@@ -31,6 +31,10 @@ export function loader({ request, context }: LoaderFunctionArgs) {
 }
 
 export function shouldRevalidate({ currentUrl, nextUrl, formMethod, defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) {
+  // Agenda URL state belongs to the bounded API read, not the root configuration loader.
+  // Keep explicit revalidation and form submissions on the default path.
+  if (/^\/agenda\/?$/.test(currentUrl.pathname) && /^\/agenda\/?$/.test(nextUrl.pathname) &&
+    (currentUrl.search !== nextUrl.search || currentUrl.hash !== nextUrl.hash) && formMethod === undefined) return false;
   // Register queries belong to the client-side read and its deadline, including on history traversal.
   if (/^\/jobs\/?$/.test(currentUrl.pathname) && /^\/jobs\/?$/.test(nextUrl.pathname) &&
     currentUrl.search !== nextUrl.search && formMethod === undefined) return false;

@@ -15,7 +15,8 @@ export function WorkspaceNavigation({ role, basePath }: { role: NavigationRole; 
               onClick={dataRouter && (to.startsWith("/jobs?") || to === "/agenda") ? event => {
                 // The router may have changed locations before React commits the next render.
                 const { location, navigation } = dataRouter.router.state;
-                if (navigation.state === "idle" && createPath(location) === to &&
+                const current = to === "/agenda" ? createPath({ ...location, hash: "" }) : createPath(location);
+                if (navigation.state === "idle" && current === to &&
                   event.button === 0 && !event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey) {
                   event.preventDefault();
                 }
