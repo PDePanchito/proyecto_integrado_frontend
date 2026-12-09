@@ -30,7 +30,7 @@ after(async () => {
   }
 });
 
-const sessionCheckPaths = ["/jobs", "/jobs?status=en_proceso", "/jobs/2", "/agenda"];
+const sessionCheckPaths = ["/jobs", "/jobs?status=en_proceso", "/jobs/2", "/agenda", "/jobs/new"];
 for (const path of ["/", "/clients", "/clients/123", "/panel/inicio", ...sessionCheckPaths]) {
   test("renders direct navigation to " + path + " without exposing server configuration", async () => {
     const response = await fetch(origin + path);
@@ -47,7 +47,7 @@ for (const path of ["/", "/clients", "/clients/123", "/panel/inicio", ...session
   });
 }
 test("returns an uncached HTML 404 for invalid job URLs", async () => {
-  for (const path of ["/jobs/0", "/jobs/007", "/jobs/2147483648", "/jobs/99999999999999999999", "/jobs/new",
+  for (const path of ["/jobs/0", "/jobs/007", "/jobs/2147483648", "/jobs/99999999999999999999",
     "/jobs/007/edit", "/jobs/1/edit", "/jobs/2/edit", "/jobs/2147483647/edit", "/jobs/2/otra"]) {
     const response = await fetch(origin + path);
     assert.equal(response.status, 404, path);

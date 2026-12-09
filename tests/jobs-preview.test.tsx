@@ -109,6 +109,18 @@ describe("jobs preview HTTP bridge", () => {
     expect(res.writableEnded).toBe(false);
   });
 
+  it.each([
+    ["gerencia.demo", 200], ["finanzas.demo", 403], ["tecnico.inactivo.demo", 401], ["unknown.demo", 401],
+  ])("serves only local synthetic client choices to %s", async (account, status) => {
+    const { res, text, headers, next } = await dispatch(startMock(), incoming({
+      path: "/api/clients?limit=20&offset=0&q=88888888-8", headers: { Cookie: `${actorCookie}=${account}` },
+    }));
+    expect(next).not.toHaveBeenCalled(); expect(res.statusCode).toBe(status);
+    expect(headers.get("cache-control")).toBe("no-store");
+    expect(headers.get("x-omega-mock")).toBe("OMEGA_D3_MOCK_ONLY_V1");
+    if (status === 200) expect(JSON.parse(text())).toMatchObject({ total: 1, items: [{ id: clientIds["CLI-02"] }] });
+  });
+
   it("preserves the method, URL, Origin, repeatable headers, and cancellation signal", async () => {
     const body = "unbuffered · Chillán";
     const req = incoming({ method: "POST", headers: { Cookie: cookie, Origin: origin }, body });

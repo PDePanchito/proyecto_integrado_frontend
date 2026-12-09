@@ -415,10 +415,11 @@ it.each([
 it("shows timeout feedback when the initial register GET reaches its 15-second deadline", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const fetcher = mockFetch().mockReturnValueOnce(deferred().promise);
-  const listJobs = vi.spyOn(adapter.instances[1], "listJobs");
+  const spies = adapter.instances.map(instance => vi.spyOn(instance, "listJobs"));
   open("/jobs");
   await act(async () => { await vi.advanceTimersByTimeAsync(0); });
   expect(lastQuery(fetcher)).toEqual({ limit: "20", offset: "0" });
+  const listJobs = spies.find(spy => spy.mock.calls.length)!;
   const rejection = expect(listJobs.mock.results[0].value).rejects.toMatchObject({ code: "TIMEOUT" });
   await act(async () => { await vi.advanceTimersByTimeAsync(14_999); });
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -1044,10 +1045,11 @@ it("does not publish a successful result from an adapter that resolves after can
   const fetcher = mockFetch("reader");
   let release!: (data: JobPage<JobSummary>) => void;
   const stale = new Promise<JobPage<JobSummary>>(resolve => { release = resolve; });
-  const listJobs = vi.spyOn(adapter.instances[1], "listJobs").mockReturnValueOnce(stale);
+  const spies = adapter.instances.map(instance => vi.spyOn(instance, "listJobs").mockReturnValueOnce(stale));
   const { changeSession } = open("/jobs");
   await screen.findByText(loading);
   changeSession(sessionFor("reader"));
+  const listJobs = spies.find(spy => spy.mock.calls.length)!;
   expect(listJobs.mock.calls[0][2].aborted).toBe(true);
   await screen.findByRole("grid");
   await act(async () => { release({ items: [], limit: 20, offset: 0, total: 0 }); });
