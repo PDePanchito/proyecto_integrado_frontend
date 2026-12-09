@@ -1,0 +1,123 @@
+import { expect, it } from "vitest";
+import type { AuditEvent } from "./audit-api";
+import { actorName, describeEvent } from "./audit-labels";
+
+const event = (change: Partial<AuditEvent>): AuditEvent => ({
+  id: "00000000-0000-4000-8000-000000000001", occurredAt: "2026-11-26T21:27:05.000Z",
+  actor: { kind: "user", id: 12, displayName: "Bodega Demo" }, module: "inventory", action: "warehouse.create",
+  entity: "warehouse", outcome: "success", record: null, related: [], details: {}, ...change,
+});
+
+it("explains a rejected attempt without inventing an affected record", () => {
+  expect(describeEvent(event({ outcome: "failure", details: { reason: "permission_denied" } }))).toEqual({
+    operation: "Creación de bodega", variant: undefined, failure: "Intento rechazado", record: undefined,
+    details: [["Motivo", "Sin permiso"]],
+  });
+});
+
+it("names both movements of an authorized reversal", () => {
+  const view = describeEvent(event({
+    action: "reversal.authorize", entity: "reversal_request", record: { kind: "reversal_request", id: 8, label: null },
+    related: [{ kind: "movement", id: 403, label: "MOV-403" }, { kind: "movement", id: 411, label: "MOV-411" }],
+    details: { movementId: 403, status: "authorized", reversalMovementId: 411 },
+  }));
+  expect(view.record).toEqual({ kind: "Solicitud de reversa", text: "N.º 8" });
+  expect(view.details).toEqual([["Movimiento", "MOV-403"], ["Movimiento de reversa", "MOV-411"]]);
+});
+
+it("describes a count closed without differences", () => {
+  const view = describeEvent(event({
+    action: "count.create", entity: "count", record: { kind: "count", id: 9, label: null },
+    related: [{ kind: "warehouse", id: 1, label: "Bodega Central" }, { kind: "item", id: 3, label: null }],
+    details: { warehouseId: 1, itemId: 3, status: "closed" },
+  }));
+  expect(view.details).toEqual([["Bodega", "Bodega Central"], ["Artículo", "N.º 3"], ["Resultado", "Sin diferencias, conteo cerrado"]]);
+});
+
+it("shows only allowlisted details and names unknown client fields generically", () => {
+  const view = describeEvent(event({
+    module: "clients", action: "client.contact.update", entity: "client", record: { kind: "client", id: 41, label: null },
+    details: { partyId: 41, versionBefore: 3, versionAfter: 4, changedFields: ["contact.phone", "contact.secret", "contact.secret2"], token: "abc" },
+  }));
+  expect(view.details).toEqual([["Campos modificados", "Teléfono de contacto, Otro campo"], ["Versión", "de 3 a 4"]]);
+  expect(JSON.stringify(view)).not.toMatch(/abc|secret/);
+});
+
+it("keeps an unrecognized operation visible without exposing its details", () => {
+  expect(describeEvent(event({ action: "payment.create", details: { amount: 1000 } })))
+    .toMatchObject({ operation: "Operación no reconocida", details: [] });
+});
+
+it("names people, unavailable accounts and the system differently", () => {
+  expect(actorName({ kind: "system" })).toBe("Sistema");
+  expect(actorName({ kind: "user", id: 7, displayName: "Gerencia Demo" })).toBe("Gerencia Demo");
+  expect(actorName({ kind: "user", id: 7, displayName: null })).toBe("Cuenta 7");
+});
+
+const team = [{ kind: "account", id: 21, label: "Supervisor Demo" }, { kind: "account", id: 24, label: "Técnica Demo" },
+  { kind: "account", id: 25, label: null }];
+const job = { kind: "job", id: 31, label: "OBR-001" };
+
+it("names the client and the team of a new job", () => {
+  const view = describeEvent(event({
+    module: "jobs", action: "job.create", entity: "job", record: job,
+    related: [{ kind: "client", id: 41, label: null }, ...team],
+    details: { clientId: 41, supervisorId: 21, technicianIds: [24, 25], name: "Obra privada" },
+  }));
+  expect(view).toEqual({
+    operation: "Obra creada", variant: undefined, failure: undefined, record: { kind: "Obra", text: "OBR-001" },
+    details: [["Cliente", "N.º 41"], ["Supervisor", "Supervisor Demo"], ["Técnicos", "Técnica Demo, Cuenta 25"]],
+  });
+});
+
+it("says whether a job edit or assignment changed the client or supervisor", () => {
+  const update = (before: number, after: number) => describeEvent(event({
+    module: "jobs", action: "job.update", entity: "job", record: job,
+    related: [{ kind: "client", id: before, label: null }, { kind: "client", id: after, label: null }],
+    details: { clientIdBefore: before, clientIdAfter: after },
+  })).details;
+  expect(update(41, 41)).toEqual([["Cliente", "N.º 41 (sin cambio)"]]);
+  expect(update(41, 42)).toEqual([["Cliente", "de N.º 41 a N.º 42"]]);
+  const twin = { kind: "account", id: 22, label: "Supervisor Demo" };
+  expect(describeEvent(event({
+    module: "jobs", action: "job.assign", entity: "job", record: job, related: [...team, twin],
+    details: { supervisorIdBefore: 21, supervisorIdAfter: 22, addedTechnicianIds: [25], removedTechnicianIds: [24] },
+  })).details).toEqual([
+    ["Supervisor", "de Supervisor Demo a Supervisor Demo"], ["Técnicos agregados", "Cuenta 25"], ["Técnicos retirados", "Técnica Demo"],
+  ]);
+});
+
+it("describes job closures and labor rates without amounts", () => {
+  const close = describeEvent(event({
+    module: "costing", action: "job.close", entity: "job", record: job, details: { status: "finalizada", snapshotVersion: 1 },
+  }));
+  expect(close).toMatchObject({ operation: "Obra finalizada", record: { kind: "Obra", text: "OBR-001" }, details: [["Estado", "Finalizada"]] });
+  const rate = describeEvent(event({
+    module: "costing", action: "labor_rate.create", entity: "labor_rate", record: { kind: "labor_rate", id: 3, label: null },
+    details: { hourlyRate: 15000, reason: "Ajuste anual" },
+  }));
+  expect(rate).toMatchObject({
+    operation: "Tarifa de mano de obra registrada", record: { kind: "Tarifa de mano de obra", text: "N.º 3" }, details: [],
+  });
+  expect(JSON.stringify(rate)).not.toMatch(/15000|Ajuste/);
+});
+
+it("describes uploaded, attached and deleted files by type, size, job and reason", () => {
+  const file = (action: string, details: Record<string, unknown>, related = [job]) => describeEvent(event({
+    module: "files", action, entity: "file", record: { kind: "file", id: 57, label: null }, related, details,
+  }));
+  expect(file("file.upload", {
+    jobId: 31, sheetId: null, kind: "signature", slot: "signature", contentType: "image/png", byteSize: 1536, storageKey: "b5/x",
+  })).toMatchObject({
+    operation: "Archivo subido", record: { kind: "Archivo", text: "N.º 57" },
+    details: [["Tipo", "Firma"], ["Tamaño", "1,5 KB"], ["Obra", "OBR-001"]],
+  });
+  expect(file("file.upload", { jobId: null, sheetId: null, kind: "document", slot: "document", byteSize: 3 * 1024 * 1024 }, []).details)
+    .toEqual([["Tipo", "Documento PDF"], ["Tamaño", "3 MB"]]);
+  expect(file("file.attach", { jobId: 31, sheetId: 8, slot: "before" }).details)
+    .toEqual([["Tipo", "Foto antes"], ["Obra", "OBR-001"], ["Hoja de servicio", "N.º 8"]]);
+  expect(file("file.delete", { jobId: 31, sheetId: null, reason: "author" }).details)
+    .toEqual([["Obra", "OBR-001"], ["Motivo", "Eliminado por quien lo subió"]]);
+  expect(file("file.delete", { jobId: null, sheetId: null, reason: "orphan_expired" }, []).details)
+    .toEqual([["Motivo", "Vencido sin asociar a una obra (24 horas)"]]);
+});

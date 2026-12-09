@@ -16,13 +16,14 @@ const sections = {
   service: ["Registrar servicio", "Registra el trabajo realizado en una de tus obras."],
   register: ["Registro de obras", "Consulta el registro de obras de solo lectura."],
   records: ["Registros autorizados", "Consulta los registros disponibles para tu perfil de lectura."],
+  audit: ["Auditoría", "Consulta quién realizó cada operación registrada, cuándo y sobre qué registro."],
 } as const;
 
 type Section = keyof typeof sections;
 type Profile = { label: string; sections: readonly [Section, ...Section[]] };
 
 export const profiles = {
-  management: { label: "Gerencia", sections: ["summary", "clients", "jobs", "corrections", "users"] },
+  management: { label: "Gerencia", sections: ["summary", "clients", "jobs", "corrections", "users", "audit"] },
   finance: { label: "Administración y finanzas", sections: ["office", "clients", "jobs", "collections", "users"] },
   warehouse: { label: "Bodega", sections: ["inventory", "movements", "search"] },
   supervisor: { label: "Supervisión", sections: ["team", "jobs", "sheets"] },
