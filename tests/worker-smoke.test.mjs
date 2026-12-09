@@ -30,7 +30,7 @@ after(async () => {
   }
 });
 
-const sessionCheckPaths = ["/jobs", "/jobs/2", "/agenda"];
+const sessionCheckPaths = ["/jobs", "/jobs?status=en_proceso", "/jobs/2", "/agenda"];
 for (const path of ["/", "/clients", "/clients/123", "/panel/inicio", ...sessionCheckPaths]) {
   test("renders direct navigation to " + path + " without exposing server configuration", async () => {
     const response = await fetch(origin + path);
@@ -39,7 +39,10 @@ for (const path of ["/", "/clients", "/clients/123", "/panel/inicio", ...session
     assert.equal(response.headers.get("cache-control"), "private, no-store");
     const html = await response.text();
     assert.match(html, /lang="es-CL"/);
-    if (sessionCheckPaths.includes(path)) assert.match(html, /Cargando…/);
+    if (sessionCheckPaths.includes(path)) {
+      assert.match(html, /Cargando…/);
+      assert.doesNotMatch(html, /Filtros de obras|Cargando obras…|OBR-00[123]/);
+    }
     assert.doesNotMatch(html, /fyag-omega-backend|OMEGA_API_ORIGIN|SESSION_SIGNING_KEY/);
   });
 }

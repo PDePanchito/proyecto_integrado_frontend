@@ -219,7 +219,7 @@ export function jobError(error: unknown, operation: JobOperation): JobFeedback {
     if (status === undefined && code === "INVALID_RESPONSE") {
       return requestFeedback("La respuesta de Omega no tiene el formato esperado.", operation);
     }
-    if (status === 502 || status === 503) {
+    if ((operation === "query" && status === 500) || status === 502 || status === 503) {
       return requestFeedback(failures.INTERNAL_ERROR.message, operation);
     }
     if (status !== undefined && status >= 400 && status < 500) {

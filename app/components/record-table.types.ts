@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 type RecordTableColumn<T> = {
   id: string;
   label: string;
+  cellClassName?: string;
   render: (row: T) => ReactNode;
 };
 

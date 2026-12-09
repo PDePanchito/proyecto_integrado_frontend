@@ -6,7 +6,7 @@ The development route is `/vista-previa/:role/:section?`. Its loader checks both
 
 ## Jobs and agenda (D3)
 
-PR 3a adds protected placeholders for the register (`/jobs`), detail (`/jobs/:jobId`) and agenda (`/agenda`). The job route only accepts ASCII digits as an ID and rejects action segments. The server remains the authority for permissions.
+PR 3b activates the protected job register (`/jobs`). The protected detail (`/jobs/:jobId`) and agenda (`/agenda`) remain placeholders. The job route only accepts ASCII digits as an ID and rejects action segments. The server remains the authority for permissions.
 
 | Role | Register | Detail | Agenda |
 | --- | --- | --- | --- |
@@ -17,7 +17,7 @@ PR 3a adds protected placeholders for the register (`/jobs`), detail (`/jobs/:jo
 | Reader | Registro de obras | Obra | No access |
 | Warehouse | No access | No access | No access |
 
-PR 3a leaves all menu entries and landing destinations unchanged. In 3b, «Obras», «Mis obras» and «Registro de obras» will link to `/jobs?status=en_proceso`, and `/panel/jobs` and `/panel/assigned` will redirect there for roles with those sections. In 3d, «Agenda» and «Mi jornada» will link to `/agenda`. The technician landing stays at `/panel/day`, which will redirect technicians to `/agenda`.
+«Obras», «Mis obras» and the new reader entry «Registro de obras» link to `/jobs?status=en_proceso` and are active throughout the jobs routes. The reader keeps «Registros autorizados». Legacy bookmarks `/panel/jobs` and `/panel/assigned` replace the current history entry with the register only for profiles that own those sections. Bare `/jobs` shows both statuses. Applied filters and the page number are shareable in the URL. The register makes read-only requests in pages of 20 and does not yet link rows to the detail. In 3d, «Agenda» and «Mi jornada» will link to `/agenda`. The technician landing stays at `/panel/day`, which will redirect technicians to `/agenda`.
 
 ## Adding a screen
 

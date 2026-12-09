@@ -1,5 +1,6 @@
 import {
   type LoaderFunctionArgs,
+  type ShouldRevalidateFunctionArgs,
   isRouteErrorResponse,
   data,
   useLoaderData,
@@ -27,6 +28,13 @@ export function loader({ request, context }: LoaderFunctionArgs) {
     throw new Response(null, { status: 404, headers: headers() });
   }
   return data(mode, { headers: headers() });
+}
+
+export function shouldRevalidate({ currentUrl, nextUrl, formMethod, defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) {
+  // Register queries belong to the client-side read and its deadline, including on history traversal.
+  if (/^\/jobs\/?$/.test(currentUrl.pathname) && /^\/jobs\/?$/.test(nextUrl.pathname) &&
+    currentUrl.search !== nextUrl.search && formMethod === undefined) return false;
+  return defaultShouldRevalidate;
 }
 
 export function Layout({ children }: { children: React.ReactNode }) {
