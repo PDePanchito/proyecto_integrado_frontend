@@ -200,12 +200,11 @@ export function translateJobError(body: unknown, status: number, endpoint: JobEn
 export function jobError(error: unknown, operation: JobOperation): JobFeedback {
   const genericMessage = "No pudimos completar la solicitud. Inténtalo de nuevo.";
   const connectionMessage = "No pudimos conectar con Omega. Revisa tu conexión y vuelve a intentarlo.";
+  const timeoutMessage = "Omega tardó demasiado en responder. Vuelve a intentarlo.";
   if (error instanceof JobFailure) return error.feedback;
   if ((error as { name?: unknown } | null)?.name === "AbortError") return { message: "", fields: {}, recovery: "cancelled" };
   if (isTimeoutError(error)) {
-    const message = operation === "read" || operation === "query"
-      ? "Omega tardó demasiado en responder. Vuelve a intentarlo."
-      : connectionMessage;
+    const message = operation === "read" || operation === "query" ? timeoutMessage : connectionMessage;
     return requestFeedback(message, operation);
   }
   if (error instanceof AppError) {
@@ -213,9 +212,11 @@ export function jobError(error: unknown, operation: JobOperation): JobFeedback {
     if (status === 401) {
       return { message: failures.SESSION_REQUIRED.message, fields: {}, recovery: "sign-in" };
     }
-    if ((status === undefined && (code === "NETWORK" || code === "TIMEOUT")) || status === 504) {
-      return requestFeedback(connectionMessage, operation);
+    if (status === undefined && (code === "NETWORK" || code === "TIMEOUT")) {
+      const message = code === "TIMEOUT" && operation === "query" ? timeoutMessage : connectionMessage;
+      return requestFeedback(message, operation);
     }
+    if (status === 504) return requestFeedback(connectionMessage, operation);
     if (status === undefined && code === "INVALID_RESPONSE") {
       return requestFeedback("La respuesta de Omega no tiene el formato esperado.", operation);
     }

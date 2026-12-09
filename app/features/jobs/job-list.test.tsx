@@ -28,6 +28,7 @@ const searchLabel = "Buscar por código, nombre o cliente";
 const loading = "Cargando obras…";
 const slow = "Omega está tardando en responder…";
 const connection = "No pudimos conectar con Omega. Revisa tu conexión y vuelve a intentarlo.";
+const timeout = "Omega tardó demasiado en responder. Vuelve a intentarlo.";
 const serverError = "No pudimos completar la solicitud. Inténtalo más tarde.";
 const invalid = "Revisa los filtros indicados.";
 
@@ -397,6 +398,21 @@ it.each([
   expect(screen.queryByRole("navigation", { name: "Páginas de obras" })).not.toBeInTheDocument();
 });
 
+it("shows timeout feedback when the initial register GET reaches its 15-second deadline", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const fetcher = mockFetch().mockReturnValueOnce(deferred().promise);
+  const listJobs = vi.spyOn(adapter.instance!, "listJobs");
+  open("/jobs");
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(lastQuery(fetcher)).toEqual({ limit: "20", offset: "0" });
+  const rejection = expect(listJobs.mock.results[0].value).rejects.toMatchObject({ code: "TIMEOUT" });
+  await act(async () => { await vi.advanceTimersByTimeAsync(14_999); });
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  await rejection;
+  expect(screen.getByRole("alert")).toHaveTextContent(timeout);
+});
+
 it("announces slowness at 4 seconds, times out a stalled body at 15 seconds, and retries the same GET", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const cancel = vi.fn();
@@ -414,7 +430,7 @@ it("announces slowness at 4 seconds, times out a stalled body at 15 seconds, and
   await act(async () => { await vi.advanceTimersByTimeAsync(10999); });
   expect(screen.getByRole("status")).toHaveTextContent(slow);
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-  expect(screen.getByRole("alert")).toHaveTextContent(connection);
+  expect(screen.getByRole("alert")).toHaveTextContent(timeout);
   expect(cancel).toHaveBeenCalledOnce();
   expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true);
   await act(async () => {
@@ -442,7 +458,9 @@ it.each([
   const fetcher = vi.fn<typeof fetch>().mockImplementationOnce(async () => response()).mockResolvedValueOnce(empty());
   vi.stubGlobal("fetch", fetcher);
   open("/jobs");
-  expect(await screen.findByRole("alert")).toHaveTextContent(message);
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent(message);
+  expect(alert).not.toHaveTextContent(timeout);
   expect(screen.queryByText("Private server message")).not.toBeInTheDocument();
   expect(screen.queryByRole("link", { name: "Quitar filtros de asignación" })).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Reintentar" }));
@@ -703,7 +721,7 @@ it.each(["tab", "trailing slash", "active page two", "filter", "back"] as const)
   await act(async () => { await vi.advanceTimersByTimeAsync(10_999); });
   expect(screen.getByRole("status")).toHaveTextContent(slow);
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-  expect(screen.getByRole("alert")).toHaveTextContent(connection);
+  expect(screen.getByRole("alert")).toHaveTextContent(timeout);
   expect(timedOut[1]?.signal?.aborted).toBe(true);
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Reintentar" })); });
   expect(screen.getByText("No hay obras que coincidan con los filtros.")).toBeVisible();
@@ -739,7 +757,7 @@ it.each(["", "&page=1"])("keeps the original GET and both deadlines when activat
   await act(async () => { await vi.advanceTimersByTimeAsync(10_999); });
   expect(screen.queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument();
   await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-  expect(screen.getByRole("alert")).toHaveTextContent(connection);
+  expect(screen.getByRole("alert")).toHaveTextContent(timeout);
   expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true);
   await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Reintentar" })); });
   expect(screen.getByText("No hay obras que coincidan con los filtros.")).toBeVisible();
