@@ -1,0 +1,388 @@
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { useState } from "react";
+import { createMemoryRouter, Outlet, RouterProvider, type LoaderFunction, type To } from "react-router";
+import { afterEach, expect, it, vi } from "vitest";
+import { SessionBoundary } from "../auth/session-boundary";
+import type { SessionView } from "../auth/session";
+import JobRoute, { loader, shouldRevalidate } from "./job-route";
+import { accountIds, clientIds, createV1Seed, jobIds, type AccountRole } from "./testing/job.fixtures";
+import { createJobsMockFetch, createJobsMockHandler } from "./testing/job-mock";
+import { createJobMockStore } from "./testing/job-store";
+
+const profiles = {
+  management: "gerencia.demo", finance: "finanzas.demo", supervisor: "supervisor.demo",
+  technician: "tecnico.demo", reader: "consulta.demo", warehouse: "bodega.demo",
+} as const;
+const loading = "Cargando la obra…";
+const unavailable = "La obra no está disponible.";
+const slow = "Omega está tardando en responder…";
+const timeout = "Omega tardó demasiado en responder. Vuelve a intentarlo.";
+const connection = "No pudimos conectar con Omega. Revisa tu conexión y vuelve a intentarlo.";
+const server = "No pudimos completar la solicitud. Inténtalo más tarde.";
+const denied = "Tu perfil no tiene permiso para realizar esta acción.";
+const badRequest = "La solicitud no tiene un formato válido.";
+const expired = "Tu sesión terminó. Inicia sesión de nuevo para continuar.";
+const jobPath = `/jobs/${jobIds["OBR-001"]}`;
+const otherPath = `/jobs/${jobIds["OBR-002"]}`;
+const closedPath = `/jobs/${jobIds["OBR-003"]}`;
+const jobName = "Mantención de cámara de frío N.° 1 (demo)";
+
+function session(role: AccountRole, id: number = accountIds[profiles[role]]): SessionView {
+  return {
+    user: { role, id, displayName: "Persona de prueba" },
+    idleExpiresAt: new Date(Date.now() + 1_800_000).toISOString(),
+    expiresAt: new Date(Date.now() + 28_800_000).toISOString(),
+  };
+}
+
+function mockJobs(role: AccountRole = "management", seed = createV1Seed(), id = accountIds[profiles[role]]) {
+  const fetcher = vi.fn(createJobsMockFetch(createJobsMockHandler({
+    store: createJobMockStore(seed), allowedOrigin: window.location.origin,
+    resolveActor: () => ({ role, accountId: id }),
+  })));
+  vi.stubGlobal("fetch", fetcher);
+  return fetcher;
+}
+
+function open(path: To = jobPath, role: AccountRole = "management", boundary = false, rootLoader?: LoaderFunction) {
+  let change!: (next: SessionView) => void;
+  function SessionOutlet() {
+    const [context, setContext] = useState(() => session(role));
+    change = setContext;
+    return <Outlet context={context} />;
+  }
+  const router = createMemoryRouter([{
+    path: "/", Component: boundary ? SessionBoundary : SessionOutlet, loader: rootLoader, shouldRevalidate: () => true, HydrateFallback: () => null,
+    children: [
+      { path: "jobs/:jobId?/:action?", Component: JobRoute, loader, shouldRevalidate },
+      { index: true, element: <h1>Inicio</h1> },
+    ],
+  }], { initialEntries: [path] });
+  return {
+    ...render(<RouterProvider router={router} />), router,
+    change: (next: SessionView) => act(() => change(next)),
+  };
+}
+
+function problem(status: number, code: string) {
+  return Response.json({ code, message: "Private server message" }, { status });
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { resolve, promise };
+}
+
+function detail() {
+  return screen.getByRole("region", { name: "Detalle de la obra" });
+}
+
+function mockSessionChecks(fetcher: ReturnType<typeof mockJobs>, ...checks: Promise<Response>[]) {
+  const mock = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation((input, init) => new URL(String(input)).pathname === "/api/auth/session"
+    ? checks.shift()! : mock(input, init));
+}
+
+async function expectOutletHidden() {
+  expect(await screen.findByText("Cargando…")).toBeVisible();
+  expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
+  // Browsers drop focus when its target is hidden. jsdom doesn't model that.
+  (document.activeElement as HTMLElement).blur();
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+  localStorage.clear();
+});
+
+it.each([
+  ["management", true, "Obras"], ["finance", false, "Obras"], ["supervisor", true, "Obras"],
+  ["technician", true, "Mis obras"], ["reader", false, "Registro de obras"],
+] as const)("renders only the permitted detail for %s", async (role, operational, menu) => {
+  const seed = createV1Seed();
+  seed.jobs[0].description = "Descripción autorizada";
+  seed.jobs[0].technicianIds.push(accountIds["tecnico.inactivo.demo"]);
+  const fetcher = mockJobs(role, seed);
+  open(jobPath, role);
+  const heading = await screen.findByRole("heading", { name: "Obra", level: 1 });
+  await waitFor(() => expect(heading).toHaveFocus());
+  expect(await screen.findByRole("heading", { name: "Datos de la obra", level: 2 })).toBeVisible();
+
+  const record = within(detail());
+  for (const value of ["OBR-001", jobName, "Agrícola Los Aromos Demo SpA", "Camino Demo km 3, Chillán",
+    "Descripción autorizada", "En proceso", "Pendiente de integración con D8"]) {
+    expect(record.getByText(value)).toBeVisible();
+  }
+  expect(record.getByText("23-11-2026")).toHaveAttribute("datetime", "2026-11-23");
+  expect(record.getByText("04-12-2026")).toHaveAttribute("datetime", "2026-12-04");
+  expect(record.queryByText("Fecha de cierre")).not.toBeInTheDocument();
+  const team = ["Equipo actual", "Supervisor", "Técnicos", "Supervisora Demo Uno", "Técnica de prueba", "Técnico Inactivo Demo", "(Cuenta inactiva)"];
+  for (const label of team) {
+    if (operational) expect(record.getByText(label)).toBeVisible();
+    else expect(record.queryByText(label)).not.toBeInTheDocument();
+  }
+  expect(record.queryByText("tecnico.demo")).not.toBeInTheDocument();
+  expect(record.queryByText(/closedBy|snapshot|version|createdAt/)).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { current: "page", name: menu })).toBeVisible();
+  expect(screen.getByRole("link", { name: "Volver al registro" })).toHaveAttribute("href", "/jobs");
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(String(fetcher.mock.lastCall![0])).toBe(window.location.origin + "/api" + jobPath);
+  expect(fetcher.mock.lastCall![1]).toMatchObject({ method: "GET", cache: "no-store", credentials: "same-origin" });
+});
+
+it.each([jobPath, "/jobs/007"])("denies warehouse before validating or fetching %s", async path => {
+  const fetcher = mockJobs("warehouse");
+  open(path, "warehouse");
+  expect(await screen.findByRole("heading", { name: "Acceso restringido" })).toHaveFocus();
+  expect(screen.getByText(new RegExp(denied.replace(".", "\\.")))).toBeVisible();
+  expect(screen.queryByText(unavailable)).not.toBeInTheDocument();
+  expect(screen.queryByRole("region", { name: "Detalle de la obra" })).not.toBeInTheDocument();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("shows a retained inactive supervisor and no technicians or description when absent", async () => {
+  const seed = createV1Seed();
+  seed.jobs[0].technicianIds = [];
+  seed.accounts.find(account => account.id === seed.jobs[0].supervisorId)!.isActive = false;
+  mockJobs("management", seed);
+  open();
+  expect(await screen.findByText("Sin técnicos asignados")).toBeVisible();
+  expect(screen.getByText("Sin descripción registrada")).toBeVisible();
+  expect(screen.getByText("Supervisora Demo Uno").parentElement).toHaveTextContent("(Cuenta inactiva)");
+  expect(screen.queryByRole("list", { name: "Técnicos" })).not.toBeInTheDocument();
+});
+
+it("renders the maximum current team in account order", async () => {
+  const seed = createV1Seed();
+  const technicians = Array.from({ length: 100 }, (_, i) => ({
+    id: 3001 + i, displayName: `Técnico ${i + 1}`, username: `tecnico${3001 + i}.demo`,
+    role: "technician" as const, isActive: true,
+  }));
+  seed.accounts.push(...technicians);
+  seed.jobs[0].technicianIds = technicians.map(account => account.id).reverse();
+  mockJobs("management", seed);
+  open();
+  const team = await screen.findByRole("region", { name: "Equipo actual" });
+  expect(within(team).getAllByRole("listitem").map(item => item.textContent)).toEqual(technicians.map(account => account.displayName));
+});
+
+it.each([null, "2026-11-09T01:15:00.123456Z"])("renders closedAt %s independently of the planned end", async closedAt => {
+  const seed = createV1Seed();
+  seed.jobs[2].closedAt = closedAt;
+  mockJobs("finance", seed);
+  open(closedPath, "finance");
+  expect(await screen.findByText("Fecha de cierre")).toBeVisible();
+  expect(screen.getByText("Finalizada")).toBeVisible();
+  expect(screen.getByText("06-11-2026")).toHaveAttribute("datetime", "2026-11-06");
+  if (closedAt) {
+    const time = detail().querySelector(`time[datetime="${closedAt}"]`);
+    expect(time).toBeVisible();
+    expect(time).toHaveTextContent(/08[-/]11[-/]26.*22:15/);
+    expect(screen.queryByText("Sin fecha de cierre registrada")).not.toBeInTheDocument();
+  } else expect(screen.getByText("Sin fecha de cierre registrada")).toBeVisible();
+});
+
+it.each(["supervisor", "technician"] as const)("makes out-of-scope and nonexistent records indistinguishable for %s", async role => {
+  const fetcher = mockJobs(role);
+  const { router } = open(jobPath, role);
+  expect(await screen.findByText(jobName)).toBeVisible();
+  await act(() => router.navigate(otherPath));
+  const outOfScope = await screen.findByRole("alert");
+  expect(outOfScope).toHaveTextContent(unavailable);
+  expect(detail()).toHaveFocus();
+  expect(screen.queryByText(jobName)).not.toBeInTheDocument();
+  expect(screen.queryByText("Instalación de equipo de frío (demo)")).not.toBeInTheDocument();
+  await act(() => router.navigate("/jobs/2147483647"));
+  expect(await screen.findByRole("alert")).toHaveTextContent(outOfScope.textContent!);
+  expect(screen.queryByRole("button", { name: "Reintentar" })).not.toBeInTheDocument();
+  expect(String(fetcher.mock.lastCall![0])).toMatch(/\/api\/jobs\/2147483647$/);
+});
+
+it.each([1, 2147483647])("accepts boundary ID %s", async id => {
+  const seed = createV1Seed();
+  seed.jobs[0].id = id;
+  mockJobs("management", seed);
+  open(`/jobs/${id}?q=not-sent`);
+  expect(await screen.findByText(jobName)).toBeVisible();
+  expect(String(vi.mocked(fetch).mock.lastCall![0])).toBe(`${window.location.origin}/api/jobs/${id}`);
+});
+
+it.each([
+  [400, "BAD_REQUEST", badRequest, false], [400, "VALIDATION_FAILED", badRequest, false],
+  [401, "SESSION_REQUIRED", expired, false], [403, "FORBIDDEN", denied, false],
+  [403, "REQUEST_ORIGIN_REJECTED", "No pudimos verificar el origen de la solicitud.", false],
+  [404, "UNKNOWN", unavailable, false], [500, "INTERNAL_ERROR", server, true], [500, "UNKNOWN", server, true],
+  [502, "UNKNOWN", server, true], [503, "UNKNOWN", server, true], [504, "UNKNOWN", connection, true],
+] as const)("handles HTTP %s %s safely", async (status, code, message, retry) => {
+  mockJobs().mockResolvedValueOnce(problem(status, code));
+  open();
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent(message);
+  expect(alert).not.toHaveTextContent("Private server message");
+  expect(detail()).toHaveFocus();
+  expect(screen.queryByRole("button", { name: "Reintentar" }) !== null).toBe(retry);
+  expect(screen.queryByText(jobName)).not.toBeInTheDocument();
+});
+
+it("honors a live 401 through the existing session boundary", async () => {
+  mockJobs().mockResolvedValueOnce(Response.json(session("management"))).mockResolvedValueOnce(problem(401, "SESSION_REQUIRED"));
+  const { router } = open(jobPath, "management", true);
+  expect(await screen.findByRole("heading", { name: "Iniciar sesión" })).toBeVisible();
+  expect(router.state.location.pathname).toBe("/");
+  expect(screen.getByText(expired)).toBeVisible();
+  expect(screen.queryByText(jobName)).not.toBeInTheDocument();
+});
+
+it.each(["offline", "invalid JSON", "wrong projection"] as const)("allows a keyboard retry after %s", async failure => {
+  const fetcher = mockJobs();
+  if (failure === "offline") fetcher.mockRejectedValueOnce(new TypeError("Offline"));
+  else fetcher.mockResolvedValueOnce(failure === "invalid JSON" ? new Response("not JSON") : Response.json({ name: jobName }));
+  open();
+  expect(await screen.findByRole("alert")).toHaveTextContent(failure === "offline" ? connection : "La respuesta de Omega no tiene el formato esperado.");
+  const button = screen.getByRole("button", { name: "Reintentar" });
+  expect(button).toHaveClass("min-h-11");
+  button.focus();
+  await userEvent.keyboard("{Enter}");
+  expect(await screen.findByText(jobName)).toBeVisible();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(String(fetcher.mock.calls[1][0])).toBe(String(fetcher.mock.calls[0][0]));
+});
+
+it.each(["fetch", "response body"])("announces a slow %s at 4 s and times out at 15 s", async phase => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const cancel = vi.fn();
+  const fetcher = mockJobs();
+  if (phase === "fetch") fetcher.mockReturnValueOnce(new Promise<Response>(() => {}));
+  else fetcher.mockResolvedValueOnce(new Response(new ReadableStream({ cancel })));
+  open();
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(screen.getByRole("status")).toHaveTextContent(loading);
+  expect(screen.getByRole("heading", { name: "Obra", level: 1 })).toHaveFocus();
+  expect(screen.getByRole("link", { name: "Volver al registro" })).toHaveClass("min-h-11");
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_999); });
+  expect(screen.getByRole("status")).toHaveTextContent(loading);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(screen.getByRole("status")).toHaveTextContent(slow);
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_999); });
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(screen.getByRole("alert")).toHaveTextContent(timeout);
+  expect(detail()).toHaveFocus();
+  expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true);
+  expect(cancel).toHaveBeenCalledTimes(Number(phase === "response body"));
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Reintentar" })); });
+  expect(screen.getByText(jobName)).toBeVisible();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it.each([200, 401])("aborts a stale %s before navigation commits and never publishes it", async status => {
+  const old = deferred<Response>();
+  const gate = deferred<null>();
+  const rootLoader = vi.fn<LoaderFunction>().mockResolvedValueOnce(null).mockReturnValueOnce(gate.promise);
+  const fetcher = mockJobs();
+  const valid = await fetcher(new URL("/api" + jobPath, window.location.origin));
+  fetcher.mockClear().mockReturnValueOnce(old.promise);
+  const { router } = open(jobPath, "management", false, rootLoader);
+  const back = await screen.findByRole("link", { name: "Volver al registro" });
+  const dispatch = vi.spyOn(window, "dispatchEvent");
+  await act(async () => {
+    back.click();
+    expect(router.state.navigation.state).toBe("loading");
+    expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    old.resolve(status === 401 ? problem(401, "SESSION_REQUIRED") : valid);
+  });
+  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(screen.queryByText(jobName)).not.toBeInTheDocument();
+  expect(dispatch.mock.calls.some(([event]) => event.type === "omega:session-required")).toBe(false);
+  await act(async () => { gate.resolve(null); });
+  expect(await screen.findByRole("grid")).toBeVisible();
+});
+
+it("hides a loaded detail while the next path is blocked, then clears it on access loss", async () => {
+  const gate = deferred<null>();
+  const rootLoader = vi.fn<LoaderFunction>().mockResolvedValueOnce(null).mockReturnValueOnce(gate.promise);
+  const fetcher = mockJobs("supervisor");
+  const { router, change, unmount } = open(jobPath, "supervisor", false, rootLoader);
+  await screen.findByText(jobName);
+  act(() => { void router.navigate(closedPath); });
+  await waitFor(() => expect(screen.queryByText(jobName)).not.toBeInTheDocument());
+  expect(screen.getByRole("status")).toHaveTextContent(loading);
+  expect(fetcher).toHaveBeenCalledOnce();
+  await act(async () => { gate.resolve(null); });
+  expect(await screen.findByText("Sin fecha de cierre registrada")).toBeVisible();
+
+  fetcher.mockResolvedValueOnce(problem(404, "NOT_FOUND"));
+  change(session("supervisor", accountIds["supervisor2.demo"]));
+  expect(screen.queryByText("Sin fecha de cierre registrada")).not.toBeInTheDocument();
+  expect(await screen.findByRole("alert")).toHaveTextContent(unavailable);
+  const pending = deferred<Response>();
+  fetcher.mockReturnValueOnce(pending.promise);
+  change(session("reader"));
+  expect(fetcher.mock.lastCall![1]?.signal?.aborted).toBe(false);
+  unmount();
+  expect(fetcher.mock.lastCall![1]?.signal?.aborted).toBe(true);
+});
+
+it("returns by keyboard to the exact applied filters and numbered page", async () => {
+  const seed = createV1Seed();
+  const job = seed.jobs[0];
+  seed.jobs = Array.from({ length: 21 }, (_, i) => ({ ...job, id: i + 1, jobCode: `OBR-${101 + i}` }));
+  const query = `?status=en_proceso&q=Demo&clientId=${clientIds["CLI-01"]}&from=2026-11-23&to=2026-12-04&supervisorId=${job.supervisorId}&technicianId=${job.technicianIds[0]}&page=2`;
+  const fetcher = mockJobs("management", seed);
+  const access = session("management");
+  const entry = deferred<Response>();
+  const returnCheck = deferred<Response>();
+  mockSessionChecks(fetcher, Promise.resolve(Response.json(access)), entry.promise, returnCheck.promise);
+  const { router } = open("/jobs" + query, "management", true);
+  const user = userEvent.setup();
+  const rowLink = await screen.findByRole("link", { name: "OBR-121" });
+  expect(rowLink).toHaveAttribute("href", "/jobs/21");
+  screen.getByRole("region", { name: "Registro de obras" }).focus();
+  await user.tab();
+  await user.keyboard("{ArrowRight}");
+  await user.tab();
+  expect(rowLink).toHaveFocus();
+  await user.keyboard("{Enter}");
+  await expectOutletHidden();
+  await act(async () => { entry.resolve(Response.json(access)); });
+  expect(await screen.findByRole("heading", { name: "Datos de la obra", level: 2 })).toBeVisible();
+  expect(router.state.location.pathname).toBe("/jobs/21");
+  expect(screen.getByRole("heading", { name: "Obra", level: 1 })).toHaveFocus();
+  const back = screen.getByRole("link", { name: "Volver al registro" });
+  expect(back).toHaveAttribute("href", "/jobs" + query);
+  back.focus();
+  await user.keyboard("{Enter}");
+  await expectOutletHidden();
+  await act(async () => { returnCheck.resolve(Response.json(access)); });
+  expect((await screen.findByRole("heading", { name: "Obras", level: 1 }))).toHaveFocus();
+  expect(await screen.findByRole("link", { name: "OBR-121" })).toBeVisible();
+  expect(screen.getByText("Página 2 de 2 · Total de obras: 21")).toBeVisible();
+  expect(router.state.location.search).toBe(query);
+  expect(new URL(String(fetcher.mock.lastCall![0])).searchParams.get("offset")).toBe("20");
+});
+
+it("focuses the malformed ID error when the session check reveals it", async () => {
+  const access = session("management");
+  const check = deferred<Response>();
+  const fetcher = mockJobs();
+  mockSessionChecks(fetcher, Promise.resolve(Response.json(access)), check.promise);
+  const { router } = open("/jobs", "management", true);
+  await screen.findByRole("grid");
+  await act(() => router.navigate("/jobs/007"));
+  await expectOutletHidden();
+  await act(async () => { check.resolve(Response.json(access)); });
+  expect(await screen.findByRole("alert")).toHaveTextContent(unavailable);
+  expect(detail()).toHaveFocus();
+  expect(fetcher.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
+    "/api/auth/session", "/api/jobs", "/api/auth/session",
+  ]);
+});
+
+it.each(["https://example.test", "//example.test", 100, "?q=A#B"])("only allows the register as return destination for state %s", async registerSearch => {
+  mockJobs();
+  open({ pathname: jobPath, state: { registerSearch } } as To);
+  expect(await screen.findByRole("link", { name: "Volver al registro" })).toHaveAttribute("href", "/jobs");
+});

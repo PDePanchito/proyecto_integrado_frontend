@@ -343,15 +343,15 @@ it("explains the version-only PATCH shape even when the version is invalid", asy
   expect(fetcher).not.toHaveBeenCalled();
 });
 
-it.each([[409, "FUTURE_CODE"], [404, "JOB_CLOSED"], [500, "toString"]] as const)(
-  "falls back to generic feedback for HTTP %s with code %s", async (status, code) => {
-    const error = await getFailure(status, { code, message: "private server text" });
-    expect(error).toMatchObject({ status, code: `HTTP_${status}` });
-    expect(jobError(error, "read")).toEqual({
-      message: "No pudimos completar la solicitud. Inténtalo de nuevo.", fields: {}, recovery: "retry",
-    });
-  },
-);
+it.each([
+  [409, "FUTURE_CODE", "No pudimos completar la solicitud. Inténtalo de nuevo.", "retry"],
+  [404, "JOB_CLOSED", "La obra no está disponible.", "return-to-list"],
+  [500, "toString", "No pudimos completar la solicitud. Inténtalo más tarde.", "retry"],
+] as const)("falls back to safe status feedback for HTTP %s with code %s", async (status, code, message, recovery) => {
+  const error = await getFailure(status, { code, message: "private server text" });
+  expect(error).toMatchObject({ status, code: `HTTP_${status}` });
+  expect(jobError(error, "read")).toEqual({ message, fields: {}, recovery });
+});
 
 it.each([[409, "JOB_CODE_TAKEN"], [404, "NOT_FOUND"]] as const)(
   "uses generic list feedback for HTTP %s with code %s", async (status, code) => {

@@ -103,6 +103,10 @@ function fieldMessage(field: string, code: ValidationCode) {
   return queryMessages[field]?.[code] ?? messages[code];
 }
 
+export const jobUnavailable: JobFeedback = {
+  message: "La obra no está disponible.", fields: {}, recovery: "return-to-list",
+};
+
 const failures: Record<string, {
   status: number; message: string; recovery: JobRecovery; field?: string; endpoints?: readonly JobEndpoint[];
 }> = {
@@ -112,7 +116,7 @@ const failures: Record<string, {
   REQUEST_ORIGIN_REJECTED: {
     status: 403, message: "No pudimos verificar el origen de la solicitud. Abre Omega desde su dirección habitual.", recovery: "none",
   },
-  NOT_FOUND: { status: 404, message: "La obra no está disponible.", recovery: "return-to-list", endpoints: ["read", "metadata", "assignments"] },
+  NOT_FOUND: { status: 404, message: jobUnavailable.message, recovery: jobUnavailable.recovery, endpoints: ["read", "metadata", "assignments"] },
   JOB_CODE_TAKEN: {
     status: 409, message: "Este código de obra ya está registrado. Revisa la obra existente.", recovery: "find-existing-job", field: "jobCode",
     endpoints: ["create"],
@@ -170,7 +174,9 @@ export function jobValidationFailure(issues: ValidationIssues, endpoint: JobEndp
   if (endpoint === "metadata" && issues.body === "REQUIRED") {
     fields.body = "Indica al menos un campo para actualizar.";
   }
-  const message = operations[endpoint] === "query" ? "Revisa los filtros indicados." : "Revisa los campos indicados antes de guardar.";
+  const operation = operations[endpoint];
+  const message = operation === "query" ? "Revisa los filtros indicados."
+    : operation === "read" ? failures.BAD_REQUEST.message : "Revisa los campos indicados antes de guardar.";
   return new JobFailure("VALIDATION_FAILED", 400, { message, fields, recovery: "correct-input" });
 }
 
@@ -212,15 +218,16 @@ export function jobError(error: unknown, operation: JobOperation): JobFeedback {
     if (status === 401) {
       return { message: failures.SESSION_REQUIRED.message, fields: {}, recovery: "sign-in" };
     }
+    if (status === 404 && operation === "read") return jobUnavailable;
     if (status === undefined && (code === "NETWORK" || code === "TIMEOUT")) {
-      const message = code === "TIMEOUT" && operation === "query" ? timeoutMessage : connectionMessage;
+      const message = code === "TIMEOUT" && (operation === "read" || operation === "query") ? timeoutMessage : connectionMessage;
       return requestFeedback(message, operation);
     }
     if (status === 504) return requestFeedback(connectionMessage, operation);
     if (status === undefined && code === "INVALID_RESPONSE") {
       return requestFeedback("La respuesta de Omega no tiene el formato esperado.", operation);
     }
-    if ((operation === "query" && status === 500) || status === 502 || status === 503) {
+    if (((operation === "read" || operation === "query") && status === 500) || status === 502 || status === 503) {
       return requestFeedback(failures.INTERNAL_ERROR.message, operation);
     }
     if (status !== undefined && status >= 400 && status < 500) {

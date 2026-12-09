@@ -54,7 +54,12 @@ test("returns an uncached HTML 404 for invalid job URLs", async () => {
     assert.match(response.headers.get("content-type"), /text\/html/);
     assert.equal(response.headers.get("cache-control"), "private, no-store");
     const html = await response.text();
-    assert.match(html, /Página no encontrada/);
+    if (/^\/jobs\/\d+$/.test(path)) {
+      assert.match(html, /Cargando…/);
+      assert.doesNotMatch(html, /Cargando la obra|OBR-00[123]/);
+    } else {
+      assert.match(html, /Página no encontrada/);
+    }
     assert.doesNotMatch(html, /fyag-omega-backend|OMEGA_API_ORIGIN|SESSION_SIGNING_KEY/);
   }
 });

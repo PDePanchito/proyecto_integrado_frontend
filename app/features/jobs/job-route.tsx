@@ -1,14 +1,18 @@
-import { useLocation, useOutletContext, useParams, type LoaderFunctionArgs, type ShouldRevalidateFunctionArgs } from "react-router";
+import { useContext } from "react";
+import { data, useLocation, useOutletContext, useParams, type LoaderFunctionArgs, type ShouldRevalidateFunctionArgs } from "react-router";
+import { SessionReadContext } from "../auth/session-boundary";
 import type { SessionView } from "../auth/session";
 import { WorkspaceLayout } from "../navigation/workspace-layout";
-import { canReadJobs, jobsTitle } from "./job-access";
+import { jobsTitle } from "./job-access";
+import { JobDetail } from "./job-detail";
 import { JobList } from "./job-list";
 import { parseJobId } from "./job-query";
 
 export function loader({ params: { jobId, action } }: LoaderFunctionArgs) {
-  if (action !== undefined || (jobId !== undefined && parseJobId(jobId) === undefined)) {
-    throw new Response(null, { status: 404, headers: { "Cache-Control": "private, no-store" } });
-  }
+  const notFound = { status: 404, headers: { "Cache-Control": "private, no-store" } };
+  if (action !== undefined || jobId === "new") throw new Response(null, notFound);
+  // Preserve the HTTP 404 without bypassing the session or the detail's unavailable state.
+  if (jobId !== undefined && parseJobId(jobId) === undefined) return data(null, notFound);
   return null;
 }
 
@@ -21,19 +25,25 @@ export function shouldRevalidate({ currentUrl, nextUrl, defaultShouldRevalidate 
 
 export default function JobRoute() {
   const session = useOutletContext<SessionView | undefined>();
-  const { pathname, key } = useLocation();
+  const outletVisible = !useContext(SessionReadContext)?.suspended;
+  const { key } = useLocation();
   const { jobId } = useParams();
   if (!session) throw new Response(null, { status: 404 });
   const role = session.user.role;
-  if (jobId === undefined && role !== "warehouse") {
-    return <WorkspaceLayout session={session} focusKey={key} screen={{
+  const readKey = JSON.stringify([session.user.id, role, session.expiresAt, key]);
+  if (role === "warehouse") return <WorkspaceLayout session={session} focusKey={readKey} focusHeading={outletVisible} screen={undefined} />;
+  if (jobId === undefined) {
+    return <WorkspaceLayout session={session} focusKey={readKey} focusHeading={outletVisible} screen={{
       label: jobsTitle(role)!, description: "Consulta las obras correspondientes a tu perfil.",
     }}>
-      <JobList key={JSON.stringify([session.user.id, role, session.expiresAt, key])} role={role} />
+      <JobList key={readKey} role={role} />
     </WorkspaceLayout>;
   }
-  const screen = canReadJobs(role)
-    ? { label: "Obra", description: "La ficha de obra estará disponible en una próxima versión." }
-    : undefined;
-  return <WorkspaceLayout session={session} focusKey={pathname} screen={screen} />;
+  const id = parseJobId(jobId);
+  // Malformed IDs focus the unavailable state instead of the page heading.
+  return <WorkspaceLayout session={session} focusKey={readKey} focusHeading={outletVisible && id !== undefined} screen={{
+    label: "Obra", description: "Consulta la ficha de la obra.",
+  }}>
+    <JobDetail key={readKey} id={id} role={role} outletVisible={outletVisible} />
+  </WorkspaceLayout>;
 }
