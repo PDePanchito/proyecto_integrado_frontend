@@ -2706,7 +2706,9 @@ it.each([
   const pending = api.getJob(31, "reader", signal());
   await expect(pending).rejects.toMatchObject({ code, status });
   await pending.then(undefined, error => expect(jobError(error, "read")).toEqual({
-    message: "No pudimos completar la solicitud. Inténtalo de nuevo.", fields: {}, recovery: "retry",
+    message: status === 404 ? "La obra no está disponible." : status === 500
+      ? "No pudimos completar la solicitud. Inténtalo más tarde." : "No pudimos completar la solicitud. Inténtalo de nuevo.",
+    fields: {}, recovery: status === 404 ? "return-to-list" : "retry",
   }));
 });
 
@@ -2874,7 +2876,8 @@ it.each(statusCases)("rejects remote validation and unknown 400 failures on %s",
   await expect(validation).rejects.toMatchObject({ status: 400, code: "VALIDATION_FAILED" });
   await expect(validation).rejects.toHaveProperty("feedback", {
     message: operation === "register" || operation === "agenda" || operation === "accounts"
-      ? "Revisa los filtros indicados." : "Revisa los campos indicados antes de guardar.",
+      ? "Revisa los filtros indicados." : operation === "detail"
+        ? "La solicitud no tiene un formato válido." : "Revisa los campos indicados antes de guardar.",
     fields: { [field]: message }, recovery: "correct-input",
   });
   const unknown = run(api);

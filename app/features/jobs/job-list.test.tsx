@@ -15,10 +15,14 @@ import { createJobMockStore } from "./testing/job-store";
 
 // Keep the real adapter in every test except the state-boundary race, which needs a
 // promise that resolves even after the caller aborts it.
-const adapter = vi.hoisted(() => ({ instance: undefined as JobsApi | undefined }));
+const adapter = vi.hoisted(() => ({ instances: [] as JobsApi[] }));
 vi.mock("./job-api", async importOriginal => {
   const actual = await importOriginal<typeof import("./job-api")>();
-  return { ...actual, createJobsApi: () => (adapter.instance = actual.createJobsApi()) };
+  return { ...actual, createJobsApi: () => {
+    const instance = actual.createJobsApi();
+    adapter.instances.push(instance);
+    return instance;
+  } };
 });
 
 const profiles = {
@@ -108,7 +112,7 @@ it.each([
   const fetcher = mockFetch(role);
   open("/jobs", role);
   const table = await screen.findByRole("grid", { name: "Registro de obras" });
-  expect(within(table).getAllByRole("columnheader").map(cell => cell.textContent)).toEqual([
+  expect((await within(table).findAllByRole("columnheader")).map(cell => cell.textContent)).toEqual([
     "Código", "Nombre", "Cliente", "Ubicación", "Fechas planificadas", "Estado", ...(team ? ["Supervisor"] : []),
   ]);
   expect(within(table).getAllByRole("rowheader").map(cell => cell.textContent)).toEqual(codes);
@@ -118,7 +122,7 @@ it.each([
   expect(within(table).getByRole("gridcell", { name: "23-11-2026 – 04-12-2026" })).toBeVisible();
   expect(within(table).getByText("Finalizada")).toBeVisible();
   expect(within(table).queryAllByText("Supervisora Demo Uno")).toHaveLength(team ? 2 : 0);
-  expect(within(table).queryByRole("link")).not.toBeInTheDocument();
+  expect(within(table).getAllByRole("link").map(link => link.textContent)).toEqual(codes);
   const scrollRegion = screen.getByRole("region", { name: "Registro de obras" });
   expect(scrollRegion).toContainElement(table);
   expect(scrollRegion).toHaveClass("overflow-x-auto");
@@ -133,6 +137,14 @@ it.each([
   expect(screen.queryByLabelText("ID de supervisor") !== null).toBe(role === "management");
   expect(screen.queryByLabelText("ID de técnico") !== null).toBe(role === "management");
   expect(lastQuery(fetcher)).toEqual({ limit: "20", offset: "0" });
+});
+
+it("gives a one-character job code a minimum 44 by 44 pixel link target", async () => {
+  const seed = createV1Seed();
+  seed.jobs[0].jobCode = "A";
+  mockFetch("management", seed);
+  open("/jobs");
+  expect(await screen.findByRole("link", { name: "A" })).toHaveClass("min-w-11", "min-h-11");
 });
 
 it("keeps the register and jobs endpoint unavailable to warehouse", async () => {
@@ -403,7 +415,7 @@ it.each([
 it("shows timeout feedback when the initial register GET reaches its 15-second deadline", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const fetcher = mockFetch().mockReturnValueOnce(deferred().promise);
-  const listJobs = vi.spyOn(adapter.instance!, "listJobs");
+  const listJobs = vi.spyOn(adapter.instances[1], "listJobs");
   open("/jobs");
   await act(async () => { await vi.advanceTimersByTimeAsync(0); });
   expect(lastQuery(fetcher)).toEqual({ limit: "20", offset: "0" });
@@ -996,6 +1008,8 @@ it("hides populated results immediately and aborts reads on page, filter, detail
   expect(screen.getByRole("status")).toHaveTextContent(loading);
   await act(() => router.navigate("/jobs?status=en_proceso"));
   expect(fetcher.mock.calls[1][1]?.signal?.aborted).toBe(true);
+  const detail = deferred();
+  fetcher.mockReturnValueOnce(detail.promise);
   await act(() => router.navigate("/jobs/2"));
   expect(fetcher.mock.calls[2][1]?.signal?.aborted).toBe(true);
   expect(screen.getByRole("heading", { name: "Obra", level: 1 })).toBeVisible();
@@ -1005,7 +1019,8 @@ it("hides populated results immediately and aborts reads on page, filter, detail
   await act(() => router.navigate("/jobs"));
   unmount();
   expect(fetcher.mock.calls[3][1]?.signal?.aborted).toBe(true);
-  await act(async () => { old.resolve(empty(20)); next.resolve(empty()); last.resolve(empty()); });
+  expect(fetcher.mock.calls[4][1]?.signal?.aborted).toBe(true);
+  await act(async () => { old.resolve(empty(20)); next.resolve(empty()); detail.resolve(empty()); last.resolve(empty()); });
 });
 
 it.each([200, 401])("ignores a stale %s response after the account or role changes", async status => {
@@ -1029,7 +1044,7 @@ it("does not publish a successful result from an adapter that resolves after can
   const fetcher = mockFetch("reader");
   let release!: (data: JobPage<JobSummary>) => void;
   const stale = new Promise<JobPage<JobSummary>>(resolve => { release = resolve; });
-  const listJobs = vi.spyOn(adapter.instance!, "listJobs").mockReturnValueOnce(stale);
+  const listJobs = vi.spyOn(adapter.instances[1], "listJobs").mockReturnValueOnce(stale);
   const { changeSession } = open("/jobs");
   await screen.findByText(loading);
   changeSession(sessionFor("reader"));

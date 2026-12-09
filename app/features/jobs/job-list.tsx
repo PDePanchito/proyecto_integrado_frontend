@@ -1,19 +1,19 @@
 import { Button } from "@heroui/react";
-import { useContext, useLayoutEffect, useRef, useState, type FormEvent } from "react";
-import { Link, UNSAFE_DataRouterContext, useLocation, useNavigate, useNavigation, useSearchParams } from "react-router";
+import { useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { CollectionFeedback } from "../../components/collection-feedback";
 import { LabeledField } from "../../components/labeled-field";
 import { RecordTable } from "../../components/record-table";
 import type { RecordTableColumns } from "../../components/record-table.types";
 import { AppError } from "../../lib/http/errors";
-import { SessionReadContext } from "../auth/session-boundary";
 import { createJobsApi } from "./job-api";
 import { jobError, jobValidationFailure, type JobFeedback } from "./job-errors";
 import { JobPagination, registerLinkStyle } from "./job-pagination";
 import { jobPageSize } from "./job-query";
 import { assignmentFields, readRegisterQuery, registerFields, registerHref, statusHref, withoutFilters } from "./job-register-query";
 import type { ValidationIssues } from "./job-validation";
-import type { JobFilters, JobPage, JobReadRole, JobStatus, JobSummary } from "./job";
+import type { JobReadRole, JobStatus, JobSummary } from "./job";
+import { useJobRead } from "./use-job-read";
 
 const labels = {
   q: "Buscar por código, nombre o cliente",
@@ -25,9 +25,12 @@ const tabs = ["en_proceso", "finalizada", undefined] as const;
 const jobsApi = createJobsApi();
 const invalidFilters = "Revisa los filtros indicados.";
 
-type Row = Omit<JobSummary, "id"> & { id: string };
+type Row = Omit<JobSummary, "id"> & { id: string; registerSearch: string };
 const columns: RecordTableColumns<Row> = [
-  { id: "jobCode", label: "Código", render: row => <span className="whitespace-nowrap">{row.jobCode}</span> },
+  { id: "jobCode", label: "Código", render: row => <Link
+    className={`${registerLinkStyle} min-w-11 whitespace-nowrap`} to={`/jobs/${row.id}`} state={{ registerSearch: row.registerSearch }}>
+    {row.jobCode}
+  </Link> },
   { id: "name", label: "Nombre", cellClassName: "min-w-40", render: row => row.name },
   { id: "client", label: "Cliente", cellClassName: "min-w-36", render: row => row.client.name },
   { id: "location", label: "Ubicación", cellClassName: "min-w-36", render: row => row.location },
@@ -45,73 +48,21 @@ function civilDate(date: string) {
   return date.split("-").reverse().join("-");
 }
 
-type ReadState =
-  | { state: "loading"; slow: boolean }
-  | { state: "ready"; result: JobPage<JobSummary> }
-  | { state: "error"; feedback: JobFeedback; forbidden: boolean };
-
-function useRegisterRead(filters: JobFilters | undefined, role: JobReadRole, pending: boolean) {
-  const { router } = useContext(UNSAFE_DataRouterContext)!;
-  const session = useContext(SessionReadContext);
-  const runtime = session?.runtime;
-  const paused = pending || session?.suspended;
-  const locationKey = useLocation().key;
-  const [attempt, setAttempt] = useState(0);
-  const [settled, setSettled] = useState<{ attempt: number; value: ReadState }>();
-  useLayoutEffect(() => {
-    if (paused) {
-      setSettled(undefined);
-      return;
-    }
-    if (!filters) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    const notice = setTimeout(() => setSettled({ attempt, value: { state: "loading", slow: true } }), 4_000);
-    const cancel = () => {
-      controller.abort();
-      clearTimeout(notice);
-    };
-    // Router notifications are synchronous, even when React defers the navigation commit.
-    const unsubscribe = router.subscribe(({ location, navigation }) => {
-      if (navigation.state !== "idle" || location.key !== locationKey) cancel();
-    });
-    // A stale 401 can end the session before React commits the suspended outlet.
-    const unsubscribeSession = runtime?.subscribe(() => {
-      const access = runtime.snapshot();
-      if (access.state !== "active") cancel();
-      else if (access.suspended) {
-        cancel();
-        // Restart even if React batches a fast verification with the suspension.
-        setAttempt(n => n + 1);
-      }
-    });
-    void jobsApi.listJobs(filters, role, signal).then(
-      result => {
-        if (!signal.aborted) setSettled({ attempt, value: { state: "ready", result } });
-      },
-      error => {
-        if (!signal.aborted) setSettled({ attempt, value: {
-          state: "error", feedback: jobError(error, "query"),
-          forbidden: error instanceof AppError && error.status === 403 && error.code !== "REQUEST_ORIGIN_REJECTED",
-        } });
-      },
-    ).finally(() => clearTimeout(notice));
-    return () => {
-      unsubscribe();
-      unsubscribeSession?.();
-      cancel();
-    };
-  }, [attempt, filters, role, paused, runtime, router, locationKey]);
-  const read: ReadState = settled?.attempt === attempt ? settled.value : { state: "loading", slow: false };
-  return { read, retry: () => setAttempt(n => n + 1) };
+function registerError(error: unknown) {
+  return {
+    feedback: jobError(error, "query"),
+    forbidden: error instanceof AppError && error.status === 403 && error.code !== "REQUEST_ORIGIN_REJECTED",
+  };
 }
 
 export function JobList({ role }: { role: JobReadRole }) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  const pending = useNavigation().state !== "idle";
+  const { search } = useLocation();
   const [{ parsed, invalid }] = useState(() => readRegisterQuery(params, role));
-  const { read, retry } = useRegisterRead(invalid.size ? undefined : parsed.value, role, pending);
+  const filters = invalid.size ? undefined : parsed.value;
+  const request = useMemo(() => filters && ((signal: AbortSignal) => jobsApi.listJobs(filters, role, signal)), [filters, role]);
+  const { read, pending, retry } = useJobRead(request, registerError);
   const [submitted, setSubmitted] = useState<JobFeedback>();
   const form = useRef<HTMLFormElement>(null);
   const edited = useRef(new Set<string>());
@@ -182,7 +133,7 @@ export function JobList({ role }: { role: JobReadRole }) {
     return <>
       {items.length > 0 && <RecordTable label="Registro de obras"
         columns={role === "management" || role === "supervisor" ? supervisedColumns : columns}
-        rows={items.map(item => ({ ...item, id: String(item.id) }))} />}
+        rows={items.map(item => ({ ...item, id: String(item.id), registerSearch: search }))} />}
       <JobPagination params={params} page={offset / jobPageSize + 1} total={total} limit={limit} pastEnd={!items.length} />
     </>;
   }

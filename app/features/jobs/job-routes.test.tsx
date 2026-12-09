@@ -1,5 +1,5 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
-import { createMemoryRouter, isRouteErrorResponse, Outlet, RouterProvider } from "react-router";
+import { createMemoryRouter, createStaticHandler, isRouteErrorResponse, Outlet, RouterProvider } from "react-router";
 import { expect, it, vi } from "vitest";
 import { ErrorBoundary } from "../../root";
 import type { SessionView } from "../auth/session";
@@ -41,7 +41,7 @@ const registerFor = (role: NavigationRole) => roles.find(item => item.role === r
 
 const unavailable = "Tu perfil no tiene permiso para realizar esta acción. Solicita acceso a la persona administradora.";
 const registerText = "Consulta las obras correspondientes a tu perfil.";
-const detailText = "La ficha de obra estará disponible en una próxima versión.";
+const detailText = "Consulta la ficha de la obra.";
 const agendaText = "La agenda estará disponible en una próxima versión.";
 const sessionFor = (role: NavigationRole): SessionView => ({
   user: { id: 1, displayName: "Persona de prueba", role },
@@ -50,7 +50,9 @@ const sessionFor = (role: NavigationRole): SessionView => ({
 
 function open(path: string, session?: SessionView) {
   const fetcher = vi.spyOn(globalThis, "fetch").mockImplementation(async input => {
-    const offset = Number(new URL(String(input)).searchParams.get("offset"));
+    const url = new URL(String(input));
+    if (url.pathname.startsWith("/api/jobs/")) return new Promise<Response>(() => {});
+    const offset = Number(url.searchParams.get("offset"));
     return Response.json({ items: [], total: 0, limit: 20, offset });
   });
   const onError = vi.fn();
@@ -107,16 +109,16 @@ it.each(roles.flatMap(({ role, profile, register, agenda, menu }) => [
   const active = within(nav).queryByRole("link", { current: "page" });
   if (path.startsWith("/jobs") && registerFor(role)) expect(active).toHaveTextContent(registerFor(role)!);
   else expect(active).not.toBeInTheDocument();
-  expect(fetcher).toHaveBeenCalledTimes(Number(path === "/jobs" && Boolean(label)));
+  expect(fetcher).toHaveBeenCalledTimes(Number(path.startsWith("/jobs") && Boolean(label)));
 });
 
 const invalidIds = [
   "0", "00", "007", "01", "2147483648", "9999999999", "99999999999999999999",
-  "-1", "+1", "%201", "1%20", "1.0", "1e3", "0x1", "２", "%0A", "2%0A", "abc", "new",
+  "-1", "+1", "+8", "%201", "1%20", "1.0", "1.5", "1e3", "1e1", "00000000001", "0x1", "２", "%0A", "2%0A", "abc",
 ];
 
 it.each([
-  ...invalidIds.flatMap(id => [`/jobs/${id}`, `/jobs/${id}/edit`]),
+  ...invalidIds.map(id => `/jobs/${id}/edit`), "/jobs/new", "/jobs/new/edit",
   "/jobs/1/edit", "/jobs/2/edit", "/jobs/2147483647/edit", "/jobs/2/otra",
 ])(
   "returns a root 404 for %s", async path => {
@@ -126,6 +128,25 @@ it.each([
     expect(isRouteErrorResponse(error) && error.status).toBe(404);
   },
 );
+
+it.each(invalidIds)("keeps the worker's uncached document 404 and session shell for malformed ID %s", async id => {
+  const { query } = createStaticHandler([{ id: "jobs", path: "/jobs/:jobId?/:action?", loader }]);
+  const response = await query(new Request(`https://omega.example.test/jobs/${id}`));
+  expect(response).toMatchObject({
+    statusCode: 404, errors: null,
+    loaderHeaders: { jobs: new Headers({ "Cache-Control": "private, no-store" }) },
+  });
+});
+
+it.each([...invalidIds, "new"])("shows the same page 404 without fetching job ID %s", async id => {
+  const { fetcher, router, onError } = open(`/jobs/${id}`, sessionFor("management"));
+  expect(await screen.findByRole("heading", { name: "Página no encontrada", level: 1 })).toBeVisible();
+  expect(screen.getByText("Revisa la dirección o vuelve al inicio.")).toBeVisible();
+  expect(screen.getByRole("link", { name: "Volver al inicio" })).toHaveAttribute("href", "/");
+  expect(screen.queryByText("La obra no está disponible.")).not.toBeInTheDocument();
+  expect(router.state.errors?.root ?? onError.mock.calls[0][0]).toHaveProperty("status", 404);
+  expect(fetcher).not.toHaveBeenCalled();
+});
 
 it.each(["/jobs", "/jobs/1", "/jobs/2", "/jobs/31", "/jobs/999999999", "/jobs/2147483647"])("accepts %s in the job loader", async path => {
   const { router } = open(path, sessionFor("management"));
@@ -155,7 +176,6 @@ it("moves focus on route changes and uses the root 404 after client navigation",
   expect(screen.getByRole("heading", { name: "Mis obras" })).toHaveFocus();
   await act(() => router.navigate("/jobs/007"));
   expect(screen.getByRole("heading", { name: "Página no encontrada" })).toBeVisible();
-  expect(router.state.errors?.root).toMatchObject({ status: 404 });
 });
 
 it("preserves the technician landing, section focus and forbidden fallback under /panel", async () => {

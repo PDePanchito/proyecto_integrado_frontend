@@ -9,13 +9,13 @@ type Screen = { label: string; description: string };
 type HeadingStyle = CSSProperties & { "--longest-word-em": number };
 const headingTypography = "hyphens-manual break-normal font-semibold tracking-tight";
 
-export function WorkspaceLayout({ session, focusKey, screen, children }: {
-  session: SessionView; focusKey: string | undefined; screen: Screen | undefined; children?: ReactNode;
+export function WorkspaceLayout({ session, focusKey, focusHeading = true, screen, children }: {
+  session: SessionView; focusKey: string | undefined; focusHeading?: boolean; screen: Screen | undefined; children?: ReactNode;
 }) {
   const { id, displayName, role } = session.user;
   const heading = useRef<HTMLHeadingElement>(null);
   const sizingProbe = useRef<HTMLSpanElement>(null);
-  useEffect(() => { heading.current?.focus(); }, [focusKey, id]);
+  useEffect(() => { if (focusHeading) heading.current?.focus(); }, [focusHeading, focusKey, id]);
   const title = screen?.label ?? "Acceso restringido";
   useLayoutEffect(() => {
     const probe = sizingProbe.current!;
