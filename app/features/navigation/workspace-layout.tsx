@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { Link } from "react-router";
 import type { SessionView } from "../auth/session";
 import { profiles } from "./role-navigation";
@@ -6,8 +6,8 @@ import { WorkspaceNavigation } from "./workspace-navigation";
 
 type Screen = { label: string; description: string };
 
-export function WorkspaceLayout({ session, focusKey, screen }: {
-  session: SessionView; focusKey: string | undefined; screen: Screen | undefined;
+export function WorkspaceLayout({ session, focusKey, screen, children }: {
+  session: SessionView; focusKey: string | undefined; screen: Screen | undefined; children?: ReactNode;
 }) {
   const { id, displayName, role } = session.user;
   const heading = useRef<HTMLHeadingElement>(null);
@@ -24,6 +24,7 @@ export function WorkspaceLayout({ session, focusKey, screen }: {
       <h1 className="wrap-anywhere text-3xl font-semibold tracking-tight" ref={heading} tabIndex={-1}>{title}</h1>
       <p className="mt-3">{screen?.description ?? "Tu perfil no tiene permiso para realizar esta acción. Solicita acceso a la persona administradora."}</p>
       {!screen && <Link className="mt-3 inline-flex min-h-11 items-center text-accent underline" to="/">Volver al inicio</Link>}
+      {children}
     </section>
   </div>;
 }
