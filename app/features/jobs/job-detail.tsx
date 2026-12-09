@@ -73,10 +73,11 @@ const offlineFeedback = describeError(new AppError("NETWORK", "cargar la obra", 
 
 export function JobDetail({ id, role, outletVisible }: { id: number; role: JobReadRole; outletVisible: boolean }) {
   const { state } = useLocation();
-  const search: unknown = state?.registerSearch;
+  const fromAgenda = typeof state?.agendaSearch === "string";
+  const search: unknown = fromAgenda ? state.agendaSearch : state?.registerSearch;
   // Only the query is retained. The pathname is fixed, even for manipulated history state.
   const register = {
-    pathname: "/jobs",
+    pathname: fromAgenda ? "/agenda" : "/jobs",
     search: typeof search === "string" && search.startsWith("?") && !search.includes("#") ? search : "",
   };
   const request = useMemo(() => (signal: AbortSignal) => jobsApi.getJob(id, role, signal), [id, role]);
@@ -104,7 +105,7 @@ export function JobDetail({ id, role, outletVisible }: { id: number; role: JobRe
   // leave it, never a record, link with history state, or session data.
   return <>
     <div className={detailStyle}>
-      <Link className={`${registerLinkStyle} w-fit max-w-full`} to={register}>Volver al registro</Link>
+      <Link className={`${registerLinkStyle} w-fit max-w-full`} to={register}>{fromAgenda ? "Volver a la agenda" : "Volver al registro"}</Link>
       {!showOffline && results}
     </div>
     {showOffline && createPortal(results, document.getElementById("contenido")!)}

@@ -9,7 +9,7 @@ export default function ProtectedSection() {
   const { section } = useParams();
   if (!session) throw new Response(null, { status: 404 });
   const current = destinations(session.user.role).find(item => item.id === section);
-  if (current?.target && (current.id === "jobs" || current.id === "assigned")) {
+  if (current?.target && (current.id === "jobs" || current.id === "assigned" || current.id === "day" || current.id === "agenda")) {
     return <Navigate replace to={current.target} />;
   }
   return <WorkspaceLayout session={session} focusKey={section} screen={current?.id === "register" ? undefined : current}>

@@ -4,10 +4,13 @@ import { I18nProvider } from "react-aria-components";
 import { CollectionFeedback } from "../../app/components/collection-feedback";
 import { profiles } from "../../app/features/navigation/role-navigation";
 import { exampleAccountCookie, exampleAccounts, findExampleAccount, selectedAccount } from "./accounts";
-import "../../app/tailwind.css";
+import { ExampleScreens } from "./screens";
+import { ThemeSwitch } from "../../components/theme-switch";
+import "./styles.css";
 
 export function JobsPreview() {
   const [alias, setAlias] = useState("");
+  const [showScreens, setShowScreens] = useState(false);
   const chooser = useRef<HTMLSelectElement>(null);
   const account = findExampleAccount(alias);
 
@@ -31,10 +34,11 @@ export function JobsPreview() {
 
   return (
     <I18nProvider locale="es-CL">
-      <main className="mx-auto grid w-full min-w-0 max-w-xl grid-cols-1 gap-4 px-4 py-8 text-foreground sm:px-8">
+      <main className="mx-auto grid w-full min-w-0 max-w-7xl grid-cols-1 gap-4 px-4 py-8 text-foreground sm:px-8">
         <header>
+          <ThemeSwitch />
           <h1 className="text-3xl font-semibold">Vista previa de obras</h1>
-          <p className="mt-2 text-muted">Las pantallas de obras llegarán en un cambio posterior.</p>
+          <p className="mt-2 text-muted">Datos ficticios para probar obras y agenda. No es una sesión de producción.</p>
         </header>
         <section className="grid w-full min-w-0 max-w-full grid-cols-1 gap-3 rounded-2xl bg-surface px-2 py-4 shadow-surface sm:p-4">
           <label htmlFor="example-account" className="font-semibold">Elige una cuenta de ejemplo</label>
@@ -54,7 +58,11 @@ export function JobsPreview() {
             chooser.current?.focus();
             choose("");
           }}>Quitar selección</Button>
+          {account?.isActive && <Button variant="secondary" onPress={() => setShowScreens(value => !value)}>
+            {showScreens ? "Ocultar pantallas" : "Abrir pantallas"}
+          </Button>}
         </section>
+        {showScreens && account?.isActive && <ExampleScreens key={alias} account={account} />}
       </main>
     </I18nProvider>
   );
