@@ -43,7 +43,7 @@ function pageList(page: number, total: number): (number | "gap")[] {
   return pages;
 }
 
-// The shared table lets text break after any letter, which splits words in these narrow columns.
+// The shared table and the page layout let text break after any letter, which splits words in these narrow columns.
 const words = "wrap-break-word";
 
 const columns: RecordTableColumns<Row> = [
@@ -246,7 +246,7 @@ export function AuditHistory() {
         {results.state === "error" && <CollectionFeedback state="error" message={results.error.message}
           onRetry={results.error.retry ? () => load({ ...search }) : undefined} />}
         {rows.length > 0 &&
-          <div className={results.state === "loading" ? "min-w-0 opacity-60" : "min-w-0"}>
+          <div className={results.state === "loading" ? `min-w-0 opacity-60 ${words}` : `min-w-0 ${words}`}>
             <RecordTable label="Historial de auditoría" columns={columns} rows={rows} />
           </div>}
         {results.state === "ready" && rows.length === 0 && (results.page.total > 0

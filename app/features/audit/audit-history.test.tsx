@@ -77,6 +77,14 @@ it("lists who did what, sets automatic operations apart and hides details outsid
   expect(fetcher.mock.calls.every(([, init]) => init?.credentials === "same-origin" && init.cache === "no-store")).toBe(true);
 });
 
+it("keeps whole words in the column headers when the page layout breaks after any letter", async () => {
+  serve();
+  render(<section className="wrap-anywhere"><AuditHistory /></section>);
+  const grid = await screen.findByRole("grid", { name: "Historial de auditoría" });
+  const header = within(grid).getByRole("columnheader", { name: "Responsable" });
+  expect(header.closest(".wrap-break-word, .wrap-anywhere")).toHaveClass("wrap-break-word");
+});
+
 it("sends the chosen filters as whole days in Chilean time", async () => {
   const fetcher = serve();
   const user = userEvent.setup();
