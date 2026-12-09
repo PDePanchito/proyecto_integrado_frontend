@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { shouldRevalidate as shouldRevalidateRoot } from "../../root";
 import { SessionBoundary } from "../auth/session-boundary";
 import type { SessionView } from "../auth/session";
+import ProtectedSection from "../navigation/protected-route";
 import JobRoute, { loader, shouldRevalidate } from "./job-route";
 import type { JobsApi, JobPage, JobSummary } from "./job";
 import { accountIds, clientIds, createV1Seed, type JobMockSeed } from "./testing/job.fixtures";
@@ -59,6 +60,7 @@ function open(path: string, role: keyof typeof profiles = "management", boundary
   const router = createMemoryRouter([{ path: "/", Component: Root,
     loader: rootLoader, shouldRevalidate: rootRevalidation, children: [
     { path: "jobs/:jobId?/:action?", Component: JobRoute, loader: routeLoader, shouldRevalidate, HydrateFallback: () => null },
+    { path: "panel/:section", Component: ProtectedSection },
     { index: true, element: <h1>Inicio</h1> },
   ], HydrateFallback: () => null }], { initialEntries: [path] });
   const view = render(<RouterProvider router={router} />);
@@ -75,9 +77,9 @@ function mockFetch(role: keyof typeof profiles = "management", seed = createV1Se
   return fetcher;
 }
 
-function deferred() {
-  let resolve!: (response: Response) => void;
-  const promise = new Promise<Response>(done => { resolve = done; });
+function deferred<T = Response>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
   return { resolve, promise };
 }
 
@@ -780,6 +782,186 @@ it.each(["", "&page=1"])("keeps the original GET and both deadlines when activat
   expect(router.state.revalidation).toBe("loading");
   await act(async () => { held.resolve(Response.json(null)); });
 });
+
+const sidebarLink = (name: string) => within(screen.getByRole("navigation", { name: /^Navegación de / }))
+  .getByRole("link", { name });
+
+it.each([
+  ["management", "Obras"],
+  ["technician", "Mis obras"],
+  ["reader", "Registro de obras"],
+] as const)("preserves the pending GET and both deadlines when re-selecting the %s sidebar link", async (role, label) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const held = deferred<null>();
+  const stalled = deferred();
+  const rootLoader = vi.fn<LoaderFunction>().mockResolvedValueOnce(null).mockReturnValue(held.promise);
+  const routeLoader = vi.fn<LoaderFunction>().mockResolvedValueOnce(null).mockReturnValue(held.promise);
+  const fetcher = vi.fn<typeof fetch>().mockReturnValueOnce(stalled.promise).mockResolvedValueOnce(empty());
+  vi.stubGlobal("fetch", fetcher);
+  const { router } = open("/jobs?status=en_proceso", role, false, rootLoader, shouldRevalidateRoot, routeLoader);
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  const link = sidebarLink(label);
+  expect(link).toHaveAttribute("href", "/jobs?status=en_proceso");
+  expect(fetcher).toHaveBeenCalledOnce();
+  const signal = fetcher.mock.calls[0][1]?.signal;
+  act(() => { void router.revalidate(); });
+  expect(router.state.revalidation).toBe("loading");
+  expect(rootLoader).toHaveBeenCalledTimes(2);
+  expect(routeLoader).toHaveBeenCalledTimes(2);
+  const loaderSignals = [rootLoader, routeLoader].map(mock => mock.mock.lastCall![0].request.signal);
+  const location = router.state.location;
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_999); });
+  expect(screen.getByRole("status")).toHaveTextContent(loading);
+  fireEvent.click(link);
+  expect(router.state.navigation.state).toBe("idle");
+  expect(router.state.location).toBe(location);
+  expect(signal?.aborted).toBe(false);
+  expect(fetcher).toHaveBeenCalledOnce();
+  expect(loaderSignals.map(signal => signal.aborted)).toEqual([false, false]);
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(screen.getByRole("status")).toHaveTextContent(slow);
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_999); });
+  expect(screen.getByRole("status")).toHaveTextContent(slow);
+  expect(signal?.aborted).toBe(false);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(screen.getByRole("alert")).toHaveTextContent(timeout);
+  expect(signal?.aborted).toBe(true);
+  expect(fetcher).toHaveBeenCalledOnce();
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Reintentar" })); });
+  expect(screen.getByText("No hay obras que coincidan con los filtros.")).toBeVisible();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher.mock.calls[1][0]).toEqual(fetcher.mock.calls[0][0]);
+  expect(router.state.revalidation).toBe("loading");
+  expect(rootLoader).toHaveBeenCalledTimes(2);
+  expect(routeLoader).toHaveBeenCalledTimes(2);
+  await act(async () => { held.resolve(null); });
+  expect(router.state.revalidation).toBe("idle");
+  expect(screen.getByText("No hay obras que coincidan con los filtros.")).toBeVisible();
+});
+
+it("lets Obras supersede a pending Resumen navigation and restore the register deadlines", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const summary = deferred<null>();
+  const original = deferred();
+  const resumed = deferred();
+  const rootLoader = vi.fn<LoaderFunction>().mockResolvedValue(null)
+    .mockResolvedValueOnce(null).mockReturnValueOnce(summary.promise);
+  const fetcher = vi.fn<typeof fetch>().mockReturnValueOnce(original.promise)
+    .mockReturnValueOnce(resumed.promise).mockResolvedValueOnce(empty());
+  vi.stubGlobal("fetch", fetcher);
+  const { router } = open("/jobs?status=en_proceso", "management", false, rootLoader, shouldRevalidateRoot);
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(fetcher).toHaveBeenCalledOnce();
+
+  fireEvent.click(sidebarLink("Resumen"));
+  expect(router.state.navigation).toMatchObject({ state: "loading", location: { pathname: "/panel/summary" } });
+  expect(fetcher.mock.calls[0][1]?.signal?.aborted).toBe(true);
+  expect(rootLoader).toHaveBeenCalledTimes(2);
+  const summarySignal = rootLoader.mock.lastCall![0].request.signal;
+  expect(summarySignal.aborted).toBe(false);
+
+  await act(async () => { fireEvent.click(sidebarLink("Obras")); });
+  expect(summarySignal.aborted).toBe(true);
+  expect(router.state.navigation.state).toBe("idle");
+  expect(router.state.location).toMatchObject({ pathname: "/jobs", search: "?status=en_proceso" });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher.mock.calls[1][0]).toEqual(fetcher.mock.calls[0][0]);
+  expect(screen.getByRole("status")).toHaveTextContent(loading);
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(4_000); });
+  expect(screen.getByRole("status")).toHaveTextContent(slow);
+  await act(async () => { await vi.advanceTimersByTimeAsync(11_000); });
+  expect(screen.getByRole("alert")).toHaveTextContent(timeout);
+  expect(fetcher.mock.calls[1][1]?.signal?.aborted).toBe(true);
+  await act(async () => { fireEvent.click(screen.getByRole("button", { name: "Reintentar" })); });
+  expect(fetcher).toHaveBeenCalledTimes(3);
+  expect(fetcher.mock.calls[2][0]).toEqual(fetcher.mock.calls[0][0]);
+
+  await act(async () => { summary.resolve(null); });
+  expect(router.state.location).toMatchObject({ pathname: "/jobs", search: "?status=en_proceso" });
+  expect(screen.getByText("No hay obras que coincidan con los filtros.")).toBeVisible();
+});
+
+it("returns to Obras after the Resumen loader settles but before the sidebar re-renders", async () => {
+  const held = deferred<null>();
+  const rootLoader = vi.fn<LoaderFunction>().mockResolvedValue(null)
+    .mockResolvedValueOnce(null).mockReturnValueOnce(held.promise);
+  mockFetch();
+  const { router } = open("/jobs?status=en_proceso", "management", false, rootLoader, shouldRevalidateRoot);
+  await screen.findByRole("grid");
+  fireEvent.click(sidebarLink("Resumen"));
+  expect(router.state.navigation).toMatchObject({ state: "loading", location: { pathname: "/panel/summary" } });
+
+  await act(async () => {
+    const settled = new Promise<void>(resolve => {
+      const unsubscribe = router.subscribe(({ location, navigation }) => {
+        if (location.pathname === "/panel/summary" && navigation.state === "idle") {
+          unsubscribe();
+          resolve();
+        }
+      });
+    });
+    held.resolve(null);
+    await settled;
+    const obras = sidebarLink("Obras");
+    expect(obras).toHaveAttribute("aria-current", "page");
+    obras.click();
+  });
+
+  expect(router.state.location).toMatchObject({ pathname: "/jobs", search: "?status=en_proceso" });
+  expect(await screen.findByRole("grid", { name: "Registro de obras" })).toBeVisible();
+});
+
+it.each(["/jobs?status=finalizada", "/panel/summary"])("navigates normally via the Obras sidebar link from %s", async path => {
+  const fetcher = mockFetch();
+  const { router } = open(path, "management", false, undefined, shouldRevalidateRoot);
+  const link = await screen.findByRole("link", { name: "Obras" });
+  link.focus();
+  await userEvent.keyboard("{Enter}");
+  await screen.findByRole("rowheader", { name: "OBR-001" });
+  expect(router.state.location).toMatchObject({ pathname: "/jobs", search: "?status=en_proceso" });
+  expect(lastQuery(fetcher)).toEqual({ status: "en_proceso", limit: "20", offset: "0" });
+  await userEvent.click(sidebarLink("Resumen"));
+  expect(router.state.location.pathname).toBe("/panel/summary");
+  expect(screen.getByRole("heading", { name: "Resumen" })).toBeVisible();
+});
+
+it("keeps focus and the current read when the active sidebar link is activated with Enter", async () => {
+  const fetcher = mockFetch();
+  const { router } = open("/jobs?status=en_proceso");
+  await screen.findByRole("grid");
+  const link = sidebarLink("Obras");
+  const location = router.state.location;
+  link.focus();
+  await userEvent.keyboard("{Enter}");
+  expect(link).toHaveFocus();
+  expect(router.state.location).toBe(location);
+  expect(fetcher).toHaveBeenCalledOnce();
+});
+
+it.each([{ metaKey: true }, { altKey: true }, { ctrlKey: true }, { shiftKey: true }, { button: 1 }])(
+  "leaves sidebar clicks with %j to the browser", async modifiers => {
+    const fetcher = mockFetch();
+    const { router } = open("/jobs?status=en_proceso");
+    await screen.findByRole("grid");
+    const link = sidebarLink("Obras");
+    const location = router.state.location;
+    const nativeClick = vi.fn((event: MouseEvent) => {
+      const wasPrevented = event.defaultPrevented;
+      // Avoid jsdom trying to perform browser navigation after observing the event.
+      event.preventDefault();
+      return wasPrevented;
+    });
+    document.addEventListener("click", nativeClick, { once: true });
+    fireEvent.click(link, modifiers);
+    expect(nativeClick).toHaveReturnedWith(false);
+    expect(router.state.location).toBe(location);
+    expect(router.state.navigation.state).toBe("idle");
+    expect(fetcher).toHaveBeenCalledOnce();
+  },
+);
 
 it.each(["loaded", "in flight"] as const)("replaces %s results while the root loader is pending", async state => {
   const root = deferred();
