@@ -13,7 +13,7 @@ vi.mock("../../../components/theme-switch", () => ({ ThemeSwitch: () => null }))
 
 const roles = [
   { role: "management", profile: "Gerencia", register: "Obras", agenda: "Agenda", menu: [
-    ["summary", "Resumen", "/panel/summary"], ["clients", "Clientes", "/clients"], ["inventory", "Inventario", "/items"], ["jobs", "Obras", "/jobs?status=en_proceso"],
+    ["summary", "Resumen", "/panel/summary"], ["clients", "Clientes", "/clients"], ["inventory", "Inventario", "/items"], ["jobs", "Obras", "/jobs?status=en_proceso"], ["agenda", "Agenda", "/agenda"],
     ["corrections", "Correcciones", "/panel/corrections"], ["users", "Usuarios", "/panel/users"],
     ["audit", "Auditoría", "/panel/audit"],
   ] },
@@ -26,10 +26,10 @@ const roles = [
     ["search", "Búsqueda por QR", "/panel/search"],
   ] },
   { role: "supervisor", profile: "Supervisión", register: "Obras", agenda: "Agenda", menu: [
-    ["team", "Mi equipo", "/panel/team"], ["jobs", "Obras", "/jobs?status=en_proceso"], ["sheets", "Hojas de servicio", "/panel/sheets"],
+    ["team", "Mi equipo", "/panel/team"], ["jobs", "Obras", "/jobs?status=en_proceso"], ["agenda", "Agenda", "/agenda"], ["sheets", "Hojas de servicio", "/panel/sheets"],
   ] },
   { role: "technician", profile: "Técnico", register: "Mis obras", agenda: "Mi jornada", menu: [
-    ["day", "Mi jornada", "/panel/day"], ["assigned", "Mis obras", "/jobs?status=en_proceso"],
+    ["day", "Mi jornada", "/agenda"], ["assigned", "Mis obras", "/jobs?status=en_proceso"],
     ["sheets", "Hojas de servicio", "/panel/sheets"], ["service", "Registrar servicio", "/panel/service"],
   ] },
   { role: "reader", profile: "Solo lectura", register: "Registro de obras", agenda: undefined, menu: [
@@ -42,7 +42,7 @@ const registerFor = (role: NavigationRole) => roles.find(item => item.role === r
 const unavailable = "Tu perfil no tiene permiso para realizar esta acción. Solicita acceso a la persona administradora.";
 const registerText = "Consulta las obras correspondientes a tu perfil.";
 const detailText = "Consulta la ficha de la obra.";
-const agendaText = "La agenda estará disponible en una próxima versión.";
+const agendaText = "Consulta las obras asignadas y sus fechas planificadas.";
 const sessionFor = (role: NavigationRole): SessionView => ({
   user: { id: 1, displayName: "Persona de prueba", role },
   idleExpiresAt: "2030-01-01T01:00:00Z", expiresAt: "2030-01-01T08:00:00Z",
@@ -108,8 +108,9 @@ it.each(roles.flatMap(({ role, profile, register, agenda, menu }) => [
     .toEqual(menu.map(([, text, href]) => [text, href]));
   const active = within(nav).queryByRole("link", { current: "page" });
   if (path.startsWith("/jobs") && registerFor(role)) expect(active).toHaveTextContent(registerFor(role)!);
+  else if (path === "/agenda" && label) expect(active).toHaveTextContent(label);
   else expect(active).not.toBeInTheDocument();
-  expect(fetcher).toHaveBeenCalledTimes(Number(path.startsWith("/jobs") && Boolean(label)));
+  expect(fetcher).toHaveBeenCalledTimes(Number((path.startsWith("/jobs") || path === "/agenda") && Boolean(label)));
 });
 
 const invalidIds = [
@@ -181,7 +182,7 @@ it("moves focus on route changes and uses the root 404 after client navigation",
 it("preserves the technician landing, section focus and forbidden fallback under /panel", async () => {
   const { router } = open("/panel/day", sessionFor("technician"));
   expect(screen.getByRole("heading", { name: "Mi jornada" })).toHaveFocus();
-  expect(screen.getByText("Consulta las tareas asignadas para tu jornada.")).toBeVisible();
+  expect(screen.getByText("Consulta las obras asignadas y sus fechas planificadas.")).toBeVisible();
   expect(screen.getByRole("link", { name: "Mi jornada" })).toHaveAttribute("aria-current", "page");
   await act(() => router.navigate("/panel/assigned"));
   expect(screen.getByRole("heading", { name: "Mis obras" })).toHaveFocus();

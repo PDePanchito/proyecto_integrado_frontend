@@ -5,8 +5,10 @@ import { setTimeout } from "node:timers/promises";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ViteDevServer } from "vite";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { accountIds, clientIds, createV1Seed, jobIds } from "../app/features/jobs/testing/job.fixtures";
+import { createJobsMockFetch, createJobsMockHandler } from "../app/features/jobs/testing/job-mock";
+import { createJobMockStore } from "../app/features/jobs/testing/job-store";
 import { actorCookie, exampleAccountCookie, selectedAccount } from "../examples/jobs/accounts";
 import { browserOrigin, jobsMockApi, toRequest, writeResponse } from "../examples/jobs/mock-api-plugin";
 import { JobsPreview } from "../examples/jobs/preview";
@@ -84,6 +86,7 @@ async function dispatch(middleware: Middleware, req: IncomingMessage) {
 
 afterEach(() => {
   document.cookie = exampleAccountCookie("");
+  vi.unstubAllGlobals();
 });
 
 describe("jobs preview HTTP bridge", () => {
@@ -310,6 +313,10 @@ describe("jobs preview HTTP bridge", () => {
 });
 
 describe("example account chooser", () => {
+  beforeEach(() => vi.stubGlobal("matchMedia", () => ({
+    matches: false, addEventListener() {}, removeEventListener() {},
+  })));
+
   const select = () => screen.getByRole("combobox", { name: "Elige una cuenta de ejemplo" });
   const clear = () => screen.getByRole("button", { name: "Quitar selección" });
 
@@ -326,7 +333,7 @@ describe("example account chooser", () => {
     const labels = ["Gerencia", "Gerencia", "Administración y finanzas", "Bodega", "Supervisión", "Supervisión",
       "Técnico", "Técnico", "Solo lectura", "Solo lectura", "Técnico"];
     const { unmount } = render(<JobsPreview />);
-    expect(screen.getByText("Las pantallas de obras llegarán en un cambio posterior.")).toBeVisible();
+    expect(screen.getByText("Datos ficticios para probar obras y agenda. No es una sesión de producción.")).toBeVisible();
     expect(select()).toHaveAccessibleName("Elige una cuenta de ejemplo");
     const options = within(select()).getAllByRole("option");
     const optionTexts = options.map(option => option.textContent);
@@ -349,7 +356,7 @@ describe("example account chooser", () => {
     document.cookie = exampleAccountCookie("tecnico.inactivo.demo");
     render(<JobsPreview />);
     const chooser = select();
-    expect(screen.getByRole("main")).toHaveClass("w-full", "min-w-0", "max-w-xl", "grid-cols-1");
+    expect(screen.getByRole("main")).toHaveClass("w-full", "min-w-0", "max-w-7xl", "grid-cols-1");
     expect(chooser.closest("section")).toHaveClass("grid", "w-full", "min-w-0", "max-w-full", "grid-cols-1", "gap-3",
       "rounded-2xl", "bg-surface", "px-2", "py-4", "shadow-surface", "sm:p-4");
     expect(chooser).toHaveClass("w-full", "min-w-0", "max-w-full", "box-border", "min-h-11");
@@ -392,6 +399,8 @@ describe("example account chooser", () => {
     document.cookie = exampleAccountCookie("gerencia.demo");
     render(<JobsPreview />);
     await user.tab();
+    expect(screen.getByRole("button", { name: "Elegir tema" })).toHaveFocus();
+    await user.tab();
     expect(select()).toHaveFocus();
     await user.tab();
     expect(clear()).toHaveFocus();
@@ -404,4 +413,30 @@ describe("example account chooser", () => {
     expect(document.cookie).not.toContain(actorCookie);
     expect(screen.getByRole("status")).toHaveTextContent("Sin cuenta activa");
   });
+  it("opens fixture-backed screens and discards the previous account's view on selection changes", async () => {
+    const user = userEvent.setup();
+    const fetcher = vi.fn(createJobsMockFetch(createJobsMockHandler({
+      store: createJobMockStore(createV1Seed()), allowedOrigin: window.location.origin,
+      resolveActor: () => {
+        const account = selectedAccount(document.cookie);
+        return account?.isActive ? { accountId: account.id, role: account.role } : null;
+      },
+    })));
+    vi.stubGlobal("fetch", fetcher);
+    document.cookie = exampleAccountCookie("gerencia.demo");
+    render(<JobsPreview />);
+    expect(fetcher).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Abrir pantallas" }));
+    expect(await screen.findByRole("link", { name: "OBR-002" })).toBeVisible();
+    await user.click(screen.getByRole("link", { name: "Agenda" }));
+    expect(await screen.findByRole("region", { name: "Resultados de agenda" })).toBeVisible();
+    await user.selectOptions(select(), "tecnico.demo");
+    expect(await screen.findByRole("link", { name: "OBR-001" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "OBR-002" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("link", { name: "Mi jornada" }));
+    expect(await screen.findByRole("heading", { name: "Mi jornada" })).toBeVisible();
+    await user.click(clear());
+    expect(screen.queryByRole("region", { name: "Resultados de agenda" })).not.toBeInTheDocument();
+  });
+
 });

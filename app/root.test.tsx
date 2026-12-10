@@ -91,8 +91,15 @@ it.each([
   ["/jobs", "/jobs?q=Demo", "POST", true, true],
   ["/jobs", "/jobs/2", undefined, true, true],
   ["/", "/jobs?q=Demo", undefined, true, true],
+  ["/agenda", "/agenda?status=finalizada", undefined, true, false],
+  ["/agenda?status=finalizada#contenido", "/agenda", undefined, true, false],
+  ["/agenda#contenido", "/agenda", undefined, true, false],
+  ["/agenda?status=finalizada", "/agenda?status=finalizada", undefined, true, true],
+  ["/agenda", "/agenda?status=finalizada", "POST", true, true],
+  ["/agenda", "/jobs", undefined, true, true],
+  ["/", "/agenda", undefined, true, true],
   ["/agenda", "/agenda?status=finalizada", undefined, false, false],
-] as const)("preserves the root revalidation default outside register query navigation (%s to %s, %s)",
+] as const)("preserves the root revalidation default outside client-side collection navigation (%s to %s, %s)",
   (current, next, formMethod, defaultShouldRevalidate, expected) => {
     const args: ShouldRevalidateFunctionArgs = {
       currentUrl: new URL(current, "https://omega.example"), nextUrl: new URL(next, "https://omega.example"),

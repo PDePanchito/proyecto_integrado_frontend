@@ -437,8 +437,12 @@ it("returns by keyboard to the exact applied filters and numbered page", async (
   expect(new URL(String(fetcher.mock.lastCall![0])).searchParams.get("offset")).toBe("20");
 });
 
-it.each(["https://example.test", "//example.test", 100, "?q=A#B"])("only allows the register as return destination for state %s", async registerSearch => {
+it.each((["registerSearch", "agendaSearch"] as const).flatMap(key =>
+  ["https://example.test", "//example.test", 100, "?q=A#B"].map(value => ({ key, value })),
+))("constrains manipulated $key=$value return state to a fixed internal route", async ({ key, value }) => {
   mockJobs();
-  open({ pathname: jobPath, state: { registerSearch } } as To);
-  expect(await screen.findByRole("link", { name: "Volver al registro" })).toHaveAttribute("href", "/jobs");
+  open({ pathname: jobPath, state: { [key]: value } } as To);
+  const agenda = key === "agendaSearch" && typeof value === "string";
+  expect(await screen.findByRole("link", { name: agenda ? "Volver a la agenda" : "Volver al registro" }))
+    .toHaveAttribute("href", agenda ? "/agenda" : "/jobs");
 });
