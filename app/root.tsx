@@ -24,7 +24,7 @@ export const headers = () => ({ "Cache-Control": "private, no-store" });
 
 export function loader({ request, context }: LoaderFunctionArgs) {
   const mode = loginMode(context.get(runtimeSettingsContext));
-  if (mode === "disabled" && /^\/(panel|clients|jobs|agenda)(\/|$)/.test(new URL(request.url).pathname)) {
+  if (mode === "disabled" && /^\/(panel|clients|items|jobs|agenda)(\/|$)/.test(new URL(request.url).pathname)) {
     throw new Response(null, { status: 404, headers: headers() });
   }
   return data(mode, { headers: headers() });
@@ -32,7 +32,8 @@ export function loader({ request, context }: LoaderFunctionArgs) {
 
 export function shouldRevalidate({ currentUrl, nextUrl, formMethod, defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) {
   // Register queries belong to the client-side read and its deadline, including on history traversal.
-  if (/^\/jobs\/?$/.test(currentUrl.pathname) && /^\/jobs\/?$/.test(nextUrl.pathname) &&
+  if (currentUrl.pathname.replace(/\/$/, "") === nextUrl.pathname.replace(/\/$/, "") &&
+    /^\/(jobs|items)\/?$/.test(currentUrl.pathname) &&
     currentUrl.search !== nextUrl.search && formMethod === undefined) return false;
   return defaultShouldRevalidate;
 }
