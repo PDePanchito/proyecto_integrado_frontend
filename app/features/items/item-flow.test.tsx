@@ -284,6 +284,7 @@ it("clears protected item detail through SessionBoundary when a 401 response bod
 
   await screen.findByRole("heading", { name: "Ficha del artículo" });
   expect(screen.getByText(itemFixture.name)).toBeVisible();
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(4));
 
   await act(async () => {
     await vi.advanceTimersByTimeAsync(15_000);
