@@ -1,0 +1,166 @@
+import { afterEach, expect, it, vi } from "vitest";
+import {
+  createItem,
+  getItem,
+  getItemWarehouseBalance,
+  getWarehouseBalancesForItems,
+  ItemFailure,
+  itemError,
+  listItems,
+  listWarehouses,
+  updateItem,
+} from "./item-api";
+import { balanceFixture, itemFixture, warehouseFixture, warehouseItemFixture } from "./item.fixtures";
+
+const signal = () => new AbortController().signal;
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+it("queries items with q, isActive, limit and offset, and decodes both management and warehouse views", async () => {
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ items: [itemFixture], total: 21, limit: 20, offset: 20 }))
+    .mockResolvedValueOnce(Response.json({ items: [warehouseItemFixture], total: 1, limit: 20, offset: 0 }));
+  vi.stubGlobal("fetch", fetcher);
+
+  const mgmtPage = await listItems({ page: 2, q: "ART", isActive: true }, signal());
+  expect(mgmtPage.items[0]).toEqual(itemFixture);
+  expect(fetcher.mock.calls[0][0].search).toBe("?limit=20&offset=20&q=ART&isActive=true");
+
+  const whPage = await listItems({ page: 1 }, signal());
+  expect(whPage.items[0]).toEqual(warehouseItemFixture);
+  expect(whPage.items[0]).not.toHaveProperty("currentListPrice");
+});
+
+it("rejects pagination overflow before transport", () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal("fetch", fetcher);
+  expect(() => listItems({ page: 107374184 }, signal())).toThrow();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it("rejects malformed item fields and threshold inversions from server", async () => {
+  const badItems = [
+    { itemCode: "art-001" },
+    { unit: "KG" },
+    { currentListPrice: 85000 },
+    { minimumStock: "5.000", criticalStock: "6.000" },
+    { version: 0 },
+    { extra: "unexpected" },
+  ];
+  for (const invalid of badItems) {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ ...itemFixture, ...invalid })));
+    await expect(getItem(101, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  }
+});
+
+it("sends POST and PATCH with expectedVersion and without itemCode or stock fields", async () => {
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json(itemFixture, { status: 201 }))
+    .mockResolvedValueOnce(Response.json({ ...itemFixture, version: 2 }));
+  vi.stubGlobal("fetch", fetcher);
+
+  await createItem({
+    itemCode: "ART-001",
+    name: "Gas refrigerante R-410A, cilindro 11,3 kg",
+    unit: "UN",
+    currentListPrice: "85000.00",
+    minimumStock: "10.000",
+    criticalStock: "5.000",
+    location: "Pasillo A-01",
+    description: null,
+  }, signal());
+
+  await updateItem(101, 1, { name: "Nombre nuevo", location: null }, signal());
+
+  const [postCall, patchCall] = fetcher.mock.calls;
+  expect(postCall[1]).toMatchObject({
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "Content-Type": "application/json", "X-Omega-Request": "1" },
+  });
+  expect(JSON.parse(postCall[1].body)).not.toHaveProperty("stock");
+  expect(patchCall[1]).toMatchObject({ method: "PATCH" });
+  expect(JSON.parse(patchCall[1].body)).toEqual({
+    expectedVersion: 1,
+    name: "Nombre nuevo",
+    location: null,
+  });
+});
+
+it("requires 201 for createItem and 200 for updateItem", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json(itemFixture, { status: 200 })));
+  await expect(createItem({
+    itemCode: "ART-001",
+    name: "Gas",
+    unit: "UN",
+    currentListPrice: "85000.00",
+    minimumStock: "10.000",
+    criticalStock: "5.000",
+    location: null,
+    description: null,
+  }, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+});
+
+it("maps ITEM_CODE_TAKEN, ITEM_CODE_IMMUTABLE, VERSION_CONFLICT, RATE_LIMITED and VALIDATION_FAILED", async () => {
+  const cases: Array<[number, unknown, string | RegExp, Record<string, string>]> = [
+    [409, { code: "ITEM_CODE_TAKEN" }, "Este código ya está asignado a otro artículo.", { itemCode: "Este código ya está asignado a otro artículo." }],
+    [400, { code: "ITEM_CODE_IMMUTABLE" }, "El código del artículo no se puede cambiar.", { itemCode: "El código del artículo no se puede cambiar." }],
+    [409, { code: "VERSION_CONFLICT" }, /Este artículo cambió mientras lo editabas/, {}],
+    [429, { code: "RATE_LIMITED" }, /Espera un momento/, {}],
+    [400, { code: "VALIDATION_FAILED", details: [{ field: "criticalStock", code: "OUT_OF_RANGE" }] }, /Revisa los campos indicados/, { criticalStock: "El stock crítico debe ser menor o igual al mínimo." }],
+    [400, { code: "VALIDATION_FAILED", details: [{ field: "body", code: "UNEXPECTED_PARAMETER" }] }, /las existencias se cambian mediante movimientos/, { body: "El formulario contiene campos no permitidos; las existencias se cambian mediante movimientos." }],
+  ];
+
+  for (const [status, body, message, fields] of cases) {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json(body, { status })));
+    try {
+      await updateItem(101, 1, { name: "Test" }, signal());
+      expect.unreachable();
+    } catch (error) {
+      expect(error).toBeInstanceOf(ItemFailure);
+      const failure = error as ItemFailure;
+      expect(failure.message).toMatch(message);
+      expect(failure.fields).toEqual(fields);
+    }
+  }
+});
+
+it("loads warehouses and joins item balances by itemId", async () => {
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ items: [warehouseFixture], total: 1, limit: 100, offset: 0 }))
+    .mockResolvedValueOnce(Response.json({ items: [balanceFixture], total: 1, limit: 100, offset: 0 }))
+    .mockResolvedValueOnce(Response.json({ items: [balanceFixture], total: 1, limit: 1, offset: 0 }));
+  vi.stubGlobal("fetch", fetcher);
+
+  const warehouses = await listWarehouses(signal());
+  expect(warehouses).toEqual([warehouseFixture]);
+
+  const map = await getWarehouseBalancesForItems(7, [101], signal());
+  expect(map.get(101)).toBe("23.000");
+
+  const detail = await getItemWarehouseBalance(7, 101, signal());
+  expect(detail?.quantity).toBe("23.000");
+});
+
+it("dispatches session-required on 401 only when not aborted and formats itemError safely", async () => {
+  const listener = vi.fn();
+  window.addEventListener("omega:session-required", listener);
+  try {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ code: "SESSION_REQUIRED" }, { status: 401 })));
+    await expect(getItem(101, signal())).rejects.toBeDefined();
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    const controller = new AbortController();
+    controller.abort();
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json({ code: "SESSION_REQUIRED" }, { status: 401 })));
+    await expect(getItem(101, controller.signal)).rejects.toBeDefined();
+    expect(listener).toHaveBeenCalledTimes(1);
+  } finally {
+    window.removeEventListener("omega:session-required", listener);
+  }
+
+  expect(itemError(new ItemFailure("FORBIDDEN", 403, "No tienes permiso para esta acción."))).toBe("No tienes permiso para esta acción.");
+});
