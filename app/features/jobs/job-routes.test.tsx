@@ -13,7 +13,7 @@ vi.mock("../../../components/theme-switch", () => ({ ThemeSwitch: () => null }))
 
 const roles = [
   { role: "management", profile: "Gerencia", register: "Obras", agenda: "Agenda", menu: [
-    ["summary", "Resumen", "/panel/summary"], ["clients", "Clientes", "/clients"], ["jobs", "Obras", "/jobs?status=en_proceso"],
+    ["summary", "Resumen", "/panel/summary"], ["clients", "Clientes", "/clients"], ["inventory", "Inventario", "/items"], ["jobs", "Obras", "/jobs?status=en_proceso"],
     ["corrections", "Correcciones", "/panel/corrections"], ["users", "Usuarios", "/panel/users"],
     ["audit", "Auditoría", "/panel/audit"],
   ] },
@@ -22,7 +22,7 @@ const roles = [
     ["collections", "Cobros", "/panel/collections"], ["users", "Usuarios", "/panel/users"],
   ] },
   { role: "warehouse", profile: "Bodega", register: undefined, agenda: undefined, menu: [
-    ["inventory", "Inventario", "/panel/inventory"], ["movements", "Movimientos", "/panel/movements"],
+    ["inventory", "Inventario", "/items"], ["movements", "Movimientos", "/panel/movements"],
     ["search", "Búsqueda por QR", "/panel/search"],
   ] },
   { role: "supervisor", profile: "Supervisión", register: "Obras", agenda: "Agenda", menu: [
