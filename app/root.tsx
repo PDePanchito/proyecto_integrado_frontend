@@ -24,7 +24,7 @@ export const headers = () => ({ "Cache-Control": "private, no-store" });
 
 export function loader({ request, context }: LoaderFunctionArgs) {
   const mode = loginMode(context.get(runtimeSettingsContext));
-  if (mode === "disabled" && /^\/(panel|clients|items|jobs|agenda)(\/|$)/.test(new URL(request.url).pathname)) {
+  if (mode === "disabled" && /^\/(panel|clients|items|search|jobs|agenda)(\/|$)/.test(new URL(request.url).pathname)) {
     throw new Response(null, { status: 404, headers: headers() });
   }
   return data(mode, { headers: headers() });

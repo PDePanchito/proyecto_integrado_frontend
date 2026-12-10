@@ -293,3 +293,40 @@ it("clears protected item detail through SessionBoundary when a 401 response bod
   expect(await screen.findByRole("heading", { name: "Iniciar sesión" })).toBeVisible();
   expect(screen.queryByText(itemFixture.name)).toBeNull();
 });
+
+it("displays stock alerts in catalog and detail only when warehouse balances succeed", async () => {
+  const zeroItem = {
+    ...warehouseItemFixture,
+    id: 103,
+    itemCode: "ART-003",
+    name: "Artículo sin stock ni umbrales",
+    minimumStock: "0.000",
+    criticalStock: "0.000",
+  };
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ items: [warehouseItemFixture, zeroItem], total: 2, limit: 20, offset: 0 }))
+    .mockResolvedValueOnce(Response.json({ items: [warehouseFixture], total: 1, limit: 100, offset: 0 }))
+    .mockResolvedValueOnce(Response.json({ code: "INTERNAL_ERROR" }, { status: 500 }))
+    .mockResolvedValueOnce(Response.json({
+      items: [
+        { ...balanceFixture, itemId: 101, quantity: "7.000" },
+        { ...balanceFixture, itemId: 103, itemCode: "ART-003", quantity: "0.000" },
+      ],
+      total: 2,
+      limit: 100,
+      offset: 0,
+    }));
+  vi.stubGlobal("fetch", fetcher);
+
+  open("/items", "warehouse");
+
+  const table = await screen.findByRole("grid", { name: "Catálogo de artículos" });
+  expect(await screen.findByRole("button", { name: "Reintentar existencias" })).toBeVisible();
+  // API balance error must not render false 0.000 or critical alerts.
+  expect(within(table).queryByText("Crítico / sin stock")).toBeNull();
+  expect(within(table).queryByText("Bajo")).toBeNull();
+
+  await userEvent.click(screen.getByRole("button", { name: "Reintentar existencias" }));
+  expect(await within(table).findByText("Bajo")).toBeVisible();
+  expect(within(table).getByText("Crítico / sin stock")).toBeVisible();
+});

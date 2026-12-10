@@ -7,11 +7,13 @@ import { RecordTable } from "../../components/record-table";
 import type { RecordTableColumns } from "../../components/record-table.types";
 import type { SessionView } from "../auth/session";
 import { WorkspaceNavigation } from "../navigation/workspace-navigation";
+import { evaluateStockAlert } from "./item-alerts";
 import { getItem, getWarehouseBalancesForItems, itemError, listItems } from "./item-api";
 import { itemPermissions, maxInteger, pageSize, type Item, type ItemPage } from "./item";
 import { ItemDetail } from "./item-detail";
 import { ItemForm } from "./item-form";
 import { validateItemSearchQuery } from "./item-validation";
+import { StockAlertBadge } from "./stock-alert-badge";
 import { WarehouseSelector } from "./warehouse-selector";
 
 type Result = { key: string; item?: Item; list?: ItemPage; error?: unknown };
@@ -19,7 +21,7 @@ type StockMapState =
   | { status: "idle" }
   | { status: "loading" }
   | { status: "error"; message: string }
-  | { status: "ready"; quantities: Map<number, string> };
+  | { status: "ready"; warehouseId: number; quantities: Map<number, string> };
 
 function parseActiveFilter(raw: string | null): boolean | undefined | "invalid" {
   if (raw === null) return undefined;
@@ -126,7 +128,7 @@ export default function ItemRoute() {
       try {
         const quantities = await getWarehouseBalancesForItems(selectedWarehouse, listItemsIds, controller.signal);
         if (!controller.signal.aborted) {
-          setStockMap({ status: "ready", quantities });
+          setStockMap({ status: "ready", warehouseId: selectedWarehouse, quantities });
         }
       } catch (error) {
         if (!controller.signal.aborted) {
@@ -202,7 +204,20 @@ export default function ItemRoute() {
     if (warehouseId === undefined) return "Selecciona bodega";
     if (stockMap.status === "loading") return "Cargando…";
     if (stockMap.status === "error") return "No disponible";
-    if (stockMap.status === "ready") return `${stockMap.quantities.get(row.id) ?? "0.000"} ${row.unit}`;
+    if (stockMap.status === "ready" && stockMap.warehouseId === warehouseId) {
+      return `${stockMap.quantities.get(row.id) ?? "0.000"} ${row.unit}`;
+    }
+    return "—";
+  }
+
+  function alertCell(row: Item) {
+    if (warehouseId === undefined) return "—";
+    if (stockMap.status === "loading") return "Cargando…";
+    if (stockMap.status === "error") return "No disponible";
+    if (stockMap.status === "ready" && stockMap.warehouseId === warehouseId) {
+      const quantity = stockMap.quantities.get(row.id) ?? "0.000";
+      return <StockAlertBadge alert={evaluateStockAlert(quantity, row.minimumStock, row.criticalStock)} />;
+    }
     return "—";
   }
 
@@ -235,7 +250,15 @@ export default function ItemRoute() {
     if (item) {
       return editing
         ? <ItemForm key={`${item.id}:${item.version}`} item={item} onSaved={onSaved} />
-        : <ItemDetail key={`${item.id}:${item.version}`} item={item} manage={permissions.manage} onUpdated={onSaved} />;
+        : (
+          <ItemDetail
+            key={`${item.id}:${item.version}`}
+            item={item}
+            manage={permissions.manage}
+            onUpdated={onSaved}
+            onRefresh={() => setAttempt(n => n + 1)}
+          />
+        );
     }
 
     const list = result.list;
@@ -264,6 +287,11 @@ export default function ItemRoute() {
         id: "stock",
         label: "Existencia",
         render: row => stockCell({ ...row, id: row.rawId }),
+      },
+      {
+        id: "alert",
+        label: "Alerta",
+        render: row => alertCell({ ...row, id: row.rawId }),
       },
       { id: "status", label: "Estado", render: row => (row.isActive ? "Activo" : "Inactivo") },
     ];
@@ -362,7 +390,14 @@ export default function ItemRoute() {
             </Link>
           ) : (
             permissions.read && (
-              <Button variant="ghost" className="min-h-11" onPress={() => setAttempt(n => n + 1)}>
+              <Button
+                variant="ghost"
+                className="min-h-11"
+                onPress={() => {
+                  setAttempt(n => n + 1);
+                  setStockAttempt(n => n + 1);
+                }}
+              >
                 Actualizar listado
               </Button>
             )

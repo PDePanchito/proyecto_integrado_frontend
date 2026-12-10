@@ -2,24 +2,28 @@ import { Button } from "@heroui/react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 import { ConfirmAction } from "../../components/confirm-action";
+import { evaluateStockAlert } from "./item-alerts";
 import { getItemWarehouseBalance, itemError, updateItem } from "./item-api";
 import { itemUnitLabels, type Item } from "./item";
+import { StockAlertBadge } from "./stock-alert-badge";
 import { WarehouseSelector } from "./warehouse-selector";
 
 type StockState =
   | { status: "idle" }
   | { status: "loading" }
   | { status: "error"; message: string }
-  | { status: "ready"; quantity: string };
+  | { status: "ready"; warehouseId: number; quantity: string };
 
 export function ItemDetail({
   item,
   manage,
   onUpdated,
+  onRefresh,
 }: {
   item: Item;
   manage: boolean;
   onUpdated: (saved: Item) => void;
+  onRefresh?: () => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<unknown>();
@@ -46,7 +50,11 @@ export function ItemDetail({
       try {
         const balance = await getItemWarehouseBalance(selectedWarehouse, item.id, controller.signal);
         if (!controller.signal.aborted) {
-          setStock({ status: "ready", quantity: balance?.quantity ?? "0.000" });
+          setStock({
+            status: "ready",
+            warehouseId: selectedWarehouse,
+            quantity: balance?.quantity ?? "0.000",
+          });
         }
       } catch (error) {
         if (!controller.signal.aborted) {
@@ -112,10 +120,24 @@ export function ItemDetail({
             </Button>
           </div>
         )}
-        {stock.status === "ready" && (
-          <p className="text-base">
-            Existencia actual: <strong>{stock.quantity} {item.unit}</strong>
-          </p>
+        {stock.status === "ready" && stock.warehouseId === warehouseId && (
+          <div className="flex flex-wrap items-center gap-3">
+            <p className="text-base">
+              Existencia actual: <strong>{stock.quantity} {item.unit}</strong>
+            </p>
+            <StockAlertBadge alert={evaluateStockAlert(stock.quantity, item.minimumStock, item.criticalStock)} />
+            <Button
+              variant="ghost"
+              size="sm"
+              className="min-h-11"
+              onPress={() => {
+                setStockAttempt(n => n + 1);
+                onRefresh?.();
+              }}
+            >
+              Actualizar consulta
+            </Button>
+          </div>
         )}
         <p className="text-xs text-muted">
           Las existencias se modifican únicamente mediante movimientos de inventario.

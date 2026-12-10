@@ -12,7 +12,7 @@ export function WorkspaceNavigation({ role, basePath }: { role: NavigationRole; 
           return <li key={id}>
             <NavLink end={basePath === "/panel" ? !target : id !== "clients"}
               to={to}
-              onClick={dataRouter && (to.startsWith("/jobs?") || to === "/items") ? event => {
+              onClick={dataRouter && (to.startsWith("/jobs?") || to === "/items" || to === "/search") ? event => {
                 // The router may have changed locations before React commits the next render.
                 const { location, navigation } = dataRouter.router.state;
                 if (navigation.state === "idle" && createPath(location) === to &&

@@ -57,3 +57,21 @@ validation rules, decimal comparison without float rounding, role permissions, W
 omission, read-only stock joins and warehouse preselection, immutable `itemCode` on PATCH,
 duplicate code (`409 ITEM_CODE_TAKEN`), version conflicts (`409 VERSION_CONFLICT`), and session
 teardown (`401`).
+
+## QR search and stock alerts (MVP-D7)
+
+- `/search` exposes camera QR scanning (`BarcodeDetector` with `jsqr` fallback) and manual code
+  entry for `management` and `warehouse`. Other roles receive access denial without API requests.
+- QR payloads contain plain-text `itemCode` (e.g. `ART-001`), never URLs, JSON or internal IDs.
+  Manual entry trims surrounding spaces and uppercases before validating `^[A-Z0-9][A-Z0-9_-]{0,39}$`.
+- Lookup uses `GET /api/inventory/balances?warehouseId=...&itemCode=...` followed by `GET /api/items/:id`
+  with the returned `itemId`. Partial catalog search (`q`) is never used. Scanning is strictly
+  read-only and never sends mutations.
+- Stock alerts compare exact 3-decimal `BigInt` values (`<=`, evaluating critical before minimum):
+  - `stock === 0.000`, `minimumStock === 0.000` and `criticalStock === 0.000` -> `Crítico / sin stock`
+  - `stock <= criticalStock` -> `Crítico`
+  - `stock <= minimumStock` -> `Bajo`
+  - `stock > minimumStock` -> `Normal`
+- Alerts appear in `/items`, `/items/:id`, and `/search` only when balances for the currently
+  selected warehouse finished loading cleanly (loading/error states never fall back to `0.000`).
+
