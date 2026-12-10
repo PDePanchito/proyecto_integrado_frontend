@@ -1,7 +1,7 @@
 import { fillField } from "../../tests/date-fields";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { LabeledDateField } from "./labeled-date-field";
 
@@ -62,5 +62,6 @@ it("opens with the keyboard, closes on Escape and restores trigger focus without
   expect(await screen.findByRole("grid")).toBeVisible();
   await user.keyboard("{Escape}");
   expect(screen.queryByRole("grid")).not.toBeInTheDocument();
-  expect(trigger).toHaveFocus(); expect(submit).not.toHaveBeenCalled();
+  await waitFor(() => expect(trigger).toHaveFocus());
+  expect(submit).not.toHaveBeenCalled();
 });
