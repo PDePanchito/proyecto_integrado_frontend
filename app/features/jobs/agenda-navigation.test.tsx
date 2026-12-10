@@ -1,3 +1,4 @@
+import { fillField } from "../../../tests/date-fields";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { createMemoryRouter, RouterProvider, type LoaderFunction } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
@@ -77,10 +78,10 @@ it.each(["status", "dates", "page", "today", "clear", "back", "forward"] as cons
     expect(router.state.revalidation).toBe("loading");
     expect(rootLoader).toHaveBeenCalledTimes(2);
     agenda.mockReturnValueOnce(deferred<Response>().promise);
+    if (action === "dates") fillField("Desde", "2026-11-23");
     await act(async () => {
       if (action === "status") fireEvent.click(screen.getByRole("link", { name: "Finalizadas" }));
       if (action === "dates") {
-        fireEvent.change(screen.getByLabelText("Desde"), { target: { value: "2026-11-23" } });
         fireEvent.submit(screen.getByRole("form", { name: "Filtros de agenda" }));
       }
       if (action === "page") fireEvent.click(screen.getByRole("link", { name: "Siguiente" }));

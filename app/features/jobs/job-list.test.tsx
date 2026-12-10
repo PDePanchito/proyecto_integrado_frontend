@@ -1,3 +1,4 @@
+import { fieldControl, fillField } from "../../../tests/date-fields";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useLayoutEffect, useState } from "react";
@@ -92,8 +93,8 @@ function lastQuery(fetcher: ReturnType<typeof mockFetch>) {
 
 const empty = (offset = 0) => Response.json({ items: [], total: 0, limit: 20, offset });
 const problem = (status: number, code: string) => Response.json({ code, message: "Private server message" }, { status });
-const field = (name: string) => screen.getByLabelText(name, { exact: true });
-const fill = (name: string, value: string) => fireEvent.change(field(name), { target: { value } });
+const field = fieldControl;
+const fill = fillField;
 const apply = () => fireEvent.click(screen.getByRole("button", { name: "Aplicar filtros" }));
 
 afterEach(() => {
@@ -261,7 +262,7 @@ it.each(["correct", "remove"] as const)("does not drop a sanitized invalid URL d
   const fetcher = mockFetch();
   open("/jobs?from=2026-02-30");
   await screen.findByRole("alert");
-  expect(field("Desde")).toHaveValue("");
+  expect(field("Desde")).toHaveAttribute("data-placeholder", "true");
   apply();
   expect(screen.getByRole("alert")).toHaveTextContent(invalid);
   expect(field("Desde")).toHaveFocus();
@@ -279,20 +280,19 @@ it.each(["correct", "remove"] as const)("does not drop a sanitized invalid URL d
   });
 });
 
-it("rejects a partially entered native date, then accepts an explicitly cleared bound", async () => {
+it("rejects a partially entered segmented date, then accepts an explicitly cleared bound", async () => {
   const fetcher = mockFetch();
   open("/jobs?to=2026-12-07");
   await screen.findByRole("grid");
-  fill("Hasta", "");
-  const input = field("Hasta") as HTMLInputElement;
-  const badInput = vi.spyOn(input.validity, "badInput", "get").mockReturnValue(true);
+  const input = field("Hasta");
+  fireEvent.keyDown(input, { key: "Backspace" });
   apply();
   expect(screen.getByRole("alert")).toHaveTextContent(invalid);
   expect(input).toHaveFocus();
   expect(input).toHaveAttribute("aria-invalid", "true");
   expect(fetcher).toHaveBeenCalledOnce();
 
-  badInput.mockRestore();
+  fill("Hasta", "");
   apply();
   await screen.findByRole("grid");
   expect(lastQuery(fetcher)).toEqual({ limit: "20", offset: "0" });
@@ -494,7 +494,7 @@ it("shows the server validation error and focuses the corresponding control afte
   fill("Hasta", "2026-12-07");
   apply();
   expect(await screen.findByRole("alert")).toHaveTextContent(invalid);
-  expect(field("Hasta")).toHaveAccessibleDescription("La fecha final debe ser igual o posterior a la inicial.");
+  expect(field("Hasta")).toHaveAccessibleDescription(/La fecha final debe ser igual o posterior a la inicial./);
   expect(field("Hasta")).toHaveFocus();
 });
 

@@ -32,7 +32,7 @@ export function AgendaList({ role }: { role: NavigationRole }) {
   const feedback = submitted ?? (invalid.size ? jobValidationFailure(parsed.errors ?? {}, "agenda").feedback
     : read.state === "error" ? read.feedback : undefined);
   useLayoutEffect(() => {
-    if (feedback) form.current?.querySelector<HTMLElement>("input[aria-invalid=true]")?.focus();
+    if (feedback) form.current?.querySelector<HTMLElement>("input[aria-invalid=true], [role=spinbutton][aria-invalid=true]")?.focus();
   }, [feedback]);
 
   function apply(event: FormEvent<HTMLFormElement>) {

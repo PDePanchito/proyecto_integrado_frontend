@@ -69,7 +69,7 @@ export function JobList({ role }: { role: JobReadRole }) {
   const resultRegion = useRef<HTMLElement>(null);
   const focusError = submitted ?? (read.state === "error" ? read.feedback : undefined);
   useLayoutEffect(() => {
-    if (focusError) form.current!.querySelector<HTMLElement>("input[aria-invalid=true]")?.focus();
+    if (focusError) form.current!.querySelector<HTMLElement>("input[aria-invalid=true], [role=spinbutton][aria-invalid=true]")?.focus();
   }, [focusError]);
 
   const editable = registerFields(role);

@@ -1,3 +1,4 @@
+import { fieldControl, fillField } from "../../../tests/date-fields";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
@@ -90,8 +91,8 @@ it("sends the chosen filters as whole days in Chilean time", async () => {
   const user = userEvent.setup();
   render(<AuditHistory />);
   await screen.findByRole("grid");
-  await user.type(screen.getByLabelText("Desde"), "2026-11-01");
-  await user.type(screen.getByLabelText("Hasta"), "2026-11-26");
+  fillField("Desde", "2026-11-01");
+  fillField("Hasta", "2026-11-26");
   await choose(user, /Responsable/, "Bodega Demo");
   await choose(user, /Acción/, "Movimiento de inventario");
   await choose(user, /Tipo de movimiento/, "Salida a obra");
@@ -126,10 +127,10 @@ it("explains invalid filters next to the field and does not query", async () => 
   expect(record).toHaveAttribute("aria-invalid", "true");
   expect(record).toHaveAccessibleDescription(/Selecciona el tipo de registro para buscar por número/);
   expect(record).toHaveFocus();
-  await user.type(screen.getByLabelText("Desde"), "2026-11-26");
-  await user.type(screen.getByLabelText("Hasta"), "2026-11-01");
+  fillField("Desde", "2026-11-26");
+  fillField("Hasta", "2026-11-01");
   await user.click(screen.getByRole("button", { name: "Buscar" }));
-  const to = screen.getByLabelText("Hasta");
+  const to = fieldControl("Hasta");
   expect(to).toHaveAccessibleDescription(/La fecha final debe ser igual o posterior a la inicial/);
   expect(to).toHaveFocus();
   expect(eventQueries(fetcher)).toHaveLength(1);
