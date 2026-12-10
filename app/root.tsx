@@ -32,7 +32,8 @@ export function loader({ request, context }: LoaderFunctionArgs) {
 
 export function shouldRevalidate({ currentUrl, nextUrl, formMethod, defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) {
   // Register queries belong to the client-side read and its deadline, including on history traversal.
-  if (/^\/jobs\/?$/.test(currentUrl.pathname) && /^\/jobs\/?$/.test(nextUrl.pathname) &&
+  if (currentUrl.pathname.replace(/\/$/, "") === nextUrl.pathname.replace(/\/$/, "") &&
+    /^\/(jobs|items)\/?$/.test(currentUrl.pathname) &&
     currentUrl.search !== nextUrl.search && formMethod === undefined) return false;
   return defaultShouldRevalidate;
 }

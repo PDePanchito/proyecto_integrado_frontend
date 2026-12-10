@@ -16,6 +16,7 @@ const signal = () => new AbortController().signal;
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 it("queries items with q, isActive, limit and offset, and decodes both management and warehouse views", async () => {
@@ -163,4 +164,65 @@ it("dispatches session-required on 401 only when not aborted and formats itemErr
   }
 
   expect(itemError(new ItemFailure("FORBIDDEN", 403, "No tienes permiso para esta acción."))).toBe("No tienes permiso para esta acción.");
+});
+
+it("preserves HTTP 401 and dispatches session-required even when the response body stalls until timeout", async () => {
+  vi.useFakeTimers();
+  const listener = vi.fn();
+  window.addEventListener("omega:session-required", listener);
+
+  function stalled401() {
+    const body = new ReadableStream({
+      start() {
+        // Leave the stream open so the client deadline triggers while reading the body.
+      },
+    });
+    return Promise.resolve(new Response(body, { status: 401 }));
+  }
+
+  try {
+    vi.stubGlobal("fetch", vi.fn(stalled401));
+    const pending = getItem(101, signal());
+    const check = expect(pending).rejects.toMatchObject({ status: 401, code: "HTTP_401" });
+    await vi.advanceTimersByTimeAsync(15_000);
+    await check;
+    expect(listener).toHaveBeenCalledTimes(1);
+
+    const pendingBalances = getWarehouseBalancesForItems(7, [101], signal());
+    const checkBalances = expect(pendingBalances).rejects.toMatchObject({ status: 401, code: "HTTP_401" });
+    await vi.advanceTimersByTimeAsync(15_000);
+    await checkBalances;
+    expect(listener).toHaveBeenCalledTimes(2);
+  } finally {
+    window.removeEventListener("omega:session-required", listener);
+  }
+});
+
+it("paginates multi-page warehouse lookups and resolves balances outside the first page", async () => {
+  const page1Warehouses = Array.from({ length: 100 }, (_, index) => ({
+    id: index + 1,
+    name: `Bodega ${index + 1}`,
+  }));
+  const page2Warehouses = [{ id: 101, name: "Bodega Extra" }];
+
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ items: page1Warehouses, total: 101, limit: 100, offset: 0 }))
+    .mockResolvedValueOnce(Response.json({ items: page2Warehouses, total: 101, limit: 100, offset: 100 }))
+    .mockResolvedValueOnce(Response.json({ items: [balanceFixture], total: 105, limit: 100, offset: 0 }))
+    .mockResolvedValueOnce(Response.json({
+      items: [{ ...balanceFixture, itemId: 202, itemCode: "ART-202", quantity: "9.000" }],
+      total: 1,
+      limit: 1,
+      offset: 0,
+    }));
+  vi.stubGlobal("fetch", fetcher);
+
+  const warehouses = await listWarehouses(signal());
+  expect(warehouses).toHaveLength(101);
+  expect(fetcher.mock.calls[1][0].search).toBe("?kind=warehouses&limit=100&offset=100");
+
+  const map = await getWarehouseBalancesForItems(7, [101, 202], signal());
+  expect(map.get(101)).toBe("23.000");
+  expect(map.get(202)).toBe("9.000");
+  expect(fetcher.mock.calls[3][0].search).toBe("?warehouseId=7&itemId=202&limit=1&offset=0");
 });

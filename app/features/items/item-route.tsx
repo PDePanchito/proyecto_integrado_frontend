@@ -43,6 +43,7 @@ export default function ItemRoute() {
   const [warehouseId, setWarehouseId] = useState<number | undefined>();
   const [stockMap, setStockMap] = useState<StockMapState>({ status: "idle" });
   const [stockAttempt, setStockAttempt] = useState(0);
+  const [slowRead, setSlowRead] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const navigate = useNavigate();
 
@@ -75,6 +76,10 @@ export default function ItemRoute() {
   useEffect(() => {
     if (!permissions.read || !valid || creating || (editing && !permissions.manage)) return;
     const controller = new AbortController();
+    setSlowRead(false);
+    const timer = setTimeout(() => {
+      if (!controller.signal.aborted) setSlowRead(true);
+    }, 4_000);
     async function read() {
       try {
         const data = itemId
@@ -92,10 +97,16 @@ export default function ItemRoute() {
         if (!controller.signal.aborted) setResult({ key, ...data });
       } catch (error) {
         if (!controller.signal.aborted) setResult({ key, error });
+      } finally {
+        clearTimeout(timer);
+        if (!controller.signal.aborted) setSlowRead(false);
       }
     }
     void read();
-    return () => controller.abort();
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
   }, [key, permissions.read, permissions.manage, valid, creating, editing, itemId, id, page, rawQ, activeFilter]);
 
   const listItemsIds = useMemo(
@@ -211,7 +222,12 @@ export default function ItemRoute() {
       return <p role="alert">Tu perfil no tiene permiso para editar artículos.</p>;
     }
     if (result.key !== key) {
-      return <CollectionFeedback state="loading" message="Cargando artículos…" />;
+      return (
+        <CollectionFeedback
+          state="loading"
+          message={slowRead ? "Cargando artículos… La consulta está tardando más de lo habitual." : "Cargando artículos…"}
+        />
+      );
     }
     if (result.error) {
       return <CollectionFeedback state="error" message={itemError(result.error)} onRetry={() => setAttempt(n => n + 1)} />;

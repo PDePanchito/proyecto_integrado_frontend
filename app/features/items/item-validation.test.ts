@@ -111,8 +111,17 @@ it("omits itemCode on update validation", () => {
   expect(result.value).not.toHaveProperty("itemCode");
 });
 
-it("validates search query length and control chars", () => {
+it("validates search query length and control chars using UTF-16 code units", () => {
   expect(validateItemSearchQuery("ART-001")).toBeUndefined();
   expect(validateItemSearchQuery("a".repeat(101))).toMatch(/100/);
+  expect(validateItemSearchQuery("🧊".repeat(51))).toMatch(/100/);
   expect(validateItemSearchQuery("a\u0000b")).toMatch(/formato/);
+
+  const emojiName = validateItemCreate({
+    ...newItemDraft(),
+    itemCode: "ART-004",
+    name: "🧊".repeat(101),
+    currentListPrice: "100",
+  });
+  expect(emojiName.errors.name).toMatch(/200/);
 });

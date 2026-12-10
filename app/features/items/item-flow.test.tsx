@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, Outlet, RouterProvider } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
+import { SessionBoundary } from "../auth/session-boundary";
 import ItemRoute from "./item-route";
 import { balanceFixture, itemFixture, warehouseFixture, warehouseItemFixture } from "./item.fixtures";
 
@@ -11,11 +12,11 @@ const session = (role: string) => ({
   expiresAt: new Date(Date.now() + 28_800_000).toISOString(),
 });
 
-function open(path: string, role = "management") {
+function open(path: string, role = "management", withBoundary = false) {
   const router = createMemoryRouter([
     {
       path: "/",
-      element: <Outlet context={session(role)} />,
+      element: withBoundary ? <SessionBoundary /> : <Outlet context={session(role)} />,
       children: [
         { path: "items/:itemId?/:action?", Component: ItemRoute },
         { index: true, element: <p>Inicio</p> },
@@ -28,6 +29,8 @@ function open(path: string, role = "management") {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+  vi.useRealTimers();
+  localStorage.clear();
 });
 
 it("lists items with preselected single warehouse stock for management and creates a new item", async () => {
@@ -194,3 +197,98 @@ it.each(["/items/0", "/items/01", "/items/new/edit", "/items?isActive=maybe", "/
     expect(fetcher).not.toHaveBeenCalled();
   },
 );
+
+it("shows empty warehouse message without querying balances when zero warehouses exist", async () => {
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ items: [itemFixture], total: 1, limit: 20, offset: 0 }))
+    .mockResolvedValueOnce(Response.json({ items: [], total: 0, limit: 100, offset: 0 }));
+  vi.stubGlobal("fetch", fetcher);
+
+  open("/items", "warehouse");
+
+  await screen.findByText("No hay bodegas registradas para consultar existencias.");
+  expect(screen.getByText("Selecciona bodega")).toBeVisible();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+});
+
+it("deactivates and reactivates an item via ConfirmAction", async () => {
+  const deactivated = { ...itemFixture, isActive: false, version: 2 };
+  const reactivated = { ...itemFixture, isActive: true, version: 3 };
+  const patchBodies: unknown[] = [];
+  let patchCount = 0;
+
+  const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes("/api/inventory/lookups")) {
+      return Response.json({ items: [], total: 0, limit: 100, offset: 0 });
+    }
+    if (init?.method === "PATCH") {
+      patchBodies.push(JSON.parse(String(init.body)));
+      patchCount++;
+      return Response.json(patchCount === 1 ? deactivated : reactivated);
+    }
+    return Response.json(itemFixture);
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  open("/items/101", "management");
+
+  await userEvent.click(await screen.findByRole("button", { name: "Desactivar artículo" }));
+  await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Sí, desactivar" }));
+
+  expect(await screen.findByText("Inactivo")).toBeVisible();
+  expect(patchBodies[0]).toEqual({ expectedVersion: 1, isActive: false });
+
+  await userEvent.click(screen.getByRole("button", { name: "Reactivar artículo" }));
+  await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Sí, reactivar" }));
+
+  expect(await screen.findByText("Activo")).toBeVisible();
+  expect(patchBodies[1]).toEqual({ expectedVersion: 2, isActive: true });
+});
+
+it("recovers from a list read error via retry and discards out-of-order responses", async () => {
+  let releaseFirst!: (res: Response) => void;
+  const lateFirst = new Promise<Response>(resolve => { releaseFirst = resolve; });
+  const fetcher = vi.fn()
+    .mockReturnValueOnce(lateFirst)
+    .mockResolvedValueOnce(Response.json({ code: "INTERNAL_ERROR" }, { status: 500 }))
+    .mockResolvedValueOnce(Response.json({ items: [{ ...itemFixture, id: 109, itemCode: "ART-109", name: "Artículo página 2" }], total: 21, limit: 20, offset: 20 }))
+    .mockResolvedValueOnce(Response.json({ items: [], total: 0, limit: 100, offset: 0 }));
+  vi.stubGlobal("fetch", fetcher);
+
+  const router = open("/items", "management");
+  await act(() => router.navigate("/items?page=2"));
+
+  await userEvent.click(await screen.findByRole("button", { name: "Reintentar" }));
+  expect(await screen.findByRole("link", { name: "ART-109" })).toBeVisible();
+
+  await act(async () => { releaseFirst(Response.json({ items: [itemFixture], total: 1, limit: 20, offset: 0 })); });
+  expect(screen.queryByRole("link", { name: "ART-001" })).toBeNull();
+});
+
+it("clears protected item detail through SessionBoundary when a 401 response body stalls", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const stalledBody = new ReadableStream({
+    start() {
+      // Keep the 401 stream open so the client deadline triggers B1.
+    },
+  });
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json(session("management")))
+    .mockResolvedValueOnce(Response.json(itemFixture))
+    .mockResolvedValueOnce(Response.json({ items: [warehouseFixture], total: 1, limit: 100, offset: 0 }))
+    .mockResolvedValueOnce(new Response(stalledBody, { status: 401 }));
+  vi.stubGlobal("fetch", fetcher);
+
+  open("/items/101", "management", true);
+
+  await screen.findByRole("heading", { name: "Ficha del artículo" });
+  expect(screen.getByText(itemFixture.name)).toBeVisible();
+
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(15_000);
+  });
+
+  expect(await screen.findByRole("heading", { name: "Iniciar sesión" })).toBeVisible();
+  expect(screen.queryByText(itemFixture.name)).toBeNull();
+});

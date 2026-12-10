@@ -41,7 +41,7 @@ function validateSharedFields(draft: ItemDraft) {
       errors[path] = "Completa este campo.";
       return null;
     }
-    if ([...trimmed].length > max) {
+    if (trimmed.length > max) {
       errors[path] = `Usa como máximo ${max} caracteres.`;
       return null;
     }
@@ -119,6 +119,6 @@ export function validateItemUpdate(draft: ItemDraft): { value: ItemUpdateInput; 
 export function validateItemSearchQuery(raw: string): string | undefined {
   const trimmed = raw.trim();
   if (!withoutControls(raw)) return "Revisa el formato del texto de búsqueda.";
-  if ([...trimmed].length > 100) return "Usa un texto de búsqueda de hasta 100 caracteres.";
+  if (trimmed.length > 100) return "Usa un texto de búsqueda de hasta 100 caracteres.";
   return undefined;
 }

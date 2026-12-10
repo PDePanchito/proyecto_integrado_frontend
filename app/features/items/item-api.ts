@@ -1,5 +1,5 @@
 import { createHttpClient } from "../../lib/http/client";
-import { AppError } from "../../lib/http/errors";
+import { AppError, isTimeoutError } from "../../lib/http/errors";
 import { captureFields, decodePageProjection, isStoredText } from "../../lib/http/response-data";
 import { translateSessionError } from "../auth/session-errors";
 import {
@@ -190,9 +190,12 @@ const headers = { "Content-Type": "application/json", "X-Omega-Request": "1" };
 
 async function authenticated<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
   try {
-    return await operation;
+    const result = await operation;
+    signal.throwIfAborted();
+    return result;
   } catch (error) {
-    if (!signal.aborted && error instanceof AppError && error.status === 401) {
+    if (signal.aborted && !isTimeoutError(signal.reason)) throw error;
+    if (error instanceof AppError && error.status === 401) {
       window.dispatchEvent(new Event("omega:session-required"));
     }
     throw error;
@@ -224,7 +227,7 @@ export function listItems({ page, q, isActive }: ItemListQuery, signal: AbortSig
         if (status !== 200) throw new Error("Invalid items status");
         return decodeItemPage(body, offset);
       },
-    }),
+    }, { preserveClientErrors: true }),
     signal,
   );
 }
@@ -239,7 +242,7 @@ export function getItem(id: number, signal: AbortSignal): Promise<Item> {
         if (status !== 200) throw new Error("Invalid item status");
         return decodeItem(body);
       },
-    }),
+    }, { preserveClientErrors: true }),
     signal,
   );
 }
@@ -267,7 +270,7 @@ export function createItem(input: ItemCreateInput, signal: AbortSignal): Promise
         if (status !== 201) throw new Error("Invalid create item status");
         return decodeItem(body);
       },
-    }),
+    }, { preserveClientErrors: true }),
     signal,
   );
 }
@@ -300,7 +303,7 @@ export function updateItem(
         if (status !== 200) throw new Error("Invalid update item status");
         return decodeItem(body);
       },
-    }),
+    }, { preserveClientErrors: true }),
     signal,
   );
 }
@@ -320,7 +323,7 @@ export async function listWarehouses(signal: AbortSignal): Promise<WarehouseLook
           if (status !== 200) throw new Error("Invalid warehouse lookup status");
           return decodePageProjection(body, { limit, offset }, maxInteger, decodeWarehouse);
         },
-      }),
+      }, { preserveClientErrors: true }),
       signal,
     );
     collected.push(...page.items);
@@ -345,7 +348,7 @@ export async function getItemWarehouseBalance(
         if (status !== 200) throw new Error("Invalid balance status");
         return decodeBalancePage(body, warehouseId, 1, 0);
       },
-    }),
+    }, { preserveClientErrors: true }),
     signal,
   );
   return page.items[0];
@@ -369,7 +372,7 @@ export async function getWarehouseBalancesForItems(
         if (status !== 200) throw new Error("Invalid balances status");
         return decodeBalancePage(body, warehouseId, limit, 0);
       },
-    }),
+    }, { preserveClientErrors: true }),
     signal,
   );
   for (const row of firstPage.items) {
