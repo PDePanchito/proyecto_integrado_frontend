@@ -95,15 +95,25 @@ it.each(["status", "dates", "page", "today", "clear", "back", "forward"] as cons
   },
 );
 
-it.each([
-  ["management", "Agenda", ""], ["technician", "Mi jornada", ""],
-  ["management", "Agenda", "?status=finalizada"], ["technician", "Mi jornada", "?status=finalizada"],
-] as const)("preserves recovery for %s via %s with query %s and a content fragment", async (role, label, query) => {
-  const { router, agenda, rootLoader, rootGate } = await open(`/agenda${query}#contenido`, role, true);
+const agendaMenuCases = (["management", "technician"] as const).flatMap(role =>
+  ["/agenda", "/agenda/"].flatMap(path =>
+    ["", "?status=finalizada"].flatMap(query =>
+      ["", "#contenido"].map(hash => ({ role, path, query, hash })),
+    ),
+  ),
+);
+
+it.each(agendaMenuCases)("preserves $role recovery with path=$path query=$query hash=$hash and a held root revalidation", async ({ role, path, query, hash }) => {
+  const label = role === "management" ? "Agenda" : "Mi jornada";
+  const { router, agenda, rootLoader, rootGate } = await open(`${path}${query}${hash}`, role, true);
   const original = agenda.mock.calls[0];
   const originalLocation = router.state.location;
   act(() => { void router.revalidate(); });
-  if (query) agenda.mockReturnValueOnce(deferred<Response>().promise);
+  if (query) {
+    agenda.mockReturnValueOnce(deferred<Response>().promise);
+    // Changing pathname also verifies the session and restarts the bounded read.
+    if (path.endsWith("/")) agenda.mockReturnValueOnce(deferred<Response>().promise);
+  }
   await act(async () => { fireEvent.click(sidebar(label)); });
   expect(router.state.navigation.state).toBe("idle");
   expect(rootLoader).toHaveBeenCalledTimes(2);
@@ -114,11 +124,32 @@ it.each([
   } else {
     expect(router.state.location.search).toBe("");
     expect(original[1]?.signal?.aborted).toBe(true);
-    expect(agenda).toHaveBeenCalledTimes(2);
+    expect(agenda).toHaveBeenCalledTimes(path.endsWith("/") ? 3 : 2);
+    for (const call of agenda.mock.calls.slice(0, -1)) expect(call[1]?.signal?.aborted).toBe(true);
   }
   await deadlineAndRetry(agenda);
   await act(async () => { rootGate.resolve(null); });
 });
+
+it.each([{ metaKey: true }, { altKey: true }, { ctrlKey: true }, { shiftKey: true }, { button: 1 }])(
+  "preserves browser handling for modified Agenda clicks %j from a trailing-slash URL", async modifiers => {
+    const { router, agenda } = await open("/agenda/#contenido", "management", true);
+    const location = router.state.location;
+    const nativeClick = vi.fn((event: MouseEvent) => {
+      const wasPrevented = event.defaultPrevented;
+      // Avoid jsdom browser navigation after observing the event.
+      event.preventDefault();
+      return wasPrevented;
+    });
+    document.addEventListener("click", nativeClick, { once: true });
+    fireEvent.click(sidebar("Agenda"), modifiers);
+    expect(nativeClick).toHaveReturnedWith(false);
+    expect(router.state.location).toBe(location);
+    expect(router.state.navigation.state).toBe("idle");
+    expect(agenda).toHaveBeenCalledOnce();
+    expect(agenda.mock.calls[0][1]?.signal?.aborted).toBe(false);
+  },
+);
 
 it("ends the real session on a current agenda 401 after filter navigation", async () => {
   const { router, agenda, rootLoader } = await open();
