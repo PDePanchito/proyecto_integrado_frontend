@@ -1,6 +1,7 @@
+import { Button } from "@heroui/react";
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { Link, useLocation } from "react-router";
+import { Link, useLocation, useNavigate } from "react-router";
 import { CollectionFeedback } from "../../components/collection-feedback";
 import { AppError } from "../../lib/http/errors";
 import type { JobAssignment, JobDetail as JobRecord, JobReadRole } from "./job";
@@ -73,6 +74,7 @@ const offlineFeedback = describeError(new AppError("NETWORK", "cargar la obra", 
 
 export function JobDetail({ id, role, outletVisible }: { id: number; role: JobReadRole; outletVisible: boolean }) {
   const { state } = useLocation();
+  const navigate = useNavigate();
   const fromAgenda = typeof state?.agendaSearch === "string";
   const search: unknown = fromAgenda ? state.agendaSearch : state?.registerSearch;
   // Only the query is retained. The pathname is fixed, even for manipulated history state.
@@ -96,7 +98,13 @@ export function JobDetail({ id, role, outletVisible }: { id: number; role: JobRe
           region.current!.focus();
           retry();
         } : undefined} />
-        : read.state === "ready" ? <DetailRecord job={read.result} />
+        : read.state === "ready" ? <>
+          <DetailRecord job={read.result} />
+          {role === "management" && read.result.status === "en_proceso" && <div className="flex flex-wrap gap-3">
+            <Button variant="secondary" onPress={() => void navigate(`/jobs/${id}/edit`, { state })}>Editar datos</Button>
+            <Button variant="secondary" onPress={() => void navigate(`/jobs/${id}/team`, { state })}>Cambiar equipo</Button>
+          </div>}
+        </>
           : <CollectionFeedback state="loading" message={read.state === "loading" && read.slow
             ? "Omega está tardando en responder…" : "Cargando la obra…"} />}
     </section>;
