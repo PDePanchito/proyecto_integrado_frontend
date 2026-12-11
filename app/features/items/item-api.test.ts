@@ -2,6 +2,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   createItem,
   getItem,
+  getItemBalanceByCode,
   getItemWarehouseBalance,
   getWarehouseBalancesForItems,
   ItemFailure,
@@ -144,6 +145,11 @@ it("loads warehouses and joins item balances by itemId", async () => {
 
   const detail = await getItemWarehouseBalance(7, 101, signal());
   expect(detail?.quantity).toBe("23.000");
+
+  fetcher.mockResolvedValueOnce(Response.json({ items: [balanceFixture], total: 1, limit: 1, offset: 0 }));
+  const byCode = await getItemBalanceByCode(7, "ART-001", signal());
+  expect(byCode.itemId).toBe(101);
+  expect(fetcher.mock.calls[3][0].search).toBe("?warehouseId=7&itemCode=ART-001&limit=1&offset=0");
 });
 
 it("dispatches session-required on 401 only when not aborted and formats itemError safely", async () => {
