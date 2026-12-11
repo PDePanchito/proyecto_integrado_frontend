@@ -30,11 +30,13 @@ from other profiles, and other roles receive `403`.
 - Automatic operations show a **Sistema** chip with “Proceso automático”. People show their display
   name, or “Cuenta N” when the name is unavailable.
 - Job operations name the client by number and the supervisor and technicians by display name.
-  File operations show the type, size, job, service sheet version and deletion reason, never the
-  file name or link. Their `sheetId` is the sheet version number, not the sheet number.
+  File operations show the type, size, job, service sheet version ID and deletion reason, never the
+  file name or link. Their `sheetId` is the sheet version's record ID, not its sequence number.
   Labor-rate operations show no amounts.
-- Service sheet operations show the job and the version number. Edits add the save count
-  (“Revisión: de 1 a 2”) and corrections name the version they replace. Approval happens
+- Service sheet operations show the job and the version ID (“ID de versión: 501”), which is the
+  stored version's record ID, not its sequence number within the sheet, because the event only
+  carries the ID. Edits add the save count (“Revisión: de 1 a 2”) and corrections name the version
+  ID they replace (“Reemplaza a: ID de versión 501”). Approval happens
   automatically on submission, so it shows **Sistema** with “Origen: Automática al enviar la hoja”.
   Hours, materials, descriptions, photos and signatures never appear.
 - Client, supplier and item edits name only the changed fields, never their values. A supplier

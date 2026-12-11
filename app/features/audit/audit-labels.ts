@@ -162,15 +162,16 @@ export function describeEvent(event: AuditEvent): EventDescription {
     add("Campos modificados", [...names].join(", "));
     add("Versión", versions);
   };
-  // Files store the service sheet version ID in sheetId, never the sheet ID.
+  // Files store the service sheet version ID in sheetId, never the sheet's sequence number.
   const fileContext = () => {
     add("Obra", reference("job", data.jobId));
-    add("Versión de hoja", positive(data.sheetId) ? `N.º ${data.sheetId}` : undefined);
+    add("ID de versión", positive(data.sheetId) ? String(data.sheetId) : undefined);
   };
-  // versionId identifies the stored sheet version; versionBefore/After count saves of the draft.
+  // The event only carries versionId (the stored version's record ID), never its sequence
+  // number within the sheet, so it must not be rendered as "N.º" to avoid reading as that number.
   const sheetVersion = () => {
     add("Obra", reference("job", data.jobId));
-    add("Versión", positive(data.versionId) ? `N.º ${data.versionId}` : undefined);
+    add("ID de versión", positive(data.versionId) ? String(data.versionId) : undefined);
   };
 
   switch (event.action) {
@@ -270,7 +271,7 @@ export function describeEvent(event: AuditEvent): EventDescription {
       break;
     case "service_sheet.correct":
       sheetVersion();
-      add("Reemplaza a", positive(data.replacesVersionId) ? `Versión N.º ${data.replacesVersionId}` : undefined);
+      add("Reemplaza a", positive(data.replacesVersionId) ? `ID de versión ${data.replacesVersionId}` : undefined);
       break;
     case "service_sheet.approve":
       sheetVersion();

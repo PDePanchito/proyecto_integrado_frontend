@@ -329,8 +329,8 @@ it("shows service sheet corrections and automatic approvals and filters by that 
   expect(within(approval).getByText("Automática al enviar la hoja")).toBeVisible();
   expect(within(correction).getByText("Corrección de hoja de servicio creada")).toBeVisible();
   expect(within(correction).getByText("Técnica Demo")).toBeVisible();
-  expect(within(correction).getByText("Versión N.º 501")).toBeVisible();
-  expect(grid).not.toHaveTextContent(/Operación no reconocida|Otro módulo|000000000029/);
+  expect(within(correction).getByText("ID de versión 501")).toBeVisible();
+  expect(grid).not.toHaveTextContent(/Operación no reconocida|Otro módulo|000000000029|Versión N\.º/);
   await choose(user, /Módulo/, "Hojas de servicio");
   await user.click(screen.getByRole("button", { name: /Acción/ }));
   expect((await screen.findAllByRole("option")).map(option => option.textContent)).toEqual([
