@@ -21,7 +21,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 function receipt() { return Response.json(stored, { status: 201, headers: { Location: "/api/files/31" } }); }
-function setup() {
+function setup(homeLoader?: () => Promise<null>) {
   const session: SessionView = { user: { id: accountIds["tecnico.demo"], role: "technician", displayName: "Técnica demo" },
     idleExpiresAt: new Date(Date.now() + 1800000).toISOString(), expiresAt: new Date(Date.now() + 28800000).toISOString() };
   const seed = createV1Seed();
@@ -42,7 +42,7 @@ function setup() {
   });
   vi.stubGlobal("fetch", fetcher);
   const router = createMemoryRouter([{ Component: SessionBoundary, HydrateFallback: () => null, children: [
-    { path: "jobs/:jobId", Component: JobRoute, loader }, { path: "/", element: <h1>Inicio</h1> },
+    { path: "jobs/:jobId", Component: JobRoute, loader }, { path: "/", element: <h1>Inicio</h1>, loader: homeLoader },
   ] }], { initialEntries: [jobPath] });
   const rendered = render(<main id="contenido"><RouterProvider router={router} /></main>);
   const posts = () => fetcher.mock.calls.filter(([, init]) => init?.method === "POST" && init.body instanceof FormData);
@@ -204,4 +204,60 @@ it("expires by the session clock while offline and clears the cancelled upload",
   await act(async () => pending.resolve(receipt()));
   expect(screen.queryByText("Archivo almacenado correctamente en la obra.")).not.toBeInTheDocument();
   expect(posts()).toHaveLength(1);
+});
+
+
+it.each([201, 401, 500])("cancels immediately on confirmed departure and ignores late %s while the destination loads", async status => {
+  const destination = deferred<null>();
+  const { router, upload, posts } = setup(() => destination.promise);
+  await select();
+  const pending = deferred<Response>(); upload.mockReturnValueOnce(pending.promise);
+  await userEvent.click(screen.getByRole("button", { name: "Subir archivo" }));
+  await act(async () => { void router.navigate("/"); });
+  await userEvent.click(screen.getByRole("button", { name: "Seguir aquí" }));
+  expect(posts()[0][1]!.signal!.aborted).toBe(false);
+  expect(screen.getByAltText(preview)).toBeVisible();
+  await act(async () => { void router.navigate("/"); });
+  expect(screen.getByRole("button", { name: "Salir" })).toHaveClass("min-h-11");
+  expect(screen.getByRole("button", { name: "Seguir aquí" })).toHaveClass("min-h-11");
+  await userEvent.click(screen.getByRole("button", { name: "Salir" }));
+  expect(router.state.navigation.state).toBe("loading");
+  expect(posts()[0][1]!.signal!.aborted).toBe(true);
+  expect(screen.queryByAltText(preview)).not.toBeInTheDocument();
+  expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:job-evidence");
+  await act(async () => pending.resolve(status === 201 ? receipt() : Response.json({ code: status === 401 ? "SESSION_REQUIRED" : "INTERNAL_ERROR" }, { status })));
+  expect(screen.queryByText("Archivo almacenado correctamente en la obra.")).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Iniciar sesión" })).not.toBeInTheDocument();
+  await act(async () => destination.resolve(null));
+  expect(await screen.findByRole("heading", { name: "Inicio" })).toBeVisible();
+  expect(posts()).toHaveLength(1);
+});
+
+it.each(["discard", "leave"] as const)("hides the %s dialog during suspension without discarding the pending upload", async dialog => {
+  const { router, upload, posts } = setup(); await select();
+  upload.mockResolvedValueOnce(Response.json({ code: "STORAGE_UNAVAILABLE" }, { status: 503 }));
+  await userEvent.click(screen.getByRole("button", { name: "Subir archivo" }));
+  await screen.findByRole("button", { name: "Descartar este envío" });
+  if (dialog === "discard") await userEvent.click(screen.getByRole("button", { name: "Descartar este envío" }));
+  else await act(async () => { void router.navigate("/"); });
+  expect(screen.getByRole("alertdialog")).toBeVisible();
+  await suspend("offline");
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  expect(URL.revokeObjectURL).not.toHaveBeenCalled();
+  expect(posts()).toHaveLength(1);
+  await resume("offline");
+  if (dialog === "leave") await userEvent.click(await screen.findByRole("button", { name: "Seguir aquí" }));
+  expect(await screen.findByRole("button", { name: "Reintentar misma subida" })).toBeEnabled();
+  expect(screen.getByAltText(preview)).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Reintentar misma subida" }));
+  await screen.findByText("Archivo almacenado correctamente en la obra.");
+  expect((posts()[1][1]!.body as FormData).get("uploadId")).toBe((posts()[0][1]!.body as FormData).get("uploadId"));
+});
+
+it("returns focus to the enabled picker after a successful upload", async () => {
+  setup(); await select();
+  await userEvent.click(screen.getByRole("button", { name: "Subir archivo" }));
+  await screen.findByText("Archivo almacenado correctamente en la obra.");
+  expect(screen.getByRole("button", { name: "Seleccionar foto" })).toBeEnabled();
+  expect(screen.getByRole("button", { name: "Seleccionar foto" })).toHaveFocus();
 });

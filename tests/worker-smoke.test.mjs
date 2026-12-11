@@ -30,7 +30,7 @@ after(async () => {
   }
 });
 
-const sessionCheckPaths = ["/jobs", "/jobs?status=en_proceso", "/jobs/2", "/agenda", "/jobs/new", "/jobs/2/edit", "/jobs/2/team"];
+const sessionCheckPaths = ["/jobs", "/jobs?status=en_proceso", "/jobs/2", "/agenda", "/jobs/new", "/jobs/2/edit", "/jobs/2/team", "/jobs/2/sheets"];
 for (const path of ["/", "/clients", "/clients/123", "/panel/inicio", ...sessionCheckPaths]) {
   test("renders direct navigation to " + path + " without exposing server configuration", async () => {
     const response = await fetch(origin + path);

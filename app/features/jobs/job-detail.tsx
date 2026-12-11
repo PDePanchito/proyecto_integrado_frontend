@@ -1,3 +1,4 @@
+import { canReadSheets } from "../sheets/sheet";
 import { Button } from "@heroui/react";
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { JobFiles } from "../files/job-files";
@@ -111,6 +112,8 @@ export function JobDetail({ id, userId, role, outletVisible }: { id: number; use
           <DetailRecord job={read.result} />
           {(["management", "supervisor", "technician"] as JobReadRole[]).includes(role) && !showFiles &&
             <Button variant="secondary" className="min-h-11 w-fit" onPress={() => setShowFiles(true)}>Ver fotos y archivos</Button>}
+          {canReadSheets(role) &&
+            <Link className={`${registerLinkStyle} w-fit`} to={`/jobs/${id}/sheets`}>Hojas de servicio</Link>}
           {role === "management" && read.result.status === "en_proceso" && <div className="flex flex-wrap gap-3">
             <Button variant="secondary" onPress={() => void navigate(`/jobs/${id}/edit`, { state })}>Editar datos</Button>
             <Button variant="secondary" onPress={() => void navigate(`/jobs/${id}/team`, { state })}>Cambiar equipo</Button>

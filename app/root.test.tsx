@@ -22,7 +22,7 @@ function load(path: string, settings = disabled) {
 }
 
 const protectedPaths = ["/panel", "/panel/day", "/clients", "/clients/2/edit",
-  "/items", "/items/new", "/items/2", "/items/2/edit",
+  "/items", "/items/new", "/items/2", "/items/2/edit", "/search",
   "/jobs", "/jobs/2", "/jobs/2/edit", "/agenda", "/agenda/"];
 
 it.each(protectedPaths)("returns an uncached 404 for %s with login disabled", path => {
@@ -31,7 +31,7 @@ it.each(protectedPaths)("returns an uncached 404 for %s with login disabled", pa
   }) }));
 });
 
-it.each(["/", "/panelx", "/clientsx", "/itemsx", "/jobsx", "/agendas"])("lets %s past the disabled guard", path => {
+it.each(["/", "/panelx", "/clientsx", "/itemsx", "/searchx", "/jobsx", "/agendas"])("lets %s past the disabled guard", path => {
   expect(load(path).data).toBe("disabled");
 });
 

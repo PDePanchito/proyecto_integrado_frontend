@@ -298,3 +298,149 @@ it("clears protected item detail through SessionBoundary when a 401 response bod
   expect(screen.getByRole("heading", { name: "Iniciar sesión" })).toBeVisible();
   expect(screen.queryByText(itemFixture.name)).toBeNull();
 });
+
+it("displays stock alerts in catalog and detail only when warehouse balances succeed", async () => {
+  const zeroItem = {
+    ...warehouseItemFixture,
+    id: 103,
+    itemCode: "ART-003",
+    name: "Artículo sin stock ni umbrales",
+    minimumStock: "0.000",
+    criticalStock: "0.000",
+  };
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ items: [warehouseItemFixture, zeroItem], total: 2, limit: 20, offset: 0 }))
+    .mockResolvedValueOnce(Response.json({ items: [warehouseFixture], total: 1, limit: 100, offset: 0 }))
+    .mockResolvedValueOnce(Response.json({ code: "INTERNAL_ERROR" }, { status: 500 }))
+    .mockResolvedValueOnce(Response.json({
+      items: [
+        { ...balanceFixture, itemId: 101, quantity: "7.000" },
+        { ...balanceFixture, itemId: 103, itemCode: "ART-003", quantity: "0.000" },
+      ],
+      total: 2,
+      limit: 100,
+      offset: 0,
+    }));
+  vi.stubGlobal("fetch", fetcher);
+
+  open("/items", "warehouse");
+
+  const table = await screen.findByRole("grid", { name: "Catálogo de artículos" });
+  expect(await screen.findByRole("button", { name: "Reintentar existencias" })).toBeVisible();
+  // API balance error must not render false 0.000 or critical alerts.
+  expect(within(table).queryByText("Crítico / sin stock")).toBeNull();
+  expect(within(table).queryByText("Bajo")).toBeNull();
+
+  await userEvent.click(screen.getByRole("button", { name: "Reintentar existencias" }));
+  expect(await within(table).findByText("Bajo")).toBeVisible();
+  expect(within(table).getByText("Crítico / sin stock")).toBeVisible();
+});
+
+it("keeps selected warehouse on detail refresh, refetches balance and thresholds, and updates stock alert", async () => {
+  const secondWarehouse = { id: 8, name: "Bodega Norte Demo" };
+  let itemReads = 0;
+  let balanceReads = 0;
+
+  const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), window.location.origin);
+    if (url.pathname === "/api/inventory/lookups") {
+      return Response.json({ items: [warehouseFixture, secondWarehouse], total: 2, limit: 100, offset: 0 });
+    }
+    if (url.pathname === "/api/items/101") {
+      itemReads++;
+      return Response.json(
+        itemReads === 1
+          ? { ...itemFixture, version: 1, minimumStock: "10.000", criticalStock: "3.000" }
+          : { ...itemFixture, version: 2, minimumStock: "15.000", criticalStock: "5.000" },
+      );
+    }
+    if (url.pathname === "/api/inventory/balances") {
+      expect(url.searchParams.get("warehouseId")).toBe("8");
+      balanceReads++;
+      return Response.json({
+        items: [{ ...balanceFixture, warehouseId: 8, quantity: balanceReads === 1 ? "12.000" : "4.500" }],
+        total: 1,
+        limit: 1,
+        offset: 0,
+      });
+    }
+    throw new Error(`Unexpected fetch: ${url.pathname}${url.search}`);
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  open("/items/101", "management");
+
+  const selector = await screen.findByLabelText("Bodega para consultar existencias");
+  await userEvent.selectOptions(selector, "8");
+
+  expect(await screen.findByText("12.000 UN")).toBeVisible();
+  expect(screen.getByText("Normal")).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "Actualizar consulta" }));
+
+  expect(await screen.findByText("4.500 UN")).toBeVisible();
+  expect(await screen.findByText("Crítico")).toBeVisible();
+  expect(screen.getByLabelText("Bodega para consultar existencias")).toHaveValue("8");
+  expect(screen.getByText("15.000")).toBeVisible();
+  expect(screen.getByText("5.000")).toBeVisible();
+  expect(itemReads).toBe(2);
+  expect(balanceReads).toBe(2);
+});
+
+it("waits for both refreshed item thresholds and balance before displaying updated stock alert", async () => {
+  const secondWarehouse = { id: 8, name: "Bodega Norte Demo" };
+  let itemReads = 0;
+  let balanceReads = 0;
+  let releaseItemRefresh!: (res: Response) => void;
+  const deferredItemRefresh = new Promise<Response>(resolve => { releaseItemRefresh = resolve; });
+
+  const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), window.location.origin);
+    if (url.pathname === "/api/inventory/lookups") {
+      return Response.json({ items: [warehouseFixture, secondWarehouse], total: 2, limit: 100, offset: 0 });
+    }
+    if (url.pathname === "/api/items/101") {
+      itemReads++;
+      if (itemReads === 1) {
+        return Response.json({ ...itemFixture, version: 1, minimumStock: "10.000", criticalStock: "3.000" });
+      }
+      return deferredItemRefresh;
+    }
+    if (url.pathname === "/api/inventory/balances") {
+      balanceReads++;
+      return Response.json({
+        items: [{ ...balanceFixture, warehouseId: 8, quantity: balanceReads === 1 ? "12.000" : "4.500" }],
+        total: 1,
+        limit: 1,
+        offset: 0,
+      });
+    }
+    throw new Error(`Unexpected fetch: ${url.pathname}${url.search}`);
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  open("/items/101", "management");
+
+  const selector = await screen.findByLabelText("Bodega para consultar existencias");
+  await userEvent.selectOptions(selector, "8");
+  expect(await screen.findByText("12.000 UN")).toBeVisible();
+  expect(screen.getByText("Normal")).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "Actualizar consulta" }));
+
+  // Even after balance 4.500 arrives first, stale "Bajo" (against old critical 3.000) must not appear yet.
+  expect(await screen.findByText(/Actualizando datos y umbrales/)).toBeVisible();
+  expect(screen.queryByText("Bajo")).toBeNull();
+  expect(screen.queryByText("Normal")).toBeNull();
+  expect(screen.getByLabelText("Bodega para consultar existencias")).toHaveValue("8");
+
+  await act(async () => {
+    releaseItemRefresh(Response.json({ ...itemFixture, version: 2, minimumStock: "15.000", criticalStock: "5.000" }));
+  });
+
+  expect(await screen.findByText("4.500 UN")).toBeVisible();
+  expect(screen.getByText("Crítico")).toBeVisible();
+  expect(screen.getByLabelText("Bodega para consultar existencias")).toHaveValue("8");
+  expect(itemReads).toBe(2);
+  expect(balanceReads).toBe(2);
+});

@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { SessionReadContext } from "../auth/session-boundary";
 import { AppError } from "../../lib/http/errors";
 
@@ -11,14 +11,14 @@ export function useFileAction() {
   const access = useContext(SessionReadContext);
   const pending = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
+  const cancel = useCallback(() => { pending.current?.abort(); pending.current = null; setBusy(false); }, []);
   useEffect(() => {
-    const cancel = () => { pending.current?.abort(); pending.current = null; setBusy(false); };
     const unsubscribe = access?.runtime.subscribe(() => {
       const state = access.runtime.snapshot();
       if (state.state !== "active" || state.suspended) cancel();
     });
     return () => { unsubscribe?.(); pending.current?.abort(); pending.current = null; };
-  }, [access?.runtime]);
+  }, [access?.runtime, cancel]);
   async function run<T>(operation: (signal: AbortSignal) => Promise<T>, success: (value: T) => void, failure: (error: unknown) => void) {
     const state = access?.runtime.snapshot();
     if (pending.current || access?.suspended || (state && (state.state !== "active" || state.suspended))) return;
@@ -33,5 +33,5 @@ export function useFileAction() {
       if (pending.current === controller) { pending.current = null; setBusy(false); }
     }
   }
-  return { run, busy, disabled: busy || Boolean(access?.suspended) };
+  return { run, cancel, busy, suspended: Boolean(access?.suspended), disabled: busy || Boolean(access?.suspended) };
 }

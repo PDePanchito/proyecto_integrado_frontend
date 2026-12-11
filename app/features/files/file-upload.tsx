@@ -23,6 +23,12 @@ export function FileUpload({ jobId, onStored }: { jobId: number; onStored: () =>
   const action = useFileAction();
   const leaveDescription = useId();
   const picker = useRef<HTMLButtonElement>(null);
+  const restorePickerFocus = useRef(false);
+  useLayoutEffect(() => {
+    if (restorePickerFocus.current && !action.disabled && !attempted) {
+      restorePickerFocus.current = false; picker.current?.focus();
+    }
+  }, [action.disabled, attempted, selected]);
   const feedback = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { if (error) feedback.current?.focus(); }, [error]);
   const blocker = useBlocker(Boolean(selected));
@@ -51,7 +57,8 @@ export function FileUpload({ jobId, onStored }: { jobId: number; onStored: () =>
     } catch (error) { setError(fileMessage(error)); }
   }
   function clear(focus = true) {
-    setSelected(undefined); setAttempted(false); setError(undefined); if (focus) picker.current?.focus();
+    restorePickerFocus.current = focus;
+    setSelected(undefined); setAttempted(false); setError(undefined);
   }
   function send() {
     if (!selected || action.disabled) return;
@@ -87,20 +94,20 @@ export function FileUpload({ jobId, onStored }: { jobId: number; onStored: () =>
         </Button>
         {!attempted && <Button variant="tertiary" className="min-h-11" onPress={() => clear()}>Quitar selección</Button>}
       </div>
-      {attempted && !action.busy && <ConfirmAction trigger="Descartar este envío" title="¿Descartar el envío pendiente?"
+      {attempted && !action.disabled && <ConfirmAction trigger="Descartar este envío" title="¿Descartar el envío pendiente?"
         description="El archivo podría haberse almacenado. Actualizaremos la lista: revísala antes de seleccionar otra vez el mismo archivo. No se eliminará ningún archivo del servidor."
         confirmLabel="Descartar y consultar archivos" onConfirm={() => { clear(); onStored(); }} />}
     </div>}
     {error && <div ref={feedback} tabIndex={-1}><CollectionFeedback state="error" message={error} /></div>}
     <p role="status" className="text-sm">{action.busy ? "Subiendo el archivo. Espera la confirmación de almacenamiento." : notice}</p>
-    <AlertDialog.Backdrop isKeyboardDismissDisabled={false} isOpen={blocker.state === "blocked"} onOpenChange={open => { if (!open && blocker.state === "blocked") blocker.reset(); }}>
+    <AlertDialog.Backdrop isKeyboardDismissDisabled={false} isOpen={!action.suspended && blocker.state === "blocked"} onOpenChange={open => { if (!open && blocker.state === "blocked") blocker.reset(); }}>
       <AlertDialog.Container placement="center">
         <AlertDialog.Dialog aria-describedby={leaveDescription}>
           <AlertDialog.Header><AlertDialog.Heading>¿Salir de los archivos?</AlertDialog.Heading></AlertDialog.Header>
           <AlertDialog.Body id={leaveDescription}>{attempted ? "La subida podría haberse guardado. Al volver, consulta los archivos antes de subir otra vez." : "Perderás la selección sin subir. El archivo original seguirá en tu dispositivo."}</AlertDialog.Body>
           <AlertDialog.Footer>
-            <Button variant="secondary" onPress={() => { if (blocker.state === "blocked") blocker.reset(); }}>Seguir aquí</Button>
-            <Button variant="danger" onPress={() => { if (blocker.state === "blocked") blocker.proceed(); }}>Salir</Button>
+            <Button variant="secondary" className="min-h-11" onPress={() => { if (blocker.state === "blocked") blocker.reset(); }}>Seguir aquí</Button>
+            <Button variant="danger" className="min-h-11" onPress={() => { if (blocker.state === "blocked") { action.cancel(); clear(false); blocker.proceed(); } }}>Salir</Button>
           </AlertDialog.Footer>
         </AlertDialog.Dialog>
       </AlertDialog.Container>

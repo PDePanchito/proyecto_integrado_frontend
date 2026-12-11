@@ -13,7 +13,7 @@ vi.mock("../../../components/theme-switch", () => ({ ThemeSwitch: () => null }))
 
 const roles = [
   { role: "management", profile: "Gerencia", register: "Obras", agenda: "Agenda", menu: [
-    ["summary", "Resumen", "/panel/summary"], ["clients", "Clientes", "/clients"], ["inventory", "Inventario", "/items"], ["jobs", "Obras", "/jobs?status=en_proceso"], ["agenda", "Agenda", "/agenda"],
+    ["summary", "Resumen", "/panel/summary"], ["clients", "Clientes", "/clients"], ["inventory", "Inventario", "/items"], ["search", "Búsqueda por QR", "/search"], ["jobs", "Obras", "/jobs?status=en_proceso"], ["agenda", "Agenda", "/agenda"],
     ["corrections", "Correcciones", "/panel/corrections"], ["users", "Usuarios", "/panel/users"],
     ["audit", "Auditoría", "/panel/audit"],
   ] },
@@ -23,7 +23,7 @@ const roles = [
   ] },
   { role: "warehouse", profile: "Bodega", register: undefined, agenda: undefined, menu: [
     ["inventory", "Inventario", "/items"], ["movements", "Movimientos", "/panel/movements"],
-    ["search", "Búsqueda por QR", "/panel/search"],
+    ["search", "Búsqueda por QR", "/search"],
   ] },
   { role: "supervisor", profile: "Supervisión", register: "Obras", agenda: "Agenda", menu: [
     ["team", "Mi equipo", "/panel/team"], ["jobs", "Obras", "/jobs?status=en_proceso"], ["agenda", "Agenda", "/agenda"], ["sheets", "Hojas de servicio", "/panel/sheets"],
@@ -119,6 +119,7 @@ const invalidIds = [
 ];
 
 it.each([
+  ...invalidIds.map(id => `/jobs/${id}/sheets`), "/jobs/new/sheets",
   ...invalidIds.map(id => `/jobs/${id}/edit`), "/jobs/new/edit",
   ...invalidIds.map(id => `/jobs/${id}/team`), "/jobs/new/team", "/jobs/2/otra",
 ])(

@@ -1,9 +1,12 @@
 import type { AuditActor, AuditEvent, AuditReference } from "./audit-api";
 
-export const moduleLabels = { inventory: "Inventario", clients: "Clientes", jobs: "Obras", costing: "Costeo", files: "Archivos" } as const;
+export const moduleLabels = {
+  inventory: "Inventario", items: "Artículos", clients: "Clientes", suppliers: "Proveedores", jobs: "Obras", costing: "Costeo",
+  files: "Archivos",
+} as const;
 export const entityLabels = {
-  warehouse: "Bodega", movement: "Movimiento", reversal_request: "Solicitud de reversa", count: "Conteo", client: "Cliente",
-  job: "Obra", labor_rate: "Tarifa de mano de obra", file: "Archivo",
+  warehouse: "Bodega", movement: "Movimiento", reversal_request: "Solicitud de reversa", count: "Conteo", item: "Artículo",
+  client: "Cliente", supplier: "Proveedor", job: "Obra", labor_rate: "Tarifa de mano de obra", file: "Archivo",
 } as const;
 export const actionLabels = {
   "warehouse.create": "Creación de bodega",
@@ -18,6 +21,11 @@ export const actionLabels = {
   "client.update": "Cliente actualizado",
   "client.contact.update": "Contacto de cliente actualizado",
   "client.delete": "Cliente eliminado",
+  "item.create": "Artículo creado",
+  "item.update": "Artículo actualizado",
+  "supplier.create": "Proveedor creado",
+  "supplier.update": "Proveedor actualizado",
+  "supplier.contact.update": "Contacto de proveedor actualizado",
   "job.create": "Obra creada",
   "job.update": "Obra actualizada",
   "job.assign": "Asignación de obra actualizada",
@@ -35,7 +43,6 @@ export const movementTypeLabels = {
   reversa: "Reversa",
   ajuste_conteo: "Ajuste por conteo",
 } as const;
-const referenceLabels = { ...entityLabels, item: "Artículo" } as const;
 const slotLabels = {
   before: "Foto antes", during: "Foto durante", after: "Foto después", signature: "Firma", document: "Documento PDF",
 } as const;
@@ -54,6 +61,27 @@ const clientFieldLabels = {
   "representative.name": "Nombre del representante",
   "representative.rut": "RUT del representante",
   paymentTerms: "Condiciones de pago",
+} as const;
+const supplierFieldLabels = {
+  rut: "RUT",
+  legalName: "Razón social",
+  businessLine: "Giro",
+  "contact.name": "Nombre de contacto",
+  "contact.email": "Correo de contacto",
+  "contact.phone": "Teléfono de contacto",
+  paymentTerms: "Condiciones de pago",
+  paymentDays: "Plazo de pago",
+  isActive: "Estado",
+} as const;
+const itemFieldLabels = {
+  name: "Nombre",
+  unit: "Unidad",
+  currentListPrice: "Precio de lista",
+  minimumStock: "Stock mínimo",
+  criticalStock: "Stock crítico",
+  location: "Ubicación en bodega",
+  description: "Descripción",
+  isActive: "Estado",
 } as const;
 const failureReasons = { validation_failed: "Datos no válidos", permission_denied: "Sin permiso" } as const;
 
@@ -121,6 +149,13 @@ export function describeEvent(event: AuditEvent): EventDescription {
     return before === after ? `${from} (sin cambio)` : `de ${from} a ${to}`;
   };
   const client = (id: unknown) => reference("client", id);
+  const version = () => add("Versión", positive(data.version) ? String(data.version) : undefined);
+  const changedFields = (labels: Readonly<Record<string, string>>, extra: string[] = []) => {
+    const fields = Array.isArray(data.changedFields) ? data.changedFields : [];
+    const names = new Set([...fields.map(field => labelOf(labels, field) ?? "Otro campo"), ...extra]);
+    add("Campos modificados", [...names].join(", "));
+    add("Versión", versions);
+  };
   const fileContext = () => {
     add("Obra", reference("job", data.jobId));
     add("Hoja de servicio", positive(data.sheetId) ? `N.º ${data.sheetId}` : undefined);
@@ -165,18 +200,24 @@ export function describeEvent(event: AuditEvent): EventDescription {
       place();
       break;
     case "client.create":
-      add("Versión", positive(data.version) ? String(data.version) : undefined);
+    case "item.create":
+    case "supplier.create":
+      version();
       break;
     case "client.update":
-    case "client.contact.update": {
-      const fields = Array.isArray(data.changedFields) ? data.changedFields : [];
-      const names = new Set(fields.map(field => labelOf(clientFieldLabels, field) ?? "Otro campo"));
-      add("Campos modificados", [...names].join(", "));
-      add("Versión", versions);
+    case "client.contact.update":
+      changedFields(clientFieldLabels);
       break;
-    }
     case "client.delete":
       add("Versión", versions);
+      break;
+    case "item.update":
+      changedFields(itemFieldLabels);
+      break;
+    case "supplier.update":
+    case "supplier.contact.update":
+      // The API reports a bank account change only as this flag, never its data.
+      changedFields(supplierFieldLabels, data.bankAccountChanged === true ? ["Cuenta bancaria"] : []);
       break;
     case "job.create":
       add("Cliente", client(data.clientId));
@@ -214,7 +255,7 @@ export function describeEvent(event: AuditEvent): EventDescription {
     variant: event.action === "movement.create" ? labelOf(movementTypeLabels, data.type) : undefined,
     failure: event.outcome === "failure" ? "Intento rechazado" : undefined,
     record: event.record
-      ? { kind: labelOf(referenceLabels, event.record.kind) ?? "Registro", text: referenceText(event.record) }
+      ? { kind: labelOf(entityLabels, event.record.kind) ?? "Registro", text: referenceText(event.record) }
       : undefined,
     details,
   };

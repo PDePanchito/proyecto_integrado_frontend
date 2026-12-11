@@ -13,6 +13,7 @@ let records: StoredFile[] = [];
 const receipts = new Map<string, StoredFile>();
 window.fetch = async (input, init) => {
   const url = new URL(String(input));
+  if (!url.pathname.startsWith("/api/files")) throw new Error("OMEGA_D6_FILES_PREVIEW_ONLY_V1");
   if (url.pathname !== "/api/files" && !/^\/api\/files\/\d+$/.test(url.pathname)) throw new Error("Unknown fixture path");
   if (fail) { fail = false; return Response.json({ code: "STORAGE_UNAVAILABLE" }, { status: 503 }); }
   if (init?.method === "DELETE") { records = records.filter(file => `/api/files/${file.id}` !== url.pathname); return new Response(null, { status: 204 }); }

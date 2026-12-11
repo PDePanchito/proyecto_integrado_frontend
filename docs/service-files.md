@@ -55,7 +55,11 @@ storage configuration and real API acceptance still require separate verificatio
 - Upload starts only on explicit confirmation. While pending or uncertain, selection
   and stage stay frozen. Retry reuses exactly the same prepared operation and UUID.
   Discarding an attempted upload requires confirmation, refreshes the list and never
-  deletes server data. Navigation/reload warns about the pending selection.
+  deletes server data. Navigation/reload warns about the pending selection. Confirming
+  navigation immediately aborts the upload and clears its preview before the destination
+  finishes loading; late responses cannot update the old screen or expire its session.
+  Dialogs close during session suspension without discarding the prepared operation.
+  After successful storage, focus returns to the picker once it is enabled.
 - Refresh lists current server metadata; it does not count job-level photos as a
   complete service sheet. Session suspension cancels requests, but the job detail keeps
   the selected bytes, preview and prepared upload UUID mounted in the hidden protected

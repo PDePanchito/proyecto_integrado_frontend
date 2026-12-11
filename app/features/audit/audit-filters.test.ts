@@ -56,13 +56,25 @@ it("keeps actions, record types and movement types consistent with the module", 
 });
 
 it("lists the actions and record types of every module once", () => {
-  expect(auditModules).toEqual(["inventory", "clients", "jobs", "costing", "files"]);
+  expect(auditModules).toEqual(["inventory", "items", "clients", "suppliers", "jobs", "costing", "files"]);
+  expect(actionsFor("items")).toEqual(["item.create", "item.update"]);
+  expect(actionsFor("suppliers")).toEqual(["supplier.create", "supplier.update", "supplier.contact.update"]);
   expect(actionsFor("jobs")).toEqual(["job.create", "job.update", "job.assign"]);
   expect(actionsFor("costing")).toEqual(["job.close", "labor_rate.create"]);
   expect(actionsFor("files")).toEqual(["file.upload", "file.attach", "file.delete"]);
-  expect(actionsFor("all")).toHaveLength(20);
+  expect(actionsFor("all")).toHaveLength(25);
+  expect(entitiesFor("items")).toEqual(["item"]);
+  expect(entitiesFor("suppliers")).toEqual(["supplier"]);
   expect(entitiesFor("costing")).toEqual(["job", "labor_rate"]);
-  expect(entitiesFor("all")).toEqual(["warehouse", "movement", "reversal_request", "count", "client", "job", "labor_rate", "file"]);
+  expect(entitiesFor("all")).toEqual([
+    "warehouse", "movement", "reversal_request", "count", "item", "client", "supplier", "job", "labor_rate", "file",
+  ]);
+});
+
+it("filters a supplier's history by its record number", () => {
+  const draft = updateFilters(emptyFilters, { module: "suppliers", action: "supplier.update", entity: "supplier", recordId: "7" });
+  expect(filterQuery(draft)).toEqual({ query: { module: "suppliers", action: "supplier.update", entity: "supplier", recordId: "7" } });
+  expect(updateFilters(draft, { module: "items" })).toMatchObject({ module: "items", action: "all", entity: "all" });
 });
 
 it("keeps the job record type when moving between the jobs and costing modules", () => {
