@@ -4,6 +4,7 @@ import { Link, useLocation, useNavigate, useSearchParams } from "react-router";
 import { CollectionFeedback } from "../../components/collection-feedback";
 import { LabeledField } from "../../components/labeled-field";
 import type { NavigationRole } from "../navigation/role-navigation";
+import { AgendaAccountPicker } from "./agenda-account-picker";
 import { agendaFields, agendaHref, readAgendaQuery } from "./agenda-query";
 import { createJobsApi } from "./job-api";
 import { jobError, jobValidationFailure, type JobFeedback } from "./job-errors";
@@ -25,6 +26,7 @@ export function AgendaList({ role }: { role: NavigationRole }) {
   const filters = invalid.size ? undefined : parsed.value;
   const request = useMemo(() => filters && ((signal: AbortSignal) => api.listAgenda(filters, signal)), [filters]);
   const { read, pending, retry } = useJobRead(request, describeError);
+  const [accountId, setAccountId] = useState(params.get("accountId") ?? "");
   const [submitted, setSubmitted] = useState<JobFeedback>();
   const form = useRef<HTMLFormElement>(null);
   const region = useRef<HTMLElement>(null);
@@ -93,9 +95,13 @@ export function AgendaList({ role }: { role: NavigationRole }) {
       <div className="grid min-w-0 gap-3 @min-[30rem]:grid-cols-2">
         {agendaFields(role).map(name => <LabeledField key={name} name={name} label={labels[name]}
           className="min-w-0 w-full [&_input]:min-w-0 [&_input]:w-full" type={name === "accountId" ? "text" : "date"}
-          inputMode={name === "accountId" ? "numeric" : undefined} defaultValue={params.get(name) ?? ""}
-          onChange={() => edited.current.add(name)} error={feedback?.fields[`query.${name}`]} />)}
+          inputMode={name === "accountId" ? "numeric" : undefined}
+          {...(name === "accountId" ? { value: accountId } : { defaultValue: params.get(name) ?? "" })}
+          onChange={value => { edited.current.add(name); if (name === "accountId") setAccountId(value); }} error={feedback?.fields[`query.${name}`]} />)}
       </div>
+      {role === "management" && <AgendaAccountPicker value={accountId} onChange={value => {
+        setAccountId(value); edited.current.add("accountId");
+      }} />}
       <div className="flex flex-wrap gap-2">
         <Button type="submit" className="min-h-11">Aplicar filtros</Button>
         {!invalid.size && <Button variant="secondary" className="min-h-11" onPress={() => {
