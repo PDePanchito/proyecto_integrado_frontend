@@ -1,6 +1,7 @@
 import { createHttpClient } from "../../lib/http/client";
 import { AppError, isTimeoutError } from "../../lib/http/errors";
 import { decodeFile, fileSlots, isFileId, maxFileBytes, type FileUploadInput } from "./file";
+import { captureFields } from "../../lib/http/response-data";
 import { translateFileError } from "./file-errors";
 
 type Options = { fetcher?: typeof fetch; timeoutMs?: number };
@@ -26,6 +27,20 @@ export function createFilesApi(options: Options = {}) {
   }
   const transport = { credentials: "same-origin", cache: "no-store" } as const;
   return {
+    listFiles: (jobId: number, offset: number, signal: AbortSignal) => execute(signal, () => {
+      if (!isFileId(jobId) || !Number.isInteger(offset) || offset < 0 || offset > 2147483647) throw invalidInput();
+      return request()(`files?jobId=${jobId}&limit=20&offset=${offset}`, { ...transport, signal,
+        action: "consultar los archivos", decode: (body, status) => {
+          const page = captureFields(body, ["items", "total", "limit", "offset"]);
+          if (status !== 200 || page.limit !== 20 || page.offset !== offset || !Array.isArray(page.items) ||
+            typeof page.total !== "number" || !Number.isSafeInteger(page.total) || page.total < 0 ||
+            page.items.length !== Math.min(20, Math.max(0, page.total - offset))) throw new Error("Invalid file page");
+          const items = page.items.map(decodeFile);
+          if (items.some(file => file.jobId !== jobId) || new Set(items.map(file => file.id)).size !== items.length)
+            throw new Error("Invalid job files");
+          return { items, total: page.total };
+        } }, { preserveClientErrors: true });
+    }),
     getFile: (id: number, signal: AbortSignal) => execute(signal, () => {
       if (!isFileId(id)) throw invalidInput();
       return request()(`files/${id}`, { ...transport, signal, action: "consultar el archivo", decode: (body, status) => {

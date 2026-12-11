@@ -1,0 +1,210 @@
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { createMemoryRouter, RouterProvider } from "react-router";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { SessionBoundary } from "../auth/session-boundary";
+import type { SessionView } from "../auth/session";
+import JobRoute, { loader } from "../jobs/job-route";
+import { createJobsMockFetch, createJobsMockHandler } from "../jobs/testing/job-mock";
+import { createJobMockStore } from "../jobs/testing/job-store";
+import { accountIds, createV1Seed, jobIds, type AccountRole } from "../jobs/testing/job.fixtures";
+import type { StoredFile } from "../files/file";
+import { sheetOptionsFixture } from "./testing/sheet-options-fixture";
+import { sheetFixture, summaryFixture } from "./testing/sheet-fixtures";
+
+const jobId = jobIds["OBR-001"], userId = accountIds["tecnico.demo"];
+const photo = (id: number, patch: Partial<StoredFile> = {}): StoredFile => ({ id, jobId, sheetId: null, uploadedBy: userId,
+  kind: "photo", slot: "before", contentType: "image/jpeg", byteSize: 100, checksumSha256: "a".repeat(64), createdAt: "2026-12-11T12:01:00Z", immutableAt: null, ...patch });
+function deferred<T>() { let resolve!: (value: T) => void; const promise = new Promise<T>(done => { resolve = done; }); return { promise, resolve }; }
+function setup(role: AccountRole = "technician", homeLoader?: () => Promise<null>) {
+  const session: SessionView = { user: { id: userId, role, displayName: "Persona demo" }, idleExpiresAt: new Date(Date.now() + 1800000).toISOString(), expiresAt: new Date(Date.now() + 28800000).toISOString() };
+  const store = createJobMockStore(createV1Seed()); const jobs = createJobsMockFetch(createJobsMockHandler({ store,
+    allowedOrigin: window.location.origin, resolveActor: () => ({ role, accountId: userId }) }));
+  let value = sheetFixture(); value.jobId = jobId; value.author.id = userId;
+  let records = [photo(801), photo(802), photo(803), photo(804, { kind: "document", slot: "document", contentType: "application/pdf" }),
+    photo(805, { uploadedBy: 999 }), photo(806, { sheetId: 500 }), photo(807, { sheetId: 501, immutableAt: "2026-12-11T12:02:00Z" })];
+  const read = vi.fn(async () => Response.json(value));
+  const fileRead = vi.fn(async (id: number) => records.some(file => file.id === id) ? Response.json(records.find(file => file.id === id)) : Response.json({ code: "NOT_FOUND" }, { status: 404 }));
+  const list = vi.fn(async (offset: number) => Response.json({ items: records.slice(offset, offset + 20), total: records.length, limit: 20, offset }));
+  const upload = vi.fn(async () => { const file = photo(900, { kind: "signature", slot: "signature", contentType: "image/png" }); records.push(file);
+    return Response.json(file, { status: 201, headers: { Location: "/api/files/900" } }); });
+  const write = vi.fn(async (init?: RequestInit) => {
+    const { expectedVersion, ...patch } = JSON.parse(String(init?.body));
+    if (expectedVersion !== value.version) return Response.json({ code: "VERSION_CONFLICT" }, { status: 409 });
+    value = { ...value, version: value.version + 1, currentVersion: { ...value.currentVersion, ...patch } };
+    records = records.map(file => value.currentVersion.photoFileIds.includes(file.id) || value.currentVersion.signatureFileId === file.id ? { ...file, sheetId: value.currentVersionId } : file);
+    return Response.json(value);
+  });
+  const fetcher = vi.fn<typeof fetch>((input, init) => {
+    const url = new URL(String(input));
+    if (["/api/auth/session", "/api/auth/session/activity"].includes(url.pathname)) return Promise.resolve(Response.json(session));
+    if (url.pathname === "/api/auth/logout") return Promise.resolve(new Response(null, { status: 204 }));
+    if (url.pathname === "/api/files") return init?.method === "POST" ? upload() : list(Number(url.searchParams.get("offset")));
+    if (/^\/api\/files\/\d+$/.test(url.pathname)) return fileRead(Number(url.pathname.split("/").at(-1)));
+    if (url.pathname === "/api/service-sheet-options") return Promise.resolve(Response.json(sheetOptionsFixture()));
+    if (url.pathname.endsWith("/service-sheets")) return Promise.resolve(Response.json({ items: [summaryFixture(value)], total: 1, limit: 20, offset: 0 }));
+    if (url.pathname === "/api/service-sheets/71") return init?.method === "PATCH" ? write(init) : read();
+    return jobs(input, init);
+  }); vi.stubGlobal("fetch", fetcher);
+  const router = createMemoryRouter([{ Component: SessionBoundary, HydrateFallback: () => null, children: [
+    { path: "jobs/:jobId?/:action?", Component: JobRoute, loader }, { path: "/", element: <h1>Inicio</h1>, loader: homeLoader },
+  ] }], { initialEntries: [`/jobs/${jobId}/sheets`] });
+  render(<main id="contenido"><RouterProvider router={router} /></main>);
+  return { read, list, upload, write, fetcher, fileRead, session, router, store, get value() { return value; }, set value(next) { value = next; }, set records(next: StoredFile[]) { records = next; } };
+}
+async function open() { await userEvent.click(await screen.findByRole("button", { name: "Abrir hoja 71" })); await userEvent.click(await screen.findByRole("button", { name: "Fotos y firma" })); await screen.findByText(/0 fotos seleccionadas/); }
+async function pick(id = 801) { await userEvent.click(await screen.findByRole("checkbox", { name: `Foto ${id} · Antes` })); }
+const save = () => userEvent.click(screen.getByRole("button", { name: "Guardar selección de evidencias" }));
+function draw() {
+  const area = screen.getByLabelText("Área para dibujar la firma");
+  for (const [type, x] of [["pointerdown", 30], ["pointermove", 60], ["pointerup", 90]] as const) {
+    const event = new Event(type, { bubbles: true }); Object.assign(event, { pointerId: 1, clientX: x, clientY: 40, button: 0, isPrimary: true }); fireEvent(area, event);
+  }
+}
+async function offline() { await act(async () => window.dispatchEvent(new Event("offline"))); }
+async function online() { await act(async () => window.dispatchEvent(new Event("online"))); }
+beforeEach(() => {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {} } as unknown as CanvasRenderingContext2D);
+  vi.spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 10, top: 20, width: 300, height: 100 } as DOMRect);
+  HTMLCanvasElement.prototype.setPointerCapture = vi.fn(); HTMLCanvasElement.prototype.hasPointerCapture = vi.fn(() => true); HTMLCanvasElement.prototype.releasePointerCapture = vi.fn();
+  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(callback => callback(new Blob(["synthetic signature"], { type: "image/png" })));
+});
+afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
+
+it("offers only compatible photos and saves incomplete selections with the logical revision", async () => {
+  const { write } = setup(); await open(); await pick();
+  expect(screen.getAllByRole("checkbox")).toHaveLength(3); expect(screen.getByText(/1 fotos seleccionadas · 0 guardadas/)).toBeVisible();
+  await save(); await screen.findByText(/Selección de evidencias guardada/);
+  expect(JSON.parse(String(write.mock.calls[0][0]?.body))).toEqual({ expectedVersion: 1, photoFileIds: [801], signatureFileId: null });
+  await screen.findByText(/1 fotos seleccionadas · 1 guardadas/);
+});
+it("retains selection across file pages and can remove a previously selected photo", async () => {
+  const context = setup(); context.records = Array.from({ length: 21 }, (_, i) => photo(801 + i)); await open(); await pick();
+  await userEvent.click(screen.getByRole("button", { name: "Más fotos" })); await pick(821);
+  expect(screen.getByText(/2 fotos seleccionadas/)).toBeVisible(); await userEvent.click(screen.getByRole("button", { name: "Quitar foto 801" }));
+  await save(); await screen.findByText(/Selección de evidencias guardada/); expect(context.value.currentVersion.photoFileIds).toEqual([821]);
+});
+it("uploads a drawn PNG explicitly, then binds the confirmed file only when saving", async () => {
+  const context = setup(); await open(); draw(); expect(screen.getByRole("button", { name: "Guardar selección de evidencias" })).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Almacenar firma" })); await screen.findByText(/Firma almacenada, pendiente/);
+  expect(context.write).not.toHaveBeenCalled(); expect(context.upload).toHaveBeenCalledOnce();
+  const post = context.fetcher.mock.calls.find(([, init]) => init?.method === "POST" && init.body instanceof FormData)![1]!;
+  expect((post.body as FormData).get("slot")).toBe("signature"); expect((post.body as FormData).get("jobId")).toBe(String(jobId)); expect((post.body as FormData).has("sheetId")).toBe(false);
+  await save(); await screen.findByText("Firma guardada en la hoja."); expect(context.value.currentVersion.signatureFileId).toBe(900);
+  await userEvent.click(screen.getByRole("button", { name: "Quitar firma de la selección" })); await save();
+  await waitFor(() => expect(context.value.currentVersion.signatureFileId).toBeNull()); expect(context.upload).toHaveBeenCalledOnce();
+});
+it("retries an uncertain signature with identical bytes and UUID without binding prematurely", async () => {
+  const context = setup(); context.upload.mockRejectedValueOnce(new TypeError("lost")); await open(); draw();
+  await userEvent.click(screen.getByRole("button", { name: "Almacenar firma" })); await userEvent.click(await screen.findByRole("button", { name: "Reintentar misma firma" }));
+  await screen.findByText(/Firma almacenada, pendiente/);
+  const posts = context.fetcher.mock.calls.filter(([, init]) => init?.method === "POST" && init.body instanceof FormData).map(([, init]) => init!.body as FormData);
+  expect(posts).toHaveLength(2); expect(posts[1].get("uploadId")).toBe(posts[0].get("uploadId"));
+  expect(await (posts[1].get("file") as Blob).text()).toBe(await (posts[0].get("file") as Blob).text()); expect(context.write).not.toHaveBeenCalled();
+});
+it("requires confirmation before abandoning an uncertain signature, without deleting server files", async () => {
+  const context = setup(); context.upload.mockRejectedValueOnce(new TypeError("lost")); await open(); draw();
+  await userEvent.click(screen.getByRole("button", { name: "Almacenar firma" })); await userEvent.click(await screen.findByRole("button", { name: "Descartar firma pendiente" }));
+  await userEvent.click(screen.getByRole("button", { name: "Cancelar" })); expect(screen.getByRole("button", { name: "Reintentar misma firma" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Descartar firma pendiente" })); await userEvent.click(screen.getByRole("button", { name: "Descartar trazo y envío" }));
+  expect(screen.queryByRole("button", { name: "Reintentar misma firma" })).not.toBeInTheDocument(); expect(screen.getByRole("button", { name: "Almacenar firma" })).toBeDisabled();
+  expect(context.fetcher.mock.calls.some(([, init]) => init?.method === "DELETE")).toBe(false);
+});
+it.each(["VERSION_CONFLICT", "FILE_IMMUTABLE", "JOB_CLOSED"])("locks writes until confirmed reload after %s", async code => {
+  const context = setup(); context.write.mockResolvedValueOnce(Response.json({ code }, { status: 409 })); await open(); await pick(); await save();
+  await screen.findByRole("button", { name: "Recargar y revisar" }); expect(screen.getByRole("button", { name: "Guardar selección de evidencias" })).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Recargar y revisar" })); await userEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+  expect(screen.getByText(/1 fotos seleccionadas/)).toBeVisible(); expect(context.write).toHaveBeenCalledOnce();
+});
+it("retains selection but requires readback after a lost PATCH response", async () => {
+  const context = setup(); context.write.mockRejectedValueOnce(new TypeError("lost")); await open(); await pick(); await save();
+  await screen.findByRole("button", { name: "Recargar y revisar" }); expect(context.write).toHaveBeenCalledOnce(); expect(screen.getByText(/1 fotos seleccionadas/)).toBeVisible();
+});
+it.each([403, 404])("clears protected evidence after PATCH %s", async status => {
+  const context = setup(); context.write.mockResolvedValueOnce(Response.json({ code: status === 403 ? "FORBIDDEN" : "NOT_FOUND" }, { status })); await open(); await pick(); await save();
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Fotos y firma de la hoja" })).not.toBeInTheDocument());
+});
+it("prevents entering evidence with unsaved work fields and restores the saved fields on return", async () => {
+  setup(); await userEvent.click(await screen.findByRole("button", { name: "Abrir hoja 71" }));
+  fireEvent.change(screen.getByLabelText("Horas trabajadas"), { target: { value: "2" } }); expect(screen.getByRole("button", { name: "Fotos y firma" })).toBeDisabled();
+  await userEvent.click(screen.getByRole("button", { name: "Guardar borrador" })); await screen.findByText("Borrador guardado.");
+  await userEvent.click(screen.getByRole("button", { name: "Fotos y firma" })); await screen.findByText(/0 fotos seleccionadas/);
+  await userEvent.click(screen.getByRole("button", { name: "Volver al borrador" })); expect(screen.getByLabelText("Horas trabajadas")).toHaveValue("2.000");
+});
+it("supports management read-only evidence without a capture or save control", async () => {
+  setup("management"); await open(); expect(screen.queryByRole("checkbox")).not.toBeInTheDocument(); expect(screen.queryByLabelText("Área para dibujar la firma")).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Guardar selección de evidencias" })).not.toBeInTheDocument();
+});
+it("keeps selections across suspension and hides an open discard dialog until revalidated", async () => {
+  setup(); await open(); await pick(); await userEvent.click(screen.getByRole("button", { name: "Volver al borrador" }));
+  await offline(); expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(); await online();
+  await screen.findByText(/1 fotos seleccionadas/); expect(screen.getByRole("checkbox", { name: "Foto 801 · Antes" })).toBeChecked();
+});
+it("aborts an upload on suspension, ignores its late 401, and preserves its explicit retry", async () => {
+  const context = setup(), pending = deferred<Response>(); context.upload.mockReturnValueOnce(pending.promise); await open(); draw();
+  await userEvent.click(screen.getByRole("button", { name: "Almacenar firma" })); await offline();
+  const post = context.fetcher.mock.calls.find(([, init]) => init?.method === "POST" && init.body instanceof FormData)![1]!; expect(post.signal?.aborted).toBe(true);
+  await act(async () => pending.resolve(Response.json({ code: "SESSION_REQUIRED" }, { status: 401 }))); await online();
+  expect(await screen.findByRole("button", { name: "Reintentar misma firma" })).toBeEnabled(); expect(screen.queryByRole("heading", { name: "Iniciar sesión" })).not.toBeInTheDocument();
+});
+it("cancels a signature immediately on confirmed departure while the destination still loads", async () => {
+  const destination = deferred<null>(), pending = deferred<Response>(), context = setup("technician", () => destination.promise);
+  context.upload.mockReturnValueOnce(pending.promise); await open(); draw(); await userEvent.click(screen.getByRole("button", { name: "Almacenar firma" }));
+  await act(async () => { void context.router.navigate("/"); }); await userEvent.click(screen.getByRole("button", { name: "Salir" }));
+  const post = context.fetcher.mock.calls.find(([, init]) => init?.method === "POST" && init.body instanceof FormData)![1]!; expect(post.signal?.aborted).toBe(true);
+  expect(context.router.state.navigation.state).toBe("loading"); expect(screen.queryByLabelText("Área para dibujar la firma")).not.toBeInTheDocument();
+  await act(async () => pending.resolve(Response.json({ code: "SESSION_REQUIRED" }, { status: 401 }))); await act(async () => destination.resolve(null));
+  expect(await screen.findByRole("heading", { name: "Inicio" })).toBeVisible();
+});
+it("clears signature and selected photos when the session expires", async () => {
+  const context = setup(); await open(); await pick(); context.upload.mockResolvedValueOnce(Response.json({ code: "SESSION_REQUIRED" }, { status: 401 })); draw();
+  await userEvent.click(screen.getByRole("button", { name: "Almacenar firma" })); expect(await screen.findByRole("heading", { name: "Iniciar sesión" })).toBeVisible();
+  expect(screen.queryByLabelText("Área para dibujar la firma")).not.toBeInTheDocument();
+});
+
+it.each(["job", "author", "version", "kind", "missing"])("does not expose saved evidence with invalid %s metadata", async field => {
+  const context = setup(); context.value.currentVersion.photoFileIds = [801];
+  const patch: Partial<StoredFile> = field === "job" ? { jobId: jobId + 1 } : field === "author" ? { uploadedBy: 999 } : field === "version" ? { sheetId: 999 }
+    : field === "kind" ? { kind: "signature" as const, slot: "signature" as const, contentType: "image/png" } : {};
+  context.records = field === "missing" ? [] : [photo(801, { sheetId: context.value.currentVersionId, ...patch })];
+  await userEvent.click(await screen.findByRole("button", { name: "Abrir hoja 71" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Fotos y firma" }));
+  await waitFor(() => expect(context.fileRead).toHaveBeenCalled());
+  await waitFor(() => expect(screen.queryByText("Comprobando las evidencias guardadas…")).not.toBeInTheDocument());
+  expect(screen.queryByRole("link", { name: "Ver foto 801 en otra pestaña" })).not.toBeInTheDocument();
+  const saveButton = screen.queryByRole("button", { name: "Guardar selección de evidencias" });
+  if (saveButton) expect(saveButton).toBeDisabled(); expect(context.write).not.toHaveBeenCalled();
+});
+it("keeps evidence and discard portals hidden until the resumed sheet read completes", async () => {
+  const context = setup(), pending = deferred<Response>(); await open(); await pick();
+  await userEvent.click(screen.getByRole("button", { name: "Volver al borrador" })); await offline();
+  context.read.mockReturnValueOnce(pending.promise); await online();
+  await waitFor(() => expect(context.read).toHaveBeenCalledTimes(2));
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  await act(async () => pending.resolve(Response.json(context.value)));
+  expect(await screen.findByRole("checkbox", { name: "Foto 801 · Antes" })).toBeChecked();
+});
+it("locks local evidence when another revision is read after resuming", async () => {
+  const context = setup(); await open(); await pick(); await offline();
+  context.value = { ...context.value, version: 2 }; await online();
+  await screen.findByText("La hoja cambió. Recarga y revisa antes de guardar evidencias.");
+  expect(screen.getByRole("button", { name: "Guardar selección de evidencias" })).toBeDisabled(); expect(context.write).not.toHaveBeenCalled();
+});
+it("preserves selection on cancelled local return and discards it only after confirmation", async () => {
+  const context = setup(); await open(); await pick();
+  await userEvent.click(screen.getByRole("button", { name: "Volver al borrador" })); await userEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+  expect(screen.getByRole("checkbox", { name: "Foto 801 · Antes" })).toBeChecked();
+  await userEvent.click(screen.getByRole("button", { name: "Volver al borrador" })); await userEvent.click(screen.getByRole("button", { name: "Volver sin conservar selección" }));
+  expect(await screen.findByRole("button", { name: "Fotos y firma" })).toBeEnabled(); expect(context.write).not.toHaveBeenCalled();
+});
+
+it("hides the previous photo page while the next page is delayed", async () => {
+  const context = setup(), pending = deferred<Response>(); context.records = Array.from({ length: 21 }, (_, i) => photo(801 + i));
+  await open(); await pick(); context.list.mockReturnValueOnce(pending.promise);
+  await userEvent.click(screen.getByRole("button", { name: "Más fotos" }));
+  expect(screen.queryByRole("checkbox", { name: "Foto 801 · Antes" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Quitar foto 801" })).toBeVisible();
+  await act(async () => pending.resolve(Response.json({ items: [photo(821)], total: 21, limit: 20, offset: 20 })));
+  expect(await screen.findByRole("checkbox", { name: "Foto 821 · Antes" })).toBeVisible();
+});

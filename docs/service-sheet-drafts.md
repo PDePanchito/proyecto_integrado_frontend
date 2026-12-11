@@ -91,6 +91,38 @@ Clearing a selection does not detach/delete storage or release its version conte
 A correction cannot reuse predecessor evidence. After an uncertain PATCH, reload the
 sheet before deciding whether to save again; this adapter does not automatically retry.
 
-This slice is transport/validation only. A HeroUI evidence picker, capture of client
-signature, submission and correction/history UI remain pending. No new production
-screen or real-storage acceptance is claimed by these adapter tests.
+## Evidence selector and client signature
+
+The separate HeroUI “Fotos y firma” panel opens only after work fields are saved.
+It paginates the job files and offers only the author's mutable photos that are
+unbound or attached to the current version. Selection survives page changes.
+Saved evidence metadata must match the author, job, version and kind before any
+content link is shown. Content links use the authenticated API; storage URLs and
+keys never enter the UI. Upload job photos from the job-files screen (PR #55).
+
+Client signatures use a responsive pointer canvas with HeroUI actions. Only a
+completed, nonempty drawing can be encoded as PNG. Cleaning, cancelled strokes,
+multiple pointers and delayed encoding callbacks are handled explicitly. There is
+no typed-name substitution. Users who cannot draw can keep a draft; an alternative
+signature workflow still needs a business decision. Drawing is memory-only.
+
+“Almacenar firma” stores bytes with B5 and a stable upload UUID. A failed or
+interrupted upload retries the same bytes and UUID, never an automatic replacement.
+The UI distinguishes stored-but-unselected, selected and saved evidence. Only
+“Guardar selección de evidencias” binds confirmed IDs to the sheet. Incomplete
+drafts are allowed. Removing selection or discarding an uncertain upload never
+deletes storage. An uncertain PATCH or revision conflict requires confirmed reload.
+
+Session suspension hides evidence and portals until job and sheet reads revalidate;
+selected photos and completed strokes remain in memory. Authorization loss clears
+protected work. Confirmed departure aborts uploads immediately, even while the
+next route loads, and late responses cannot expire the current session. Read-only
+roles and closed jobs have no mutation controls. No submission, automatic approval,
+correction/history UI or real-storage acceptance is claimed by this slice.
+
+Local QA uses the real route/session boundary with synthetic in-memory API data.
+The preview supports an intentionally failed signature upload and carries a marker
+that the production bundle check rejects. Browser checks cover selection, real
+canvas PNG capture, explicit upload retry and save, light 390px and dark 320px
+layouts, plus desktop interaction. Physical devices, screen readers and the real
+API/R2 remain pending integrated acceptance.

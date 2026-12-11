@@ -1,3 +1,5 @@
+import { Button } from "@heroui/react";
+import type { StoredFile } from "../../app/features/files/file";
 import { createRoot } from "react-dom/client";
 import { I18nProvider } from "react-aria-components";
 import { createMemoryRouter, RouterProvider } from "react-router";
@@ -18,8 +20,29 @@ const jobs = createJobsMockFetch(createJobsMockHandler({ store: createJobMockSto
 const session = { user: { id: userId, role: "technician", displayName: "Técnica demo" },
   idleExpiresAt: new Date(Date.now() + 1800000).toISOString(), expiresAt: new Date(Date.now() + 28800000).toISOString() };
 const creations = new Map<string, typeof sheet>();
+let failSignature = false;
+const stored: StoredFile[] = [801, 802, 803].map((id, index) => ({ id, jobId, sheetId: null, uploadedBy: userId,
+  kind: "photo", slot: (["before", "during", "after"] as const)[index], contentType: "image/jpeg", byteSize: 1024,
+  checksumSha256: "a".repeat(64), createdAt: "2026-12-11T12:01:00Z", immutableAt: null }));
+const uploads = new Map<string, StoredFile>();
+
 window.fetch = async (input, init) => {
   const url = new URL(String(input));
+  if (url.pathname === "/api/files") {
+    if (init?.method === "POST") {
+      if (failSignature) { failSignature = false; return Response.json({ code: "STORAGE_UNAVAILABLE" }, { status: 503 }); }
+      const data = init.body as FormData, key = String(data.get("uploadId"));
+      if (!uploads.has(key)) {
+        const file: StoredFile = { ...stored[0], id: 900 + uploads.size, kind: "signature", slot: "signature", contentType: "image/png" };
+        uploads.set(key, file); stored.push(file);
+      }
+      const file = uploads.get(key)!;
+      return Response.json(file, { status: 201, headers: { Location: `/api/files/${file.id}` } });
+    }
+    const offset = Number(url.searchParams.get("offset"));
+    return Response.json({ items: stored.slice(offset, offset + 20), total: stored.length, limit: 20, offset }, { headers: { "X-Omega-Preview": "OMEGA_D6_EVIDENCE_PREVIEW_ONLY_V1" } });
+  }
+  if (/^\/api\/files\/\d+$/.test(url.pathname)) return Response.json(stored.find(file => file.id === Number(url.pathname.split("/").at(-1))));
   if (["/api/auth/session", "/api/auth/session/activity"].includes(url.pathname)) return Response.json(session);
   if (url.pathname === "/api/service-sheet-options") {
     const options = sheetOptionsFixture(), q = (url.searchParams.get("q") ?? "").toLowerCase();
@@ -40,6 +63,7 @@ window.fetch = async (input, init) => {
       const { expectedVersion, ...patch } = JSON.parse(String(init.body));
       if (expectedVersion !== sheet.version) return Response.json({ code: "VERSION_CONFLICT" }, { status: 409 });
       sheet = { ...sheet, version: sheet.version + 1, currentVersion: { ...sheet.currentVersion, ...patch } };
+      for (const file of stored) if (sheet.currentVersion.photoFileIds.includes(file.id) || sheet.currentVersion.signatureFileId === file.id) file.sheetId = sheet.currentVersionId;
     }
     return Response.json(sheet);
   }
@@ -50,5 +74,6 @@ const router = createMemoryRouter([{ path: "/", Component: SessionBoundary, Hydr
 }], { initialEntries: [`/jobs/${jobId}/sheets`] });
 createRoot(document.getElementById("root")!).render(<I18nProvider locale="es-CL"><main id="contenido" className="mx-auto max-w-7xl px-4 py-6 sm:px-8">
   <header className="mb-5 flex flex-wrap items-center justify-between gap-3"><p>Demostración local · datos ficticios · cambios en memoria</p><ThemeSwitch /></header>
+  <Button className="mb-4 min-h-11" variant="secondary" onPress={() => { failSignature = true; }}>Simular error en próxima firma</Button>
   <RouterProvider router={router} />
 </main></I18nProvider>);

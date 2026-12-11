@@ -68,3 +68,10 @@ it.each(["null", "empty", "format", "throw"])("preserves the drawing after encod
   expect(screen.getByRole("alert")).toHaveTextContent("Conserva el trazo"); expect(onPrepare).not.toHaveBeenCalled();
   expect(screen.getByRole("button", { name: "Almacenar firma" })).toBeEnabled();
 });
+
+it("keeps an unsupported drawing context empty and explains recovery", () => {
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
+  const { draw, onPrepare } = setup(); draw();
+  expect(screen.getByRole("alert")).toHaveTextContent("Conserva la hoja como borrador");
+  expect(screen.getByRole("button", { name: "Almacenar firma" })).toBeDisabled(); expect(onPrepare).not.toHaveBeenCalled();
+});
