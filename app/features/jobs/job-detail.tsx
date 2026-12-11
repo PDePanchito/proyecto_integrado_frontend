@@ -1,3 +1,4 @@
+import { canReadSheets } from "../sheets/sheet";
 import { Button } from "@heroui/react";
 import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
@@ -100,6 +101,8 @@ export function JobDetail({ id, role, outletVisible }: { id: number; role: JobRe
         } : undefined} />
         : read.state === "ready" ? <>
           <DetailRecord job={read.result} />
+          {canReadSheets(role) &&
+            <Link className={`${registerLinkStyle} w-fit`} to={`/jobs/${id}/sheets`}>Hojas de servicio</Link>}
           {role === "management" && read.result.status === "en_proceso" && <div className="flex flex-wrap gap-3">
             <Button variant="secondary" onPress={() => void navigate(`/jobs/${id}/edit`, { state })}>Editar datos</Button>
             <Button variant="secondary" onPress={() => void navigate(`/jobs/${id}/team`, { state })}>Cambiar equipo</Button>
