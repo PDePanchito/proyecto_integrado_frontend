@@ -24,7 +24,7 @@ const sheet = summary.omit({ status: true }).extend({ versionIds: z.array(sheetI
 export type SheetSummary = z.infer<typeof summary>;
 export type ServiceSheet = z.infer<typeof sheet>;
 export type SheetScope = { jobId: number; userId: number; role: NavigationRole };
-export const canReadSheets = (role: NavigationRole) => ["technician", "supervisor", "management"].includes(role);
+export const canReadSheets = (role: NavigationRole): role is "technician" | "supervisor" | "management" => ["technician", "supervisor", "management"].includes(role);
 const unique = (values: unknown[]) => new Set(values).size === values.length;
 function assert(valid: boolean): asserts valid { if (!valid) throw new Error("Invalid service sheet response"); }
 function checkTimes(value: { createdAt: string; updatedAt: string }) { assert(utcInstant(value.updatedAt) >= utcInstant(value.createdAt)); }

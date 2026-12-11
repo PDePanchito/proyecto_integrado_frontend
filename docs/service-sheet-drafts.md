@@ -24,3 +24,23 @@ confirms service types/checklists. This slice does not submit or approve a sheet
 capture signatures, link evidence, select materials, or create correction versions.
 Those remain separate integrations; D6 is not complete. Real API/R2/device acceptance
 has not been established by the simulated adapter tests.
+
+## Draft workspace
+
+The job detail links to `/jobs/:jobId/sheets` for technicians, supervisors and management.
+Only the assigned author technician can create or edit an open job's drafts; approved
+sheets and closed jobs remain read-only. Creation retries retain the same UUID until
+success or explicit abandonment. Description and exact decimal hours can be incomplete;
+blank values become null. Saved revisions chain without overwriting unrelated fields.
+
+Session suspension hides the complete workspace and dialog portals while preserving
+local values. Revalidation refreshes job access and the sheet; a newer revision or an
+uncertain PATCH locks saving until a confirmed reload. Actual expiry, changed identity,
+role or session, and access denial discard protected state. Route departure, local back
+and browser unload warn about unsaved/uncertain work. No automatic retry of PATCH.
+
+Run `yarn vite --config examples/sheets/vite.config.ts --host 127.0.0.1 --port 5189`
+for an isolated synthetic browser preview. It uses the real route/session/components,
+but its single in-memory sheet is a UI fixture, not backend acceptance evidence.
+Full checklist/material/evidence binding, signature, submission and correction/history
+workflows remain separate D6 slices. This UI neither sends nor approves a sheet.
