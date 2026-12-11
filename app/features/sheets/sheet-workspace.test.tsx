@@ -372,3 +372,19 @@ it("retries failed options without losing basics or writing automatically", asyn
   await userEvent.click(await screen.findByRole("button", { name: "Reintentar" })); await screen.findByRole("button", { name: "Agregar Tubo de prueba" });
   expect(screen.getByLabelText("Descripción del trabajo")).toHaveValue("Conservar"); expect(context.write).not.toHaveBeenCalled();
 });
+
+it("searches on Enter without saving edited work", async () => {
+  const context = open(); await edit(); fill("Descripción del trabajo", "Cambios locales sin guardar");
+  await userEvent.type(screen.getByLabelText("Buscar materiales"), "cable{Enter}");
+  await waitFor(() => expect(context.fetcher.mock.calls.some(([url]) => String(url).includes("q=cable"))).toBe(true));
+  expect(context.write).not.toHaveBeenCalled(); expect(screen.getByLabelText("Descripción del trabajo")).toHaveValue("Cambios locales sin guardar");
+});
+it("hides previous search candidates until the applied query settles", async () => {
+  const context = open(); await edit(); fill("Buscar materiales", "primera");
+  await userEvent.click(screen.getByRole("button", { name: "Buscar" })); await screen.findByRole("button", { name: "Agregar Cable de prueba" });
+  let resolve!: (response: Response) => void; context.options.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  fill("Buscar materiales", "segunda"); await userEvent.click(screen.getByRole("button", { name: "Buscar" }));
+  expect(screen.queryByRole("button", { name: "Agregar Cable de prueba" })).not.toBeInTheDocument();
+  const empty = sheetOptionsFixture(); empty.serviceTypes = []; empty.materials.items = []; empty.materials.total = 0;
+  await act(async () => resolve(Response.json(empty))); await screen.findByText(/0 materiales encontrados/); expect(context.write).not.toHaveBeenCalled();
+});
