@@ -70,3 +70,27 @@ sheet reload, and access denial clears protected work. Search responses from can
 requests cannot replace newer results. Dialogs and selections hide during suspension.
 The local preview uses an explicitly synthetic enabled service; enabling real business
 types still requires the FYAG mapping and backend catalog delivery.
+
+
+## Version evidence adapter
+
+`createSheetsApi().updateEvidence(scope, current, { photos, signature }, signal)`
+saves the selected stored-file IDs with the logical `expectedVersion`. Photo IDs
+are sorted numerically, matching the backend response and its order-insensitive
+no-op comparison, without changing the caller’s array. It reuses
+strict PATCH receipt validation and preserves every unrelated draft field. Metadata
+must identify the sheet author's files on this job, unbound or already bound to the
+current **version ID**, mutable and of the expected kind. PDFs do not count as photos;
+a signature must be a stored PNG/WebP signature, not an ordinary photo or typed name.
+The API remains authoritative for current authorization and actual object existence.
+
+Empty photos, fewer than three photos and a null signature remain valid for drafts.
+The adapter neither submits nor approves the sheet. Uploads still use B5 with jobId;
+never send sheetId in multipart. D6 PATCH binds previously unbound files atomically.
+Clearing a selection does not detach/delete storage or release its version context.
+A correction cannot reuse predecessor evidence. After an uncertain PATCH, reload the
+sheet before deciding whether to save again; this adapter does not automatically retry.
+
+This slice is transport/validation only. A HeroUI evidence picker, capture of client
+signature, submission and correction/history UI remain pending. No new production
+screen or real-storage acceptance is claimed by these adapter tests.

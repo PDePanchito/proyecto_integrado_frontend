@@ -3,6 +3,7 @@ import { AppError, isTimeoutError } from "../../lib/http/errors";
 import { decodePageProjection, utcInstant } from "../../lib/http/response-data";
 import { canReadSheets, decodeSheet, decodeSheetSummary, isSheetDescription, sheetId, type ServiceSheet, type SheetScope } from "./sheet";
 import { decodeSheetOptions, type SheetCatalog } from "./sheet-options";
+import { evidencePatch, type SheetEvidence } from "./sheet-evidence";
 import { SheetInputError, workPatch, type SheetWork } from "./sheet-work";
 
 export class SheetFailure extends AppError {
@@ -11,11 +12,12 @@ export class SheetFailure extends AppError {
   }
 }
 const failures: Record<string, [number, string, SheetFailure["recovery"]]> = {
-  VALIDATION_FAILED: [400, "Revisa la descripción, las horas, el checklist y los materiales antes de guardar.", "input"],
+  VALIDATION_FAILED: [400, "Revisa la descripción, las horas, el checklist, los materiales y las evidencias antes de guardar.", "input"],
   FORBIDDEN: [403, "Tu perfil no tiene permiso para realizar esta acción.", "terminal"],
   NOT_FOUND: [404, "La hoja o la obra no está disponible.", "terminal"],
   VERSION_CONFLICT: [409, "La hoja cambió. Recarga los datos y revisa tus cambios.", "reload"],
   JOB_CLOSED: [409, "La obra está finalizada y no admite cambios de hojas.", "reload"],
+  FILE_IMMUTABLE: [409, "Una evidencia está protegida. Recarga la hoja y consulta sus archivos.", "reload"],
   SHEET_IMMUTABLE: [409, "La hoja aprobada está protegida y no se puede editar.", "reload"],
   IDEMPOTENCY_KEY_REUSED: [409, "La operación ya se utilizó. Consulta las hojas antes de continuar.", "reload"],
   PAYLOAD_TOO_LARGE: [413, "El borrador supera el tamaño que admite el servidor.", "input"],
@@ -65,12 +67,12 @@ export function createSheetsApi(options: { fetcher?: typeof fetch; timeoutMs?: n
       throw error;
     }
   }
-  function update(scope: SheetScope, current: ServiceSheet, description: string, hours: string, signal: AbortSignal, work?: SheetWork, catalog?: SheetCatalog) {
+  function update(scope: SheetScope, current: ServiceSheet, signal: AbortSignal, patch: (snapshot: ServiceSheet) => Partial<ServiceSheet["currentVersion"]>) {
     signal.throwIfAborted();
     if (scope.role !== "technician") invalid("Solo el técnico autor puede guardar una hoja.");
     const snapshot = decodeSheet(current, scope, current.id), original = snapshot.currentVersion;
     if (original.status !== "draft") return Promise.reject(new SheetFailure("SHEET_IMMUTABLE", "La hoja aprobada no se puede editar.", "terminal"));
-    const input = { ...sheetBasics(description, hours), ...(work && workPatch(original, work, catalog)) };
+    const input = patch(snapshot);
     const changed = Object.entries(input).some(([key, value]) => JSON.stringify(value) !== JSON.stringify(original[key as keyof typeof original]));
     if (!changed) return Promise.resolve(snapshot);
     return send(`service-sheets/${snapshot.id}`, scope, signal, body => {
@@ -121,8 +123,11 @@ export function createSheetsApi(options: { fetcher?: typeof fetch; timeoutMs?: n
         if (response.headers.get("Location") !== `/api/service-sheets/${value.id}`) throw new Error("Invalid draft location");
       }) };
     },
-    updateBasics: update,
+    updateBasics: (scope: SheetScope, current: ServiceSheet, description: string, hours: string, signal: AbortSignal) =>
+      update(scope, current, signal, () => sheetBasics(description, hours)),
     updateDraft: (scope: SheetScope, current: ServiceSheet, description: string, hours: string, work: SheetWork, catalog: SheetCatalog | undefined, signal: AbortSignal) =>
-      update(scope, current, description, hours, signal, work, catalog),
+      update(scope, current, signal, snapshot => ({ ...sheetBasics(description, hours), ...workPatch(snapshot.currentVersion, work, catalog) })),
+    updateEvidence: (scope: SheetScope, current: ServiceSheet, evidence: SheetEvidence, signal: AbortSignal) =>
+      update(scope, current, signal, snapshot => evidencePatch(snapshot, evidence)),
   };
 }
