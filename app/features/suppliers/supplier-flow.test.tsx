@@ -14,11 +14,12 @@ function open(path: string, role = "finance", withBoundary = false) {
   render(<RouterProvider router={router} />); return router;
 }
 const body = (fetcher: ReturnType<typeof vi.fn>, method: string) => JSON.parse(fetcher.mock.calls.find(call => call[1]?.method === method)![1].body);
-// Answers session checks with an active Finance session and every supplier request with `reply`.
+// Answers session checks with one active Finance session and every supplier request with `reply`.
 function serve(reply: (method: string, path: string) => Response | Promise<Response>) {
+  const active = session("finance");
   const fetcher = vi.fn((url: URL, init?: RequestInit) => {
     const { pathname, search } = new URL(url);
-    return pathname.startsWith("/api/auth/session") ? Promise.resolve(Response.json(session("finance")))
+    return pathname.startsWith("/api/auth/session") ? Promise.resolve(Response.json(active))
       : Promise.resolve(reply(init?.method ?? "GET", pathname + search));
   });
   vi.stubGlobal("fetch", fetcher); return fetcher;
@@ -203,4 +204,102 @@ it.each([
   expect(await screen.findByRole("heading", { name: "Iniciar sesión" })).toBeVisible();
   expect(screen.queryByText("DEMO-0000-0001")).toBeNull(); expect(screen.queryByDisplayValue("DEMO-0000-0001")).toBeNull();
   expect(screen.queryByText(supplier.legalName)).toBeNull(); expect(screen.queryByDisplayValue(supplier.legalName)).toBeNull();
+});
+const listOf = (items: unknown[], total = items.length, offset = 0) => Response.json({ items, total, limit: 20, offset });
+const otherSupplier = { ...supplier, id: 22, supplierCode: "PRV-02", rut: "77777777-7", legalName: "Climatización Norte Demo SpA" };
+function deferred() {
+  let resolve!: (response: Response) => void;
+  return { promise: new Promise<Response>(done => { resolve = done; }), resolve };
+}
+const supplierCalls = (fetcher: ReturnType<typeof vi.fn>) => fetcher.mock.calls.filter(([url]) => new URL(url).pathname.startsWith("/api/suppliers"));
+it.each([
+  ["/suppliers", "fetch", "Cargando proveedores…"], ["/suppliers", "response body", "Cargando proveedores…"],
+  ["/suppliers/21", "fetch", "Cargando la ficha del proveedor…"], ["/suppliers/21", "response body", "Cargando la ficha del proveedor…"],
+] as const)("announces a slow %s read (%s) at 4 s, times out at 15 s and recovers with Reintentar", async (path, phase, loading) => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const cancel = vi.fn();
+  const fetcher = vi.fn()
+    .mockReturnValueOnce(phase === "fetch" ? new Promise<Response>(() => {}) : Promise.resolve(new Response(new ReadableStream({ cancel }))))
+    .mockImplementation(() => Promise.resolve(path === "/suppliers" ? listOf([supplier]) : Response.json(supplier)));
+  vi.stubGlobal("fetch", fetcher); open(path);
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(screen.getByRole("status")).toHaveTextContent(loading);
+  await act(async () => { await vi.advanceTimersByTimeAsync(3_999); });
+  expect(screen.getByRole("status")).toHaveTextContent(loading);
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(screen.getByRole("status")).toHaveTextContent("Omega está tardando en responder…");
+  await act(async () => { await vi.advanceTimersByTimeAsync(10_999); });
+  expect(screen.queryByRole("alert")).toBeNull();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+  expect(screen.getByRole("alert")).toHaveTextContent("Omega tardó demasiado en responder. Vuelve a intentarlo.");
+  expect(fetcher.mock.calls[0][1].signal.aborted).toBe(true);
+  expect(cancel).toHaveBeenCalledTimes(Number(phase === "response body"));
+  await act(async () => { screen.getByRole("button", { name: "Reintentar" }).click(); });
+  await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+  expect(screen.getAllByText(supplier.legalName)[0]).toBeVisible();
+  expect(screen.queryByRole("alert")).toBeNull(); expect(fetcher).toHaveBeenCalledTimes(2);
+});
+it("explains a lost connection on read without suggesting a repeated change", async () => {
+  const fetcher = vi.fn().mockRejectedValueOnce(new TypeError("Failed to fetch")).mockImplementation(() => Promise.resolve(listOf([supplier])));
+  vi.stubGlobal("fetch", fetcher); open("/suppliers");
+  expect(await screen.findByRole("alert")).toHaveTextContent("No pudimos conectar con Omega. Revisa tu conexión y vuelve a intentarlo.");
+  await userEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+  expect(await screen.findByRole("link", { name: supplier.legalName })).toBeVisible();
+});
+it("aborts a page read when the page changes and never shows its late response", async () => {
+  const first = deferred();
+  const fetcher = serve((_, path) => path.includes("offset=0") ? first.promise : listOf([otherSupplier], 25, 20));
+  const router = open("/suppliers");
+  await waitFor(() => expect(supplierCalls(fetcher)).toHaveLength(1));
+  await act(() => router.navigate("/suppliers?page=2"));
+  expect(await screen.findByRole("link", { name: otherSupplier.legalName })).toBeVisible();
+  expect(supplierCalls(fetcher)[0][1].signal.aborted).toBe(true);
+  await act(async () => { first.resolve(listOf([supplier], 25)); });
+  expect(screen.queryByText(supplier.legalName)).toBeNull();
+  expect(screen.getByText("Página 2 · 25 proveedores")).toBeVisible();
+});
+it("replaces an in-flight list with the refreshed one and ignores the older answer", async () => {
+  const first = deferred();
+  const fetcher = vi.fn().mockReturnValueOnce(first.promise).mockImplementation(() => Promise.resolve(listOf([otherSupplier])));
+  vi.stubGlobal("fetch", fetcher); open("/suppliers");
+  await userEvent.click(screen.getByRole("button", { name: "Actualizar listado" }));
+  expect(await screen.findByRole("link", { name: otherSupplier.legalName })).toBeVisible();
+  expect(fetcher.mock.calls[0][1].signal.aborted).toBe(true);
+  await act(async () => { first.resolve(listOf([supplier])); });
+  expect(screen.queryByText(supplier.legalName)).toBeNull(); expect(fetcher).toHaveBeenCalledTimes(2);
+});
+it("discards a late ficha after returning to the list", async () => {
+  const ficha = deferred();
+  const fetcher = serve((_, path) => path === "/api/suppliers/21" ? ficha.promise : listOf([otherSupplier]));
+  open("/suppliers/21");
+  await waitFor(() => expect(supplierCalls(fetcher)).toHaveLength(1));
+  await userEvent.click(screen.getByRole("link", { name: "Volver a proveedores" }));
+  expect(await screen.findByRole("link", { name: otherSupplier.legalName })).toBeVisible();
+  await act(async () => { ficha.resolve(Response.json(supplier)); });
+  expect(screen.queryByText(supplier.legalName)).toBeNull();
+  expect(screen.getByRole("heading", { name: "Proveedores", level: 1 })).toBeVisible();
+});
+it("keeps an edit draft through offline session suspension without rereading the ficha", async () => {
+  const fetcher = serve(() => Response.json(supplier));
+  open("/suppliers/21/edit", "finance", true);
+  const name = await screen.findByRole("textbox", { name: "Razón social" });
+  await userEvent.clear(name); await userEvent.type(name, "Borrador sin conexión");
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  await act(async () => { window.dispatchEvent(new Event("offline")); });
+  expect(screen.queryByRole("button", { name: "Guardar proveedor" })).toBeNull();
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  await act(async () => { window.dispatchEvent(new Event("online")); });
+  expect(await screen.findByRole("textbox", { name: "Razón social" })).toHaveValue("Borrador sin conexión");
+  expect(supplierCalls(fetcher)).toHaveLength(1);
+});
+it("rereads the ficha after an offline session suspension", async () => {
+  const fetcher = serve(() => Response.json(supplier));
+  open("/suppliers/21", "finance", true);
+  expect(await screen.findByText(supplier.contact.name)).toBeVisible();
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  await act(async () => { window.dispatchEvent(new Event("offline")); });
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  await act(async () => { window.dispatchEvent(new Event("online")); });
+  expect(await screen.findByText(supplier.contact.name)).toBeVisible();
+  expect(supplierCalls(fetcher)).toHaveLength(2);
 });
