@@ -89,6 +89,7 @@ it("retries creation with the same UUID and captured job, never mutating the sel
   const calls = fetcher.mock.calls;
   expect(calls).toHaveLength(2);
   expect(String(calls[1][0])).toContain("/jobs/7/service-sheets");
+  expect(new Headers(calls[0][1]!.headers).get("Idempotency-Key")).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i);
   expect(calls[0][1]!.headers).toEqual(calls[1][1]!.headers);
   expect(calls[1][1]).toMatchObject({ method: "POST", body: "{}", headers: { "Content-Type": "application/json", "X-Omega-Request": "1" } });
 });
@@ -160,4 +161,29 @@ it("does not bypass cancellation or read-only access for unchanged drafts", asyn
   expect(() => api.updateBasics(scope, sheetFixture(), "", "", controller.signal)).toThrow();
   expect(() => api.updateBasics({ ...scope, role: "management" }, sheetFixture(), "", "", signal())).toThrow();
   expect(fetcher).not.toHaveBeenCalled();
+});
+
+
+it.each(["create", "get", "replay"] as const)("accepts independent initial row timestamps on %s", async action => {
+  const sheet = sheetFixture();
+  sheet.updatedAt = "2026-12-11T12:00:00.123457Z";
+  sheet.currentVersion.createdAt = "2026-12-11T12:00:00.123800Z";
+  sheet.currentVersion.updatedAt = "2026-12-11T12:00:00.123801Z";
+  const { api, fetcher } = setup(() => Response.json(sheet, action === "get" ? undefined :
+    { status: 201, headers: { Location: "/api/service-sheets/71" } }));
+  if (action === "get") expect(await api.get(scope, 71, signal())).toEqual(sheet);
+  else {
+    const operation = api.prepareCreate(scope);
+    if (action === "replay") await operation.send(signal());
+    expect(await operation.send(signal())).toEqual(sheet);
+    if (action === "replay") expect(fetcher.mock.calls[0][1]!.headers).toEqual(fetcher.mock.calls[1][1]!.headers);
+  }
+});
+it.each(["backwards", "unsynchronized"])("rejects %s mutation timestamps", async kind => {
+  const current = sheetFixture(), updated = sheetFixture();
+  current.currentVersion.updatedAt = "2026-12-11T12:00:00.123801Z";
+  updated.version = 2; updated.currentVersion.description = "Trabajo";
+  if (kind === "unsynchronized") updated.currentVersion.updatedAt = "2026-12-11T12:00:01.000000Z";
+  await expect(setup(() => Response.json(updated)).api.updateBasics(scope, current, "Trabajo", "", signal()))
+    .rejects.toMatchObject({ code: "INVALID_RESPONSE" });
 });

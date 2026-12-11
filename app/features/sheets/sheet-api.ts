@@ -105,6 +105,7 @@ export function createSheetsApi(options: { fetcher?: typeof fetch; timeoutMs?: n
         if (value.version !== snapshot.version + 1 || value.currentVersionId !== snapshot.currentVersionId ||
           JSON.stringify(value.versionIds) !== JSON.stringify(snapshot.versionIds) || value.author.id !== snapshot.author.id ||
           utcInstant(value.createdAt) !== utcInstant(snapshot.createdAt) || utcInstant(value.updatedAt) < utcInstant(snapshot.updatedAt) ||
+          utcInstant(next.updatedAt) !== utcInstant(value.updatedAt) || utcInstant(next.updatedAt) < utcInstant(original.updatedAt) ||
           next.description !== input.description || next.hours !== input.hours || preserved.some(key => JSON.stringify(original[key]) !== JSON.stringify(next[key]))) throw new Error("Invalid saved draft");
         return value;
       }, "PATCH", { expectedVersion: snapshot.version, ...input });

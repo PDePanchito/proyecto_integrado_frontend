@@ -41,7 +41,8 @@ export function decodeSheet(body: unknown, scope: SheetScope, id?: number): Serv
   assert(current.id === value.currentVersionId && current.sheetId === value.id && unique(value.versionIds));
   assert(value.versionIds.at(-1) === current.id && current.number === value.versionIds.length && value.version >= current.number);
   assert(current.replacesVersionId === (value.versionIds.at(-2) ?? null));
-  assert(utcInstant(current.createdAt) >= utcInstant(value.createdAt) && utcInstant(current.updatedAt) === utcInstant(value.updatedAt));
+  // Initial rows use independent clock_timestamp() defaults; only mutations synchronize them.
+  assert(utcInstant(current.createdAt) >= utcInstant(value.createdAt));
   assert((current.serviceTypeId === null) === (current.checklistVersion === null));
   assert(current.serviceTypeId !== null || current.answers.length === 0);
   assert(unique(current.answers.map(answer => answer.itemId)) && unique(current.materials.map(line => line.itemId)) && unique(current.photoFileIds));
