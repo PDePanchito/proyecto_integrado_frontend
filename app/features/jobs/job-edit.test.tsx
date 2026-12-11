@@ -76,7 +76,7 @@ it("replaces the full team, removes all technicians and chains a metadata save",
   fireEvent.click(screen.getByRole("button", { name: "Quitar Técnica de prueba" })); submit("team"); await saved("team");
   expect(payload(write)).toEqual({ version: 1, supervisorId: accountIds["supervisor2.demo"], technicianIds: [] });
   expect(new URL(String(write.mock.calls[0][0])).pathname).toBe(`/api/jobs/${jobId}/assignments`);
-  fireEvent.click(screen.getByRole("button", { name: "Volver a la obra" }));
+  await userEvent.click(screen.getByRole("button", { name: "Volver a la obra" }));
   fireEvent.click(await screen.findByRole("button", { name: "Editar datos" })); await editor();
   fill("Nombre de obra", "Obra reasignada"); submit(); await saved(); expect(payload(write, 1)).toEqual({ version: 2, name: "Obra reasignada" });
 });
