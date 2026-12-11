@@ -27,6 +27,10 @@ const stored: StoredFile[] = [801, 802, 803].map((id, index) => ({ id, jobId, sh
   checksumSha256: "a".repeat(64), createdAt: "2026-12-11T12:01:00Z", immutableAt: null }));
 stored.push({ ...stored[0], id: 804, kind: "signature", slot: "signature", contentType: "image/png" });
 const uploads = new Map<string, StoredFile>();
+if (new URLSearchParams(window.location.search).has("missingEvidence")) {
+  sheet.currentVersion.photoFileIds = [801, 802, 803]; sheet.currentVersion.signatureFileId = 900;
+  stored.splice(0, 1); stored.forEach(file => { file.sheetId = sheet.currentVersionId; });
+}
 
 window.fetch = async (input, init) => {
   const url = new URL(String(input));
@@ -36,6 +40,7 @@ window.fetch = async (input, init) => {
       if (submitFailure === "rate") { submitFailure = undefined; return Response.json({ code: "LABOR_RATE_NOT_CONFIGURED" }, { status: 409 }); }
       if (JSON.parse(String(init?.body)).expectedVersion !== sheet.version) return Response.json({ code: "VERSION_CONFLICT" }, { status: 409 });
       sheet = approvedSheetFixture(sheet); submissions.set(key, sheet);
+      for (const file of stored) if (sheet.currentVersion.photoFileIds.includes(file.id) || sheet.currentVersion.signatureFileId === file.id) file.immutableAt = sheet.currentVersion.approvedAt;
       if (submitFailure === "lost") { submitFailure = undefined; throw new TypeError("Synthetic lost receipt"); }
     }
     return Response.json(submissions.get(key), { headers: { "X-Omega-Preview": "OMEGA_D6_SUBMIT_PREVIEW_ONLY_V1" } });
@@ -70,6 +75,11 @@ window.fetch = async (input, init) => {
     }
     return Response.json({ items: [summaryFixture(sheet)], total: 1, limit: 20, offset: 0 });
   }
+  if (url.pathname === `/api/service-sheets/71/versions/${sheet.currentVersionId}/evidence`) return Response.json({
+    sheetId: sheet.id, versionId: sheet.currentVersionId, revision: sheet.version,
+    photos: stored.filter(file => sheet.currentVersion.photoFileIds.includes(file.id)).sort((a, b) => a.id - b.id),
+    signature: stored.find(file => file.id === sheet.currentVersion.signatureFileId) ?? null,
+  });
   if (url.pathname === "/api/service-sheets/71") {
     if (init?.method === "PATCH") {
       const { expectedVersion, ...patch } = JSON.parse(String(init.body));

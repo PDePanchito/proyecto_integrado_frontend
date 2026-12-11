@@ -3,6 +3,7 @@ import { AppError, isTimeoutError } from "../../lib/http/errors";
 import { decodePageProjection, utcInstant } from "../../lib/http/response-data";
 import { canReadSheets, decodeSheet, decodeSheetSummary, isSheetDescription, sheetId, type ServiceSheet, type SheetScope } from "./sheet";
 import { decodeSheetOptions, type SheetCatalog } from "./sheet-options";
+import { decodeSavedEvidence } from "./sheet-saved-evidence";
 import { evidencePatch, type SheetEvidence } from "./sheet-evidence";
 import { SheetInputError, workPatch, type SheetWork } from "./sheet-work";
 
@@ -124,6 +125,14 @@ export function createSheetsApi(options: { fetcher?: typeof fetch; timeoutMs?: n
       return Object.freeze({ send: (signal: AbortSignal) => send(`service-sheets/${snapshot.id}/submit`, captured, signal,
         body => decodeApproval(body, captured, snapshot), "POST", { expectedVersion: snapshot.version }, key,
         (_value, response) => { if (response.headers.has("Location")) throw new Error("Unexpected submission location"); }, 200) });
+    },
+    savedEvidence: async (scope: SheetScope, current: ServiceSheet, signal: AbortSignal) => {
+      const snapshot = decodeSheet(current, scope, current.id);
+      const result = await send(`service-sheets/${snapshot.id}/versions/${snapshot.currentVersionId}/evidence`, scope, signal,
+        body => decodeSavedEvidence(body, snapshot));
+      signal.throwIfAborted();
+      if (result.revision !== snapshot.version) throw new SheetFailure("VERSION_CONFLICT", "La hoja cambió. Recarga y revisa antes de guardar evidencias.", "reload");
+      return result;
     },
     prepareCreate: (scope: SheetScope) => {
       const captured = { ...scope }; const key = crypto.randomUUID();

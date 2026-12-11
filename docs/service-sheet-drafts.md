@@ -165,3 +165,25 @@ horizontal overflow. Screenshots use synthetic API data; real API/R2 acceptance,
 physical devices, screen-reader software and 200% zoom remain pending. The real
 service catalog must be enabled and Gerencia must configure an applicable rate
 before integrated approval acceptance. History/correction UI follows separately.
+
+## Grouped saved evidence
+
+The evidence editor follows [backend #53](https://github.com/PDePanchito/proyecto_integrado_backend/pull/53)
+at `0974905`: `GET /api/service-sheets/:sheetId/versions/:versionId/evidence` reads all
+saved photo/signature metadata in one request, including an empty selection. It no
+longer requests metadata individually. The photo picker still pages through available
+job photos separately; content links keep using the authenticated Files endpoint.
+
+The decoder checks the exact envelope, logical revision, sorted unique IDs, kinds,
+file metadata, job, author, version binding and approval protection. A revision
+mismatch locks editing and requires confirmed sheet/job readback, including when
+returning to the draft. Deleted saved files may be omitted by the backend: the UI
+identifies missing IDs/signature, keeps available metadata and allows the author to
+explicitly save a corrected incomplete draft. Revalidation removes missing saved
+files while retaining unsaved choices; no automatic PATCH is sent. Unknown or foreign
+files are rejected, not treated as omissions. Real API acceptance requires backend #53
+to be reviewed, integrated and deployed; local fixtures do not establish availability.
+
+Add `?missingEvidence` to the isolated sheets preview to simulate a saved photo
+and signature omitted by the grouped endpoint, then explicitly save the remaining
+selection. These omissions are synthetic, not storage deletions.
