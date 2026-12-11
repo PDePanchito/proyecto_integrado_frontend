@@ -1,5 +1,6 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
+import { fieldControl, fillField } from "../../../tests/date-fields";
 import { createMemoryRouter, Outlet, RouterProvider } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import type { SessionView } from "../auth/session";
@@ -207,3 +208,29 @@ it("preserves the selection and shows backend validation if the account is deact
   await screen.findByRole("button", { name: "Supervisora Demo Uno" });
   expect(screen.queryByRole("button", { name: "Supervisor Demo Dos" })).not.toBeInTheDocument();
 });
+
+
+it.each(["Desde", "Hasta"].flatMap(label => ["desktop", "iOS"].map(platform => ({ label, platform })) ))(
+  "preserves the selected person when an impossible $label date blocks submission ($platform)", async ({ label, platform }) => {
+    if (platform === "iOS") vi.spyOn(navigator, "platform", "get").mockReturnValue("iPhone");
+    const original = "?from=2026-01-31&to=2026-03-31";
+    const { router, fetcher } = open(`/agenda${original}`);
+    openPicker(); fireEvent.click(await screen.findByRole("button", { name: "Supervisor Demo Dos" }));
+    const field = screen.getByRole("group", { name: label });
+    const month = field.querySelector<HTMLElement>('[data-type="month"]')!;
+    fireEvent.focus(month);
+    for (let i = 0; i < 4; i++) fireEvent.keyDown(month, { key: "Backspace" });
+    for (const key of "02") fireEvent(month, new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertText", data: key }));
+    expect(field.querySelector('[data-type="day"]')).toHaveTextContent("31");
+    const calls = fetcher.mock.calls.length; submit();
+    expect(fetcher).toHaveBeenCalledTimes(calls); expect(router.state.location.search).toBe(original);
+    expect(fieldControl(label)).toHaveFocus(); expect(fieldControl(label)).toHaveAttribute("aria-invalid", "true");
+    expect(person()).toHaveValue(String(accountIds["supervisor2.demo"]));
+    expect(screen.getByText(/Persona elegida: Supervisor Demo Dos/)).toBeVisible();
+    fillField(label, "2026-02-28"); submit();
+    await waitFor(() => expect(new URLSearchParams(router.state.location.search).get("accountId")).toBe(String(accountIds["supervisor2.demo"])));
+    const params = new URLSearchParams(router.state.location.search);
+    expect(params.get(label === "Desde" ? "from" : "to")).toBe("2026-02-28");
+    expect(params.get(label === "Desde" ? "to" : "from")).toBe(label === "Desde" ? "2026-03-31" : "2026-01-31");
+  },
+);
