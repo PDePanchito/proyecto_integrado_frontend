@@ -23,8 +23,9 @@ async function load(kind: Kind, page: number, q: string, signal: AbortSignal) {
   return { ...result, searchUnsupported: false, items: result.items.map(item => ({ id: item.id, label: item.displayName })) };
 }
 
-export function JobPicker({ kind, selected, onChange, error }: {
+export function JobPicker({ kind, selected, onChange, error, label = labels[kind], multiple = kind === "technician" }: {
   kind: Kind; selected: PickedRecord[]; onChange: (value: PickedRecord[]) => void; error?: string;
+  label?: string; multiple?: boolean;
 }) {
   const [query, setQuery] = useState({ q: "", page: 1, revision: 0 });
   const [text, setText] = useState("");
@@ -35,25 +36,25 @@ export function JobPicker({ kind, selected, onChange, error }: {
     setInvalid(false); setQuery(previous => ({ q, page: 1, revision: previous.revision + 1 }));
   }
   return <fieldset className="grid min-w-0 gap-3 rounded-xl border border-separator p-3">
-    <legend className="font-semibold">{labels[kind]}</legend>
+    <legend className="font-semibold">{label}</legend>
     {error && <p role="alert" className="text-danger">{error}</p>}
-    <LabeledField label={`Buscar ${labels[kind].toLowerCase()}`} value={text} onChange={setText}
+    <LabeledField label={`Buscar ${label.toLowerCase()}`} value={text} onChange={setText}
       error={invalid ? "Usa hasta 100 caracteres sin caracteres de control." : undefined}
       onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); search(); } }} />
-    <Button type="button" variant="secondary" onPress={search}>Buscar {labels[kind].toLowerCase()}</Button>
-    {selected.length > 0 && <ul aria-label={`Selección de ${labels[kind].toLowerCase()}`} className="grid gap-2">
+    <Button type="button" variant="secondary" onPress={search}>Buscar {label.toLowerCase()}</Button>
+    {selected.length > 0 && <ul aria-label={`Selección de ${label.toLowerCase()}`} className="grid gap-2">
       {selected.map(item => <li key={item.id} className="flex min-w-0 flex-wrap items-center gap-2">
         <span className="break-words">{item.label}</span><Button type="button" variant="ghost"
           aria-label={`Quitar ${item.label}`} onPress={() => onChange(selected.filter(record => record.id !== item.id))}>Quitar</Button>
       </li>)}
     </ul>}
-    <PickerResults key={JSON.stringify(query)} kind={kind} query={query} selected={selected} onChange={onChange}
+    <PickerResults key={JSON.stringify(query)} kind={kind} label={label} multiple={multiple} query={query} selected={selected} onChange={onChange}
       onPage={page => setQuery(previous => ({ ...previous, page }))} />
   </fieldset>;
 }
 
-function PickerResults({ kind, query, selected, onChange, onPage }: {
-  kind: Kind; query: { q: string; page: number }; selected: PickedRecord[];
+function PickerResults({ kind, label, multiple, query, selected, onChange, onPage }: {
+  kind: Kind; label: string; multiple: boolean; query: { q: string; page: number }; selected: PickedRecord[];
   onChange: (value: PickedRecord[]) => void; onPage: (value: number) => void;
 }) {
   const request = useMemo(() => (signal: AbortSignal) => load(kind, query.page, query.q, signal), [kind, query]);
@@ -64,13 +65,13 @@ function PickerResults({ kind, query, selected, onChange, onPage }: {
   return <>
     {searchUnsupported && <p role="status">La búsqueda no está disponible. Se muestran todos los clientes por páginas.</p>}
     {!items.length && <p role="status">No hay registros disponibles para seleccionar.</p>}
-    <ul aria-label={`Opciones de ${labels[kind].toLowerCase()}`} className="grid gap-2">
+    <ul aria-label={`Opciones de ${label.toLowerCase()}`} className="grid gap-2">
       {items.map(item => <li key={item.id}><Button type="button" variant="secondary"
         className="h-auto min-h-11 w-full whitespace-normal break-words p-3 text-left"
-        isDisabled={selected.some(value => value.id === item.id) || (kind === "technician" && selected.length >= 100)}
-        onPress={() => onChange(kind === "technician" ? [...selected, item] : [item])}>{item.label}</Button></li>)}
+        isDisabled={selected.some(value => value.id === item.id) || (multiple && selected.length >= 100)}
+        onPress={() => onChange(multiple ? [...selected, item] : [item])}>{item.label}</Button></li>)}
     </ul>
-    <nav aria-label={`Páginas de ${labels[kind].toLowerCase()}`} className="flex flex-wrap items-center gap-2">
+    <nav aria-label={`Páginas de ${label.toLowerCase()}`} className="flex flex-wrap items-center gap-2">
       <span>Página {query.page} · {total} resultados</span>
       {query.page > 1 && <Button type="button" variant="ghost" onPress={() => onPage(query.page - 1)}>Anterior</Button>}
       {query.page * limit < total && <Button type="button" variant="ghost" onPress={() => onPage(query.page + 1)}>Siguiente</Button>}

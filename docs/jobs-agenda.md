@@ -22,7 +22,25 @@ and expiry continue to use the application session boundary.
 it cannot establish production authentication. Preview styles explicitly include
 application components and remain outside the production bundle.
 
-Scope: read-only agenda. Account filtering currently accepts a numeric ID, as do
-the register assignment filters. A searchable person picker, job creation,
-editing and assignment screens are not delivered by this slice. Real API and
+## Person filter
+
+Management can open “Buscar persona por nombre” and choose an active supervisor
+or technician. The picker reuses the job-form lookup and HeroUI controls; role
+switching resets the search and option page. Search is explicit (button or Enter),
+uses `GET /api/jobs/assignable-accounts`, and never submits the agenda form.
+Selecting a person fills the existing account ID field and returns keyboard focus
+to the search trigger. “Aplicar filtros” applies that ID, preserves the date/status
+filters and resets agenda pagination. The manual ID field and URL links remain
+supported. A picked display name is temporary feedback, not persisted account data;
+a reload or navigation restores the authoritative ID from the URL.
+
+Opening the picker is the only trigger for account lookup. Closing it, changing
+role, leaving the page or changing the authenticated actor cancels outstanding
+reads. Slow/error/timeout/retry and session expiry use the shared jobs client.
+Supervisor and technician users cannot open the picker or add `accountId` to
+their scoped agenda. The backend validates that the selected account is still
+active when the agenda is requested; a later deactivation preserves the filter
+and displays its validation error instead of silently showing a global agenda.
+
+Scope: read-only agenda. Job creation/editing are separate slices. Real API and
 physical-device acceptance must be recorded separately from fixture-based QA.
