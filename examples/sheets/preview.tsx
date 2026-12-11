@@ -25,6 +25,10 @@ const stored: StoredFile[] = [801, 802, 803].map((id, index) => ({ id, jobId, sh
   kind: "photo", slot: (["before", "during", "after"] as const)[index], contentType: "image/jpeg", byteSize: 1024,
   checksumSha256: "a".repeat(64), createdAt: "2026-12-11T12:01:00Z", immutableAt: null }));
 const uploads = new Map<string, StoredFile>();
+if (new URLSearchParams(window.location.search).has("missingEvidence")) {
+  sheet.currentVersion.photoFileIds = [801, 802, 803]; sheet.currentVersion.signatureFileId = 900;
+  stored.splice(0, 1); stored.forEach(file => { file.sheetId = sheet.currentVersionId; });
+}
 
 window.fetch = async (input, init) => {
   const url = new URL(String(input));
@@ -58,6 +62,11 @@ window.fetch = async (input, init) => {
     }
     return Response.json({ items: [summaryFixture(sheet)], total: 1, limit: 20, offset: 0 });
   }
+  if (url.pathname === `/api/service-sheets/71/versions/${sheet.currentVersionId}/evidence`) return Response.json({
+    sheetId: sheet.id, versionId: sheet.currentVersionId, revision: sheet.version,
+    photos: stored.filter(file => sheet.currentVersion.photoFileIds.includes(file.id)).sort((a, b) => a.id - b.id),
+    signature: stored.find(file => file.id === sheet.currentVersion.signatureFileId) ?? null,
+  });
   if (url.pathname === "/api/service-sheets/71") {
     if (init?.method === "PATCH") {
       const { expectedVersion, ...patch } = JSON.parse(String(init.body));

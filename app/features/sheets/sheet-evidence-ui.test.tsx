@@ -25,6 +25,8 @@ function setup(role: AccountRole = "technician", homeLoader?: () => Promise<null
     photo(805, { uploadedBy: 999 }), photo(806, { sheetId: 500 }), photo(807, { sheetId: 501, immutableAt: "2026-12-11T12:02:00Z" })];
   const read = vi.fn(async () => Response.json(value));
   const fileRead = vi.fn(async (id: number) => records.some(file => file.id === id) ? Response.json(records.find(file => file.id === id)) : Response.json({ code: "NOT_FOUND" }, { status: 404 }));
+  const evidence = vi.fn(async () => Response.json({ sheetId: value.id, versionId: value.currentVersionId, revision: value.version,
+    photos: records.filter(file => value.currentVersion.photoFileIds.includes(file.id)), signature: records.find(file => file.id === value.currentVersion.signatureFileId) ?? null }));
   const list = vi.fn(async (offset: number) => Response.json({ items: records.slice(offset, offset + 20), total: records.length, limit: 20, offset }));
   const upload = vi.fn(async () => { const file = photo(900, { kind: "signature", slot: "signature", contentType: "image/png" }); records.push(file);
     return Response.json(file, { status: 201, headers: { Location: "/api/files/900" } }); });
@@ -43,6 +45,7 @@ function setup(role: AccountRole = "technician", homeLoader?: () => Promise<null
     if (/^\/api\/files\/\d+$/.test(url.pathname)) return fileRead(Number(url.pathname.split("/").at(-1)));
     if (url.pathname === "/api/service-sheet-options") return Promise.resolve(Response.json(sheetOptionsFixture()));
     if (url.pathname.endsWith("/service-sheets")) return Promise.resolve(Response.json({ items: [summaryFixture(value)], total: 1, limit: 20, offset: 0 }));
+    if (url.pathname === `/api/service-sheets/71/versions/${value.currentVersionId}/evidence`) return evidence();
     if (url.pathname === "/api/service-sheets/71") return init?.method === "PATCH" ? write(init) : read();
     return jobs(input, init);
   }); vi.stubGlobal("fetch", fetcher);
@@ -50,7 +53,7 @@ function setup(role: AccountRole = "technician", homeLoader?: () => Promise<null
     { path: "jobs/:jobId?/:action?", Component: JobRoute, loader }, { path: "/", element: <h1>Inicio</h1>, loader: homeLoader },
   ] }], { initialEntries: [`/jobs/${jobId}/sheets`] });
   render(<main id="contenido"><RouterProvider router={router} /></main>);
-  return { read, list, upload, write, fetcher, fileRead, session, router, store, get value() { return value; }, set value(next) { value = next; }, set records(next: StoredFile[]) { records = next; } };
+  return { read, evidence, list, upload, write, fetcher, fileRead, session, router, store, get value() { return value; }, set value(next) { value = next; }, set records(next: StoredFile[]) { records = next; } };
 }
 async function open() { await userEvent.click(await screen.findByRole("button", { name: "Abrir hoja 71" })); await userEvent.click(await screen.findByRole("button", { name: "Fotos y firma" })); await screen.findByText(/0 fotos seleccionadas/); }
 async function pick(id = 801) { await userEvent.click(await screen.findByRole("checkbox", { name: `Foto ${id} · Antes` })); }
@@ -162,14 +165,14 @@ it("clears signature and selected photos when the session expires", async () => 
   expect(screen.queryByLabelText("Área para dibujar la firma")).not.toBeInTheDocument();
 });
 
-it.each(["job", "author", "version", "kind", "missing"])("does not expose saved evidence with invalid %s metadata", async field => {
+it.each(["job", "author", "version", "kind"])("does not expose saved evidence with invalid %s metadata", async field => {
   const context = setup(); context.value.currentVersion.photoFileIds = [801];
   const patch: Partial<StoredFile> = field === "job" ? { jobId: jobId + 1 } : field === "author" ? { uploadedBy: 999 } : field === "version" ? { sheetId: 999 }
     : field === "kind" ? { kind: "signature" as const, slot: "signature" as const, contentType: "image/png" } : {};
-  context.records = field === "missing" ? [] : [photo(801, { sheetId: context.value.currentVersionId, ...patch })];
+  context.records = [photo(801, { sheetId: context.value.currentVersionId, ...patch })];
   await userEvent.click(await screen.findByRole("button", { name: "Abrir hoja 71" }));
   await userEvent.click(await screen.findByRole("button", { name: "Fotos y firma" }));
-  await waitFor(() => expect(context.fileRead).toHaveBeenCalled());
+  await waitFor(() => expect(context.evidence).toHaveBeenCalled());
   await waitFor(() => expect(screen.queryByText("Comprobando las evidencias guardadas…")).not.toBeInTheDocument());
   expect(screen.queryByRole("link", { name: "Ver foto 801 en otra pestaña" })).not.toBeInTheDocument();
   const saveButton = screen.queryByRole("button", { name: "Guardar selección de evidencias" });
@@ -207,4 +210,59 @@ it("hides the previous photo page while the next page is delayed", async () => {
   expect(screen.getByRole("button", { name: "Quitar foto 801" })).toBeVisible();
   await act(async () => pending.resolve(Response.json({ items: [photo(821)], total: 21, limit: 20, offset: 20 })));
   expect(await screen.findByRole("checkbox", { name: "Foto 821 · Antes" })).toBeVisible();
+});
+
+it("loads three saved photos and a signature in one grouped request without individual metadata reads", async () => {
+  const context = setup(); context.value.currentVersion.photoFileIds = [801, 802, 803]; context.value.currentVersion.signatureFileId = 900;
+  context.records = [801, 802, 803].map(id => photo(id, { sheetId: 501 })).concat(photo(900, { sheetId: 501, kind: "signature", slot: "signature", contentType: "image/png" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Abrir hoja 71" })); await userEvent.click(await screen.findByRole("button", { name: "Fotos y firma" }));
+  await screen.findByText("Firma guardada en la hoja."); expect(screen.getByText(/3 fotos seleccionadas/)).toBeVisible();
+  expect(context.evidence).toHaveBeenCalledOnce(); expect(context.fileRead).not.toHaveBeenCalled();
+});
+it("explains missing saved files and lets the author explicitly save the remaining selection", async () => {
+  const context = setup(); context.value.currentVersion.photoFileIds = [801, 802]; context.value.currentVersion.signatureFileId = 900;
+  context.records = [photo(802, { sheetId: 501 })];
+  await userEvent.click(await screen.findByRole("button", { name: "Abrir hoja 71" })); await userEvent.click(await screen.findByRole("button", { name: "Fotos y firma" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("Fotos faltantes: 801. Falta la firma guardada.");
+  expect(screen.queryByRole("button", { name: "Quitar foto 801" })).not.toBeInTheDocument(); expect(context.write).not.toHaveBeenCalled();
+  await save(); await screen.findByText(/Selección de evidencias guardada/); expect(context.value.currentVersion.photoFileIds).toEqual([802]); expect(context.value.currentVersion.signatureFileId).toBeNull();
+});
+it.each(["reload", "back"])("requires confirmed parent readback on revision mismatch through %s", async route => {
+  const context = setup(); context.evidence.mockResolvedValueOnce(Response.json({ sheetId: 71, versionId: 501, revision: 2, photos: [], signature: null }));
+  await userEvent.click(await screen.findByRole("button", { name: "Abrir hoja 71" })); await userEvent.click(await screen.findByRole("button", { name: "Fotos y firma" }));
+  await screen.findByRole("button", { name: "Recargar y revisar" }); expect(screen.getByRole("button", { name: "Guardar selección de evidencias" })).toBeDisabled();
+  const trigger = route === "reload" ? "Recargar y revisar" : "Volver al borrador", confirm = route === "reload" ? "Descartar cambios y recargar" : "Volver sin conservar selección";
+  await userEvent.click(screen.getByRole("button", { name: trigger })); await userEvent.click(screen.getByRole("button", { name: "Cancelar" })); expect(context.read).toHaveBeenCalledOnce();
+  const pending = deferred<Response>(); context.read.mockReturnValueOnce(pending.promise);
+  await userEvent.click(screen.getByRole("button", { name: trigger })); await userEvent.click(screen.getByRole("button", { name: confirm }));
+  await waitFor(() => expect(context.read).toHaveBeenCalledTimes(2)); expect(screen.queryByRole("form")).not.toBeInTheDocument();
+  await act(async () => pending.resolve(Response.json(context.value))); expect(await screen.findByRole("form")).toBeVisible(); expect(context.write).not.toHaveBeenCalled();
+});
+it.each([401, 403, 404])("clears protected evidence after grouped GET %s without a canonical body", async status => {
+  const context = setup(); context.evidence.mockResolvedValueOnce(new Response("invalid", { status }));
+  await userEvent.click(await screen.findByRole("button", { name: "Abrir hoja 71" })); await userEvent.click(await screen.findByRole("button", { name: "Fotos y firma" }));
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Fotos y firma de la hoja" })).not.toBeInTheDocument()); expect(context.fileRead).not.toHaveBeenCalled();
+});
+it("retries a grouped metadata failure without loading individual files", async () => {
+  const context = setup(); context.evidence.mockResolvedValueOnce(Response.json({}, { status: 503 }));
+  await userEvent.click(await screen.findByRole("button", { name: "Abrir hoja 71" })); await userEvent.click(await screen.findByRole("button", { name: "Fotos y firma" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Reintentar" })); await screen.findByText(/0 fotos seleccionadas/);
+  expect(context.evidence).toHaveBeenCalledTimes(2); expect(context.fileRead).not.toHaveBeenCalled();
+});
+it("ignores a late grouped 401 after leaving evidence", async () => {
+  const context = setup(), pending = deferred<Response>(); context.evidence.mockReturnValueOnce(pending.promise);
+  await userEvent.click(await screen.findByRole("button", { name: "Abrir hoja 71" })); await userEvent.click(await screen.findByRole("button", { name: "Fotos y firma" }));
+  await waitFor(() => expect(context.evidence).toHaveBeenCalledOnce());
+  const call = context.fetcher.mock.calls.find(([input]) => String(input).endsWith("/evidence"))!;
+  await userEvent.click(screen.getByRole("button", { name: "Volver al borrador" })); expect(call[1]?.signal?.aborted).toBe(true);
+  await act(async () => pending.resolve(Response.json({}, { status: 401 }))); expect(await screen.findByRole("form")).toBeVisible(); expect(screen.queryByRole("heading", { name: "Iniciar sesión" })).not.toBeInTheDocument();
+});
+
+it("removes deleted saved evidence on revalidation while preserving an unsaved choice", async () => {
+  const context = setup(); context.value.currentVersion.photoFileIds = [801]; context.records = [photo(801, { sheetId: 501 }), photo(802)];
+  await userEvent.click(await screen.findByRole("button", { name: "Abrir hoja 71" })); await userEvent.click(await screen.findByRole("button", { name: "Fotos y firma" }));
+  await screen.findByRole("button", { name: "Quitar foto 801" }); await pick(802); await offline(); context.records = [photo(802)]; await online();
+  await screen.findByText(/Fotos faltantes: 801/); expect(screen.queryByRole("button", { name: "Quitar foto 801" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Quitar foto 802" })).toBeVisible(); await save(); await screen.findByText(/Selección de evidencias guardada/);
+  expect(context.value.currentVersion.photoFileIds).toEqual([802]);
 });

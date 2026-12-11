@@ -3,6 +3,7 @@ import { AppError, isTimeoutError } from "../../lib/http/errors";
 import { decodePageProjection, utcInstant } from "../../lib/http/response-data";
 import { canReadSheets, decodeSheet, decodeSheetSummary, isSheetDescription, sheetId, type ServiceSheet, type SheetScope } from "./sheet";
 import { decodeSheetOptions, type SheetCatalog } from "./sheet-options";
+import { decodeSavedEvidence } from "./sheet-saved-evidence";
 import { evidencePatch, type SheetEvidence } from "./sheet-evidence";
 import { SheetInputError, workPatch, type SheetWork } from "./sheet-work";
 
@@ -111,6 +112,14 @@ export function createSheetsApi(options: { fetcher?: typeof fetch; timeoutMs?: n
     get: (scope: SheetScope, id: number, signal: AbortSignal) => {
       if (!sheetId.safeParse(id).success) return Promise.reject(new SheetFailure("INVALID_ID", "La hoja no está disponible.", "terminal"));
       return send(`service-sheets/${id}`, scope, signal, body => decodeSheet(body, scope, id));
+    },
+    savedEvidence: async (scope: SheetScope, current: ServiceSheet, signal: AbortSignal) => {
+      const snapshot = decodeSheet(current, scope, current.id);
+      const result = await send(`service-sheets/${snapshot.id}/versions/${snapshot.currentVersionId}/evidence`, scope, signal,
+        body => decodeSavedEvidence(body, snapshot));
+      signal.throwIfAborted();
+      if (result.revision !== snapshot.version) throw new SheetFailure("VERSION_CONFLICT", "La hoja cambió. Recarga y revisa antes de guardar evidencias.", "reload");
+      return result;
     },
     prepareCreate: (scope: SheetScope) => {
       const captured = { ...scope }; const key = crypto.randomUUID();
