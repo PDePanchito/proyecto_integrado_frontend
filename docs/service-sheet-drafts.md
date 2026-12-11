@@ -165,3 +165,33 @@ horizontal overflow. Screenshots use synthetic API data; real API/R2 acceptance,
 physical devices, screen-reader software and 200% zoom remain pending. The real
 service catalog must be enabled and Gerencia must configure an applicable rate
 before integrated approval acceptance. History/correction UI follows separately.
+
+## Version history and corrections
+
+“Historial y correcciones” opens after local changes are saved. A HeroUI selector
+shows current and historical versions; historical GET responses must match the
+selected sheet, version number and predecessor. Switching selection immediately
+removes the preceding result. Failed/denied reads never expose another version's
+evidence. Checklist labels require the exact saved type/version; missing historical
+definitions display stored IDs with an explanation rather than reinterpreted labels.
+
+Only the technician author on an open job can confirm a correction of the current
+approved version. POST `/service-sheets/:id/corrections` sends exactly
+`{expectedVersion}` with one captured UUID. The 201 receipt and Location must identify
+a new linked draft, one logical revision increment, copied work/checklist/materials,
+empty photos/signature and reset approval fields. The original remains immutable.
+The UI explains that a current draft temporarily removes this sheet's approved hours
+from job calculations. No stock, costing or job-closure endpoint is called.
+
+Unknown failures retain the same correction for explicit retry, including replay
+after closure. Conflicts require confirmed readback even when returning to the editor.
+Success also reads the current sheet/job before enabling editing: a replayed receipt
+may be older than the server's current state. Session suspension hides portals,
+authorization loss clears protected state, and confirmed departure cancels immediately.
+
+Local coverage includes strict receipts, permissions, foreign/malformed history,
+stale reads, missing definitions, delayed selection/revalidation, lost responses,
+conflicts, terminal denial, closed-job receipt replay and fresh evidence requirements.
+Synthetic browser QA covers creating a correction and reading both versions, Enter/
+Escape, light/desktop and dark/mobile, and reflow at 320–1440px. Real API/R2, real D12
+cost effects, physical devices, screen-reader software and 200% zoom remain pending.

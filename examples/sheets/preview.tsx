@@ -9,27 +9,43 @@ import { createJobsMockFetch, createJobsMockHandler } from "../../app/features/j
 import { createJobMockStore } from "../../app/features/jobs/testing/job-store";
 import { accountIds, createV1Seed, jobIds } from "../../app/features/jobs/testing/job.fixtures";
 import { sheetOptionsFixture } from "../../app/features/sheets/testing/sheet-options-fixture";
-import { sheetFixture, readySheetFixture, approvedSheetFixture, summaryFixture } from "../../app/features/sheets/testing/sheet-fixtures";
+import { sheetFixture, readySheetFixture, approvedSheetFixture, correctedSheetFixture, summaryFixture } from "../../app/features/sheets/testing/sheet-fixtures";
 import { ThemeSwitch } from "../../components/theme-switch";
 import "../jobs/styles.css";
 
 const jobId = jobIds["OBR-001"], userId = accountIds["tecnico.demo"];
-let sheet = readySheetFixture(); sheet.jobId = jobId; sheet.author.id = userId;
+let sheet = approvedSheetFixture(readySheetFixture()); sheet.jobId = jobId; sheet.author.id = userId;
 const jobs = createJobsMockFetch(createJobsMockHandler({ store: createJobMockStore(createV1Seed()), allowedOrigin: window.location.origin,
   resolveActor: () => ({ role: "technician", accountId: userId }) }));
 const session = { user: { id: userId, role: "technician", displayName: "Técnica demo" },
   idleExpiresAt: new Date(Date.now() + 1800000).toISOString(), expiresAt: new Date(Date.now() + 28800000).toISOString() };
 const creations = new Map<string, typeof sheet>();
 let failSignature = false, submitFailure: "lost" | "rate" | undefined;
+let loseCorrection = false;
+const history = new Map([[sheet.currentVersionId, structuredClone(sheet.currentVersion)]]);
+const corrections = new Map<string, typeof sheet>();
 const submissions = new Map<string, typeof sheet>();
 const stored: StoredFile[] = [801, 802, 803].map((id, index) => ({ id, jobId, sheetId: 501, uploadedBy: userId,
   kind: "photo", slot: (["before", "during", "after"] as const)[index], contentType: "image/jpeg", byteSize: 1024,
-  checksumSha256: "a".repeat(64), createdAt: "2026-12-11T12:01:00Z", immutableAt: null }));
+  checksumSha256: "a".repeat(64), createdAt: "2026-12-11T12:01:00Z", immutableAt: sheet.currentVersion.approvedAt }));
 stored.push({ ...stored[0], id: 804, kind: "signature", slot: "signature", contentType: "image/png" });
 const uploads = new Map<string, StoredFile>();
 
 window.fetch = async (input, init) => {
   const url = new URL(String(input));
+  if (url.pathname.includes("/versions/")) return Response.json(history.get(Number(url.pathname.split("/").at(-1))));
+  if (url.pathname === "/api/service-sheets/71/corrections") {
+    const key = new Headers(init?.headers).get("Idempotency-Key")!;
+    if (!corrections.has(key)) {
+      if (JSON.parse(String(init?.body)).expectedVersion !== sheet.version) return Response.json({ code: "VERSION_CONFLICT" }, { status: 409 });
+      if (sheet.currentVersion.status !== "approved") return Response.json({ code: "SHEET_NOT_APPROVED" }, { status: 409 });
+      history.set(sheet.currentVersionId, structuredClone(sheet.currentVersion));
+      sheet = correctedSheetFixture(sheet); corrections.set(key, structuredClone(sheet));
+      if (loseCorrection) { loseCorrection = false; throw new TypeError("Synthetic lost correction"); }
+    }
+    const value = corrections.get(key)!;
+    return Response.json(value, { status: 201, headers: { Location: `/api/service-sheets/${value.id}/versions/${value.currentVersionId}`, "X-Omega-Preview": "OMEGA_D6_HISTORY_PREVIEW_ONLY_V1" } });
+  }
   if (url.pathname === "/api/service-sheets/71/submit") {
     const key = new Headers(init?.headers).get("Idempotency-Key")!;
     if (!submissions.has(key)) {
@@ -45,7 +61,7 @@ window.fetch = async (input, init) => {
       if (failSignature) { failSignature = false; return Response.json({ code: "STORAGE_UNAVAILABLE" }, { status: 503 }); }
       const data = init.body as FormData, key = String(data.get("uploadId"));
       if (!uploads.has(key)) {
-        const file: StoredFile = { ...stored[0], id: 900 + uploads.size, sheetId: null, kind: "signature", slot: "signature", contentType: "image/png" };
+        const file: StoredFile = { ...stored[0], id: 900 + uploads.size, sheetId: null, immutableAt: null, kind: "signature", slot: "signature", contentType: "image/png" };
         uploads.set(key, file); stored.push(file);
       }
       const file = uploads.get(key)!;
@@ -89,5 +105,6 @@ createRoot(document.getElementById("root")!).render(<I18nProvider locale="es-CL"
   <Button className="mb-4 min-h-11" variant="secondary" onPress={() => { failSignature = true; }}>Simular error en próxima firma</Button>
   <Button className="mb-4 min-h-11" variant="secondary" onPress={() => { submitFailure = "lost"; }}>Simular respuesta perdida al enviar</Button>
   <Button className="mb-4 min-h-11" variant="secondary" onPress={() => { submitFailure = "rate"; }}>Simular tarifa faltante</Button>
+  <Button className="mb-4 min-h-11" variant="secondary" onPress={() => { loseCorrection = true; }}>Simular respuesta perdida al corregir</Button>
   <RouterProvider router={router} />
 </main></I18nProvider>);

@@ -43,6 +43,13 @@ export function decodeSheet(body: unknown, scope: SheetScope, id?: number): Serv
   assert(current.replacesVersionId === (value.versionIds.at(-2) ?? null));
   // Initial rows use independent clock_timestamp() defaults; only mutations synchronize them.
   assert(utcInstant(current.createdAt) >= utcInstant(value.createdAt));
+  decodeSheetVersion(current);
+  return value;
+}
+
+export type SheetVersion = z.infer<typeof version>;
+export function decodeSheetVersion(body: unknown): SheetVersion {
+  const current = version.parse(body); checkTimes(current);
   assert((current.serviceTypeId === null) === (current.checklistVersion === null));
   assert(current.serviceTypeId !== null || current.answers.length === 0);
   assert(unique(current.answers.map(answer => answer.itemId)) && unique(current.materials.map(line => line.itemId)) && unique(current.photoFileIds));
@@ -54,5 +61,5 @@ export function decodeSheet(body: unknown, scope: SheetScope, id?: number): Serv
     assert(current.submittedAt !== null && current.approvedAt !== null && current.approvalOrigin === "automatic");
     assert(utcInstant(current.submittedAt) === utcInstant(current.approvedAt) && utcInstant(current.approvedAt) === utcInstant(current.updatedAt));
   }
-  return value;
+  return current;
 }

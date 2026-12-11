@@ -4,6 +4,7 @@ import { CollectionFeedback } from "../../components/collection-feedback";
 import { ConfirmAction } from "../../components/confirm-action";
 import { LabeledField } from "../../components/labeled-field";
 import { createSheetsApi, sheetBasics, sheetFeedback } from "./sheet-api";
+import { SheetHistory } from "./sheet-history";
 import { SheetSubmit } from "./sheet-submit";
 import { SheetEvidenceEditor } from "./sheet-evidence-editor";
 import { SheetGuard } from "./sheet-guard";
@@ -36,6 +37,7 @@ export function SheetEditor({ initial, latest, scope, closed, onBack, onReload, 
     }
   }, [optionsRead, options, onFailure]);
   const [showEvidence, setShowEvidence] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
   const [showSubmit, setShowSubmit] = useState(false);
   const [current, setCurrent] = useState(initial);
   const [description, setDescription] = useState(initial.currentVersion.description ?? "");
@@ -43,7 +45,7 @@ export function SheetEditor({ initial, latest, scope, closed, onBack, onReload, 
   const [feedback, setFeedback] = useState<ReturnType<typeof sheetFeedback>>();
   const [notice, setNotice] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
-  useLayoutEffect(() => { heading.current?.focus(); }, [showEvidence, showSubmit]);
+  useLayoutEffect(() => { heading.current?.focus(); }, [showEvidence, showSubmit, showHistory]);
   const action = useSheetWrite(); const status = useRef<HTMLDivElement>(null);
   const workDirty = JSON.stringify(work) !== JSON.stringify(sheetWork(current.currentVersion));
   const dirty = workDirty || description !== (current.currentVersion.description ?? "") || hours !== (current.currentVersion.hours ?? "");
@@ -66,6 +68,8 @@ export function SheetEditor({ initial, latest, scope, closed, onBack, onReload, 
       if (failure.recovery === "terminal") onDenied(failure.message); else setFeedback(failure);
     }, () => setFeedback(sheetFeedback(undefined, true)));
   }
+  if (showHistory) return <SheetHistory current={current} scope={scope} catalog={options} closed={closed} disabled={locked} stale={mustReload}
+    onDenied={onDenied} onReload={onReload} onBack={() => setShowHistory(false)} />;
   if (showEvidence) return <SheetEvidenceEditor current={current} scope={scope} editable={editable}
     disabled={locked} stale={mustReload} onSaved={setCurrent} onDenied={onDenied} onReload={onReload} onBack={() => setShowEvidence(false)} />;
   if (showSubmit) return <SheetSubmit current={current} scope={scope} catalog={options} closed={closed} disabled={locked} stale={mustReload}
@@ -96,6 +100,7 @@ export function SheetEditor({ initial, latest, scope, closed, onBack, onReload, 
     </dl>}
     {!editable && fields}
     <Button variant="secondary" className="min-h-11 w-fit" isDisabled={locked || dirty} onPress={() => setShowEvidence(true)}>Fotos y firma</Button>
+    <Button variant="secondary" className="min-h-11 w-fit" isDisabled={locked || dirty} onPress={() => setShowHistory(true)}>Historial y correcciones</Button>
     {editable && <Button className="min-h-11 w-fit" isDisabled={locked || dirty} onPress={() => setShowSubmit(true)}>Revisar y enviar</Button>}
     {current.currentVersion.approvedAt && <p>Origen automático · <time dateTime={current.currentVersion.approvedAt}>{new Intl.DateTimeFormat("es-CL", { dateStyle: "long", timeStyle: "short", timeZone: "America/Santiago" }).format(new Date(current.currentVersion.approvedAt))}</time></p>}
     {dirty && <p className="text-sm text-muted">Guarda los cambios del borrador antes de abrir fotos y firma.</p>}

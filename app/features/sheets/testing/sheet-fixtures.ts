@@ -21,7 +21,15 @@ export function readySheetFixture(): ServiceSheet {
   return value;
 }
 export function approvedSheetFixture(original = readySheetFixture()): ServiceSheet {
-  const at = "2026-12-11T12:10:00.654321Z";
+  const at = original.currentVersion.number === 1 ? "2026-12-11T12:10:00.654321Z" : new Date(Date.parse(original.updatedAt) + 600_000).toISOString();
   return { ...original, version: original.version + 1, updatedAt: at, currentVersion: { ...original.currentVersion,
     status: "approved", submittedAt: at, approvedAt: at, approvalOrigin: "automatic", updatedAt: at } };
+}
+
+export function correctedSheetFixture(original = approvedSheetFixture()): ServiceSheet {
+  const at = original.currentVersion.number === 1 ? "2026-12-11T12:20:00.987654Z" : new Date(Date.parse(original.updatedAt) + 600_000).toISOString(), id = original.currentVersionId + 1;
+  return { ...structuredClone(original), version: original.version + 1, currentVersionId: id,
+    versionIds: [...original.versionIds, id], updatedAt: at, currentVersion: { ...structuredClone(original.currentVersion),
+      id, number: original.currentVersion.number + 1, replacesVersionId: original.currentVersionId, status: "draft",
+      photoFileIds: [], signatureFileId: null, submittedAt: null, approvedAt: null, approvalOrigin: null, createdAt: at, updatedAt: at } };
 }

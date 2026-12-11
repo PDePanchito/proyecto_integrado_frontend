@@ -6,6 +6,7 @@ import { decodeSheetOptions, type SheetCatalog } from "./sheet-options";
 import { evidencePatch, type SheetEvidence } from "./sheet-evidence";
 import { SheetInputError, workPatch, type SheetWork } from "./sheet-work";
 
+import { decodeHistoryVersion, decodeCorrection } from "./sheet-history-data";
 import { decodeApproval, submissionValidation } from "./sheet-submission";
 
 export class SheetFailure extends AppError {
@@ -20,6 +21,7 @@ const failures: Record<string, [number, string, SheetFailure["recovery"]]> = {
   VERSION_CONFLICT: [409, "La hoja cambió. Recarga los datos y revisa tus cambios.", "reload"],
   JOB_CLOSED: [409, "La obra está finalizada y no admite cambios de hojas.", "reload"],
   FILE_IMMUTABLE: [409, "Una evidencia está protegida. Recarga la hoja y consulta sus archivos.", "reload"],
+  SHEET_NOT_APPROVED: [409, "Ya existe un borrador. Consulta la hoja actual antes de crear otra corrección.", "reload"],
   SHEET_IMMUTABLE: [409, "La hoja aprobada está protegida y no se puede editar.", "reload"],
   IDEMPOTENCY_KEY_REUSED: [409, "La operación ya se utilizó. Consulta las hojas antes de continuar.", "reload"],
   LABOR_RATE_NOT_CONFIGURED: [409, "Falta una tarifa aplicable. Solicita a Gerencia que la configure antes de volver a enviar.", "input"],
@@ -116,6 +118,20 @@ export function createSheetsApi(options: { fetcher?: typeof fetch; timeoutMs?: n
     get: (scope: SheetScope, id: number, signal: AbortSignal) => {
       if (!sheetId.safeParse(id).success) return Promise.reject(new SheetFailure("INVALID_ID", "La hoja no está disponible.", "terminal"));
       return send(`service-sheets/${id}`, scope, signal, body => decodeSheet(body, scope, id));
+    },
+    history: (scope: SheetScope, current: ServiceSheet, versionId: number, signal: AbortSignal) => {
+      const snapshot = decodeSheet(current, scope, current.id);
+      if (!sheetId.safeParse(versionId).success || !snapshot.versionIds.includes(versionId))
+        return Promise.reject(new SheetFailure("INVALID_ID", "La versión no está disponible.", "terminal"));
+      return send(`service-sheets/${snapshot.id}/versions/${versionId}`, scope, signal, body => decodeHistoryVersion(body, snapshot, versionId));
+    },
+    prepareCorrection: (scope: SheetScope, current: ServiceSheet) => {
+      const captured = { ...scope }, snapshot = decodeSheet(current, captured, current.id);
+      if (captured.role !== "technician" || snapshot.currentVersion.status !== "approved") invalid("Solo el técnico autor puede corregir una hoja aprobada.");
+      const key = crypto.randomUUID();
+      return Object.freeze({ send: (signal: AbortSignal) => send(`service-sheets/${snapshot.id}/corrections`, captured, signal,
+        body => decodeCorrection(body, captured, snapshot), "POST", { expectedVersion: snapshot.version }, key,
+        (value, response) => { if (response.headers.get("Location") !== `/api/service-sheets/${value.id}/versions/${value.currentVersionId}`) throw new Error("Invalid correction location"); }) });
     },
     prepareSubmit: (scope: SheetScope, current: ServiceSheet) => {
       const captured = { ...scope }, snapshot = decodeSheet(current, captured, current.id);
