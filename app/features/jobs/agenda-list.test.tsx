@@ -1,3 +1,4 @@
+import { fieldControl, fillField } from "../../../tests/date-fields";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { useState } from "react";
 import { createMemoryRouter, Outlet, RouterProvider } from "react-router";
@@ -73,16 +74,17 @@ it("defaults to open jobs, switches status, and restores URL filters with Back",
   expect(screen.getByRole("link", { name: "En proceso", current: "page" })).toBeVisible();
 });
 
-it("validates edited dates, focuses the invalid input, and only applies on submit", async () => {
+it.each(["desktop", "iOS"])("validates edited dates, focuses the invalid input, and only applies on submit (%s)", async platform => {
+  if (platform === "iOS") vi.spyOn(navigator, "platform", "get").mockReturnValue("iPhone");
   const { fetcher, router } = open(); await ready();
-  fireEvent.change(screen.getByLabelText("Desde"), { target: { value: "2026-12-04" } });
-  fireEvent.change(screen.getByLabelText("Hasta"), { target: { value: "2026-11-23" } });
+  fillField("Desde", "2026-12-04");
+  fillField("Hasta", "2026-11-23");
   expect(fetcher).toHaveBeenCalledTimes(1);
   fireEvent.submit(screen.getByRole("form", { name: "Filtros de agenda" }));
-  expect(screen.getByLabelText("Hasta")).toHaveAttribute("aria-invalid", "true");
-  expect(screen.getByLabelText("Hasta")).toHaveFocus();
+  expect(fieldControl("Hasta")).toHaveAttribute("aria-invalid", "true");
+  expect(fieldControl("Hasta")).toHaveFocus();
   expect(fetcher).toHaveBeenCalledTimes(1);
-  fireEvent.change(screen.getByLabelText("Hasta"), { target: { value: "2026-12-04" } });
+  fillField("Hasta", "2026-12-04");
   fireEvent.submit(screen.getByRole("form", { name: "Filtros de agenda" }));
   await waitFor(() => expect(router.state.location.search).toContain("to=2026-12-04"));
   await ready(); // inclusive end-date overlap
@@ -97,6 +99,12 @@ it("keeps a selected management account when applying Today using the Chilean ca
   fireEvent.click(screen.getByRole("button", { name: "Hoy" }));
   expect(await screen.findByRole("link", { name: "OBR-002" })).toBeVisible();
   expect(router.state.location.search).toContain("from=2026-12-09&to=2026-12-09");
+  for (const label of ["Desde", "Hasta"]) {
+    const group = screen.getByRole("group", { name: label });
+    expect(group.querySelector('[data-type="day"]')).toHaveTextContent("09");
+    expect(group.querySelector('[data-type="month"]')).toHaveTextContent("12");
+    expect(group.querySelector('[data-type="year"]')).toHaveTextContent("2026");
+  }
   expect(requestUrl(fetcher, 1).searchParams.get("accountId")).toBe(String(id));
   expect(requestUrl(fetcher, 1).searchParams.get("offset")).toBe("0");
 });
