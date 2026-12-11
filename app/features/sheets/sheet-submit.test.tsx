@@ -157,3 +157,13 @@ it("hides the confirmation until delayed sheet revalidation completes", async ()
   await waitFor(() => expect(context.read).toHaveBeenCalledTimes(2)); expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   await act(async () => pending.resolve(Response.json(context.value))); expect(await screen.findByRole("button", { name: "Enviar hoja" })).toBeEnabled(); expect(context.submit).not.toHaveBeenCalled();
 });
+
+it("keeps options retry available when the initial catalog fails before submission", async () => {
+  const context = setup(); context.options.mockResolvedValueOnce(Response.json({}, { status: 500 }));
+  await userEvent.click(await screen.findByRole("button", { name: "Abrir hoja 71" }));
+  const retry = await screen.findByRole("button", { name: "Reintentar" });
+  expect(screen.getByRole("button", { name: "Revisar y enviar" })).toBeDisabled();
+  await userEvent.click(retry); await waitFor(() => expect(screen.getByRole("button", { name: "Revisar y enviar" })).toBeEnabled());
+  await userEvent.click(screen.getByRole("button", { name: "Revisar y enviar" }));
+  expect(await screen.findByRole("button", { name: "Enviar hoja" })).toBeEnabled(); expect(context.submit).not.toHaveBeenCalled();
+});
