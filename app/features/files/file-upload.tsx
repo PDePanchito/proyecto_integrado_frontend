@@ -1,0 +1,109 @@
+import { AlertDialog, Button, Label, Radio, RadioGroup } from "@heroui/react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { FileTrigger } from "react-aria-components";
+import { useBlocker } from "react-router";
+import { ConfirmAction } from "../../components/confirm-action";
+import { CollectionFeedback } from "../../components/collection-feedback";
+import { createFilesApi } from "./file-api";
+import { maxFileBytes, type FileSlot } from "./file";
+import { fileMessage, useFileAction } from "./use-file-action";
+
+const api = createFilesApi();
+export const fileLabels: Record<FileSlot, string> = { before: "Antes", during: "Durante", after: "Después", signature: "Firma", document: "Documento" };
+type UploadSlot = Exclude<FileSlot, "signature">;
+type Selection = { file: File; preview?: string; operation: ReturnType<typeof api.prepareUpload> };
+
+export function FileUpload({ jobId, onStored }: { jobId: number; onStored: () => void }) {
+  const [slot, setSlot] = useState<UploadSlot>("before");
+  const [selected, setSelected] = useState<Selection>();
+  const [attempted, setAttempted] = useState(false);
+  const [error, setError] = useState<string>();
+  const [previewFailed, setPreviewFailed] = useState(false);
+  const [notice, setNotice] = useState("");
+  const action = useFileAction();
+  const leaveDescription = useId();
+  const picker = useRef<HTMLButtonElement>(null);
+  const feedback = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => { if (error) feedback.current?.focus(); }, [error]);
+  const blocker = useBlocker(Boolean(selected));
+  useEffect(() => {
+    if (!selected) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ""; };
+    window.addEventListener("beforeunload", warn);
+    return () => {
+      window.removeEventListener("beforeunload", warn);
+      if (selected.preview) URL.revokeObjectURL(selected.preview);
+    };
+  }, [selected]);
+  function choose(files: FileList | null) {
+    if (action.disabled || attempted || !files?.length) return;
+    const file = files[0];
+    const allowed = slot === "document" ? ["application/pdf"] : ["image/jpeg", "image/png", "image/webp"];
+    if (files.length !== 1 || !file.size || file.size > maxFileBytes || !allowed.includes(file.type)) {
+      setSelected(undefined);
+      setError(`Selecciona un ${slot === "document" ? "PDF" : "JPEG, PNG o WebP"} con contenido y de hasta 8 MiB.`);
+      return;
+    }
+    try {
+      const operation = api.prepareUpload({ file, slot, jobId });
+      const preview = slot === "document" ? undefined : URL.createObjectURL(file);
+      setPreviewFailed(false); setSelected({ file, operation, preview }); setError(undefined); setNotice("");
+    } catch (error) { setError(fileMessage(error)); }
+  }
+  function clear(focus = true) {
+    setSelected(undefined); setAttempted(false); setError(undefined); if (focus) picker.current?.focus();
+  }
+  function send() {
+    if (!selected || action.disabled) return;
+    setAttempted(true); setError(undefined); setNotice("");
+    void action.run(selected.operation.send, () => {
+      setNotice("Archivo almacenado correctamente en la obra."); clear(); onStored();
+    }, error => setError(fileMessage(error)));
+  }
+  return <section aria-label="Subir evidencia" className="grid min-w-0 gap-4 rounded-2xl border border-separator bg-surface p-4">
+    <h3 className="font-semibold">Agregar foto o documento</h3>
+    <p className="text-sm text-muted">Fotos JPEG, PNG o WebP y documentos PDF, hasta 8 MiB. Se requiere conexión.</p>
+    <RadioGroup value={slot} onChange={value => { clear(false); setSlot(value as UploadSlot); }} isDisabled={action.disabled || attempted}>
+      <Label>Etapa o tipo de archivo</Label>
+      <div className="flex flex-wrap gap-x-5 gap-y-2">
+        {(["before", "during", "after", "document"] as const).map(value => <Radio key={value} value={value} className="min-h-11">
+          <Radio.Content className="min-h-11"><Radio.Control className="border-2 border-(--field-border)"><Radio.Indicator /></Radio.Control><Label>{fileLabels[value]}</Label></Radio.Content>
+        </Radio>)}
+      </div>
+    </RadioGroup>
+    <FileTrigger acceptedFileTypes={slot === "document" ? ["application/pdf"] : ["image/jpeg", "image/png", "image/webp"]} onSelect={choose}>
+      <Button ref={picker} variant="secondary" className="min-h-11 w-fit max-w-full whitespace-normal" isDisabled={action.disabled || attempted}>
+        {slot === "document" ? "Seleccionar PDF" : "Seleccionar foto"}
+      </Button>
+    </FileTrigger>
+    {selected && <div className="grid min-w-0 gap-3">
+      <p className="break-all text-sm">{selected.file.name} · {(selected.file.size / 1024 / 1024).toLocaleString("es-CL", { maximumFractionDigits: 2 })} MiB</p>
+      {selected.preview && !previewFailed && <img onError={() => setPreviewFailed(true)} src={selected.preview} alt="Vista previa local de la foto seleccionada" className="max-h-56 w-full rounded-xl bg-default object-contain" />}
+      {previewFailed && <p>Vista previa no disponible. El servidor verificará el formato al subir el archivo.</p>}
+      <p className="text-sm">{attempted ? "Si el envío se interrumpe, reintenta esta misma subida para evitar duplicados." : "La selección todavía no está guardada."}</p>
+      <div className="flex flex-wrap gap-2">
+        <Button className="min-h-11 max-w-full whitespace-normal" isDisabled={action.disabled} onPress={send}>
+          {action.busy ? "Subiendo…" : attempted ? "Reintentar misma subida" : "Subir archivo"}
+        </Button>
+        {!attempted && <Button variant="tertiary" className="min-h-11" onPress={() => clear()}>Quitar selección</Button>}
+      </div>
+      {attempted && !action.busy && <ConfirmAction trigger="Descartar este envío" title="¿Descartar el envío pendiente?"
+        description="El archivo podría haberse almacenado. Actualizaremos la lista: revísala antes de seleccionar otra vez el mismo archivo. No se eliminará ningún archivo del servidor."
+        confirmLabel="Descartar y consultar archivos" onConfirm={() => { clear(); onStored(); }} />}
+    </div>}
+    {error && <div ref={feedback} tabIndex={-1}><CollectionFeedback state="error" message={error} /></div>}
+    <p role="status" className="text-sm">{action.busy ? "Subiendo el archivo. Espera la confirmación de almacenamiento." : notice}</p>
+    <AlertDialog.Backdrop isKeyboardDismissDisabled={false} isOpen={blocker.state === "blocked"} onOpenChange={open => { if (!open && blocker.state === "blocked") blocker.reset(); }}>
+      <AlertDialog.Container placement="center">
+        <AlertDialog.Dialog aria-describedby={leaveDescription}>
+          <AlertDialog.Header><AlertDialog.Heading>¿Salir de los archivos?</AlertDialog.Heading></AlertDialog.Header>
+          <AlertDialog.Body id={leaveDescription}>{attempted ? "La subida podría haberse guardado. Al volver, consulta los archivos antes de subir otra vez." : "Perderás la selección sin subir. El archivo original seguirá en tu dispositivo."}</AlertDialog.Body>
+          <AlertDialog.Footer>
+            <Button variant="secondary" onPress={() => { if (blocker.state === "blocked") blocker.reset(); }}>Seguir aquí</Button>
+            <Button variant="danger" onPress={() => { if (blocker.state === "blocked") blocker.proceed(); }}>Salir</Button>
+          </AlertDialog.Footer>
+        </AlertDialog.Dialog>
+      </AlertDialog.Container>
+    </AlertDialog.Backdrop>
+  </section>;
+}

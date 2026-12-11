@@ -1,7 +1,9 @@
 # Private files for service sheets (MVP-D6, first slice)
 
 The files adapter follows the delivered [B5 contract](https://github.com/PDePanchito/proyecto_integrado_backend/blob/4a6545293dd7dc9e4dbeef1a881bda0dc3d8868b/docs/files-api-contract.md).
-It provides upload preparation and metadata reads. No screen uses it yet.
+The job detail now opens a HeroUI photos/files panel on demand for technicians,
+supervisors and management. Finance, warehouse and reader do not see this entry.
+The server remains authoritative for job assignment and per-file authorization.
 
 `createFilesApi().prepareUpload({ file, slot, jobId? })` captures immutable bytes,
 context and one upload UUID. Call the returned `send(signal)` again after an
@@ -38,6 +40,41 @@ in `src/jobs/default-work-access.ts` now checks active job assignments for techn
 and supervisors, with global associated-file access for management. Production
 storage configuration and real API acceptance still require separate verification.
 
-Later slices will add file listing/content, linking/deletion where required and
-HeroUI upload controls. No public/signed storage URLs, backend changes, sheet workflow,
-client-side image processing or visible interface are included in this slice.
+## Job evidence interface
+
+- `listFiles(jobId, offset, signal)` reads 20 records per page, including sheet-associated
+  evidence. It validates the page envelope, job scope and metadata before rendering.
+- Technicians can select one JPEG/PNG/WebP photo (before/during/after) or PDF at a
+  time for an open job. MIME/size checks are preliminary; the server verifies bytes.
+  The native file picker is triggered by a HeroUI button through React Aria FileTrigger.
+  There is no signature upload control: uploading an image is not capturing client consent.
+- A local object URL previews the selected photo. It is revoked on replacement,
+  discard, successful storage or unmount. PDF files are not embedded. Nothing is
+  persisted in browser storage or an offline queue.
+- Upload starts only on explicit confirmation. While pending or uncertain, selection
+  and stage stay frozen. Retry reuses exactly the same prepared operation and UUID.
+  Discarding an attempted upload requires confirmation, refreshes the list and never
+  deletes server data. Navigation/reload warns about the pending selection.
+- Refresh lists current server metadata; it does not count job-level photos as a
+  complete service sheet. Session suspension cancels requests. Logout/expiry removes
+  protected UI and local previews. Leaving the job/session may lose an uncertain
+  operation; inspect stored files before selecting the same evidence again.
+- Authenticated content links use only `/api/files/:id/content` in a separate tab.
+  The browser handles image display/PDF download and interrupted transfers; this slice
+  does not fetch content into JavaScript, provide an in-app stored-image viewer, or
+  claim a content download succeeded. No public storage URL is exposed.
+- Only the author technician sees deletion for mutable files, with HeroUI confirmation.
+  The server can still reject an inventory-referenced or newly approved file. Only a
+  204 confirms deletion; a failed/uncertain delete retains the record and offers a read
+  refresh. Repeated DELETE returning 404 is not silently treated as success.
+  Closed jobs remain readable and allow author deletion of unapproved evidence per B5.
+
+Run `yarn vite --config examples/files/vite.config.ts --port 4336` for the isolated
+HeroUI demo. It uses synthetic in-memory receipts and simulates one failed request;
+reload resets it. It does not test R2, real authentication, binary validation or content
+streaming. Production entry points never import this preview. Tests cover validation,
+permissions, pagination, cancellation, expiry, duplicate actions and safe recovery.
+
+Sheet drafts, three-photo/signature completeness, automatic approval, correction
+versions, attachment linking and real API/device acceptance remain separate work.
+No backend implementation or stock/cost mutation is included.

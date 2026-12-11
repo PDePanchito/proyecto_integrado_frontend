@@ -1,6 +1,8 @@
-import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { Button } from "@heroui/react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Link, useLocation } from "react-router";
+import { JobFiles } from "../files/job-files";
 import { CollectionFeedback } from "../../components/collection-feedback";
 import { AppError } from "../../lib/http/errors";
 import type { JobAssignment, JobDetail as JobRecord, JobReadRole } from "./job";
@@ -71,7 +73,8 @@ function describeError(error: unknown) {
 
 const offlineFeedback = describeError(new AppError("NETWORK", "cargar la obra", "")).feedback;
 
-export function JobDetail({ id, role, outletVisible }: { id: number; role: JobReadRole; outletVisible: boolean }) {
+export function JobDetail({ id, userId, role, outletVisible }: { id: number; userId: number; role: JobReadRole; outletVisible: boolean }) {
+  const [showFiles, setShowFiles] = useState(false);
   const { state } = useLocation();
   const fromAgenda = typeof state?.agendaSearch === "string";
   const search: unknown = fromAgenda ? state.agendaSearch : state?.registerSearch;
@@ -96,7 +99,12 @@ export function JobDetail({ id, role, outletVisible }: { id: number; role: JobRe
           region.current!.focus();
           retry();
         } : undefined} />
-        : read.state === "ready" ? <DetailRecord job={read.result} />
+        : read.state === "ready" ? <>
+          <DetailRecord job={read.result} />
+          {(["management", "supervisor", "technician"] as JobReadRole[]).includes(role) && (showFiles
+            ? <JobFiles jobId={id} userId={userId} role={role} closed={read.result.status === "finalizada"} />
+            : <Button variant="secondary" className="min-h-11 w-fit" onPress={() => setShowFiles(true)}>Ver fotos y archivos</Button>)}
+        </>
           : <CollectionFeedback state="loading" message={read.state === "loading" && read.slow
             ? "Omega está tardando en responder…" : "Cargando la obra…"} />}
     </section>;
