@@ -24,7 +24,7 @@ it("keeps client words intact inside a named keyboard-accessible table scroller"
   expect(region).toContainElement(table);
   expect(region).toHaveClass("overflow-x-auto");
   expect(region).toHaveAttribute("tabindex", "0");
-  const clientLink = within(table).getByRole("link", { name: client.legalName });
+  const clientLink = await within(table).findByRole("link", { name: client.legalName });
   expect(clientLink.closest("td")).toHaveClass("break-normal");
   expect(clientLink).toHaveAttribute("href", "/clients/8");
 });
