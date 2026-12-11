@@ -380,6 +380,33 @@ it("applies typed text when the status changes and restores the field on history
   expect(searchBox()).toHaveValue("Refri"); expect(statusFilter()).toHaveValue("all");
   await waitFor(() => expect(lastSearch(fetcher)).toEqual({ limit: "20", offset: "0", q: "Refri" }));
 });
+it("hides active suppliers under the Inactivos filter while its read is pending", async () => {
+  const inactive = { ...supplier, id: 30, supplierCode: "PRV-30", rut: "55555555-5", legalName: "Bodega Inactiva Demo SpA", isActive: false };
+  const pending = deferred();
+  const fetcher = serve((_, path) => path.includes("isActive=false") ? pending.promise : listOf([supplier]));
+  open("/suppliers");
+  expect(await screen.findByRole("link", { name: supplier.legalName })).toBeVisible();
+  await userEvent.selectOptions(statusFilter(), "false");
+  await waitFor(() => expect(lastSearch(fetcher)).toEqual({ limit: "20", offset: "0", isActive: "false" }));
+  expect(screen.queryByRole("link", { name: supplier.legalName })).toBeNull();
+  expect(screen.getByRole("status")).toHaveTextContent("Cargando proveedores…");
+  await act(async () => { pending.resolve(listOf([inactive])); });
+  expect(await screen.findByRole("link", { name: inactive.legalName })).toBeVisible();
+  expect(screen.queryByRole("link", { name: supplier.legalName })).toBeNull();
+});
+it("hides the current page while the next page read is pending", async () => {
+  const pending = deferred();
+  const fetcher = serve((_, path) => path.includes("offset=20") ? pending.promise : listOf([supplier], 25));
+  open("/suppliers");
+  expect(await screen.findByRole("link", { name: supplier.legalName })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Siguiente" }));
+  await waitFor(() => expect(lastSearch(fetcher)).toEqual({ limit: "20", offset: "20" }));
+  expect(screen.queryByRole("link", { name: supplier.legalName })).toBeNull();
+  expect(screen.getByRole("status")).toHaveTextContent("Cargando proveedores…");
+  await act(async () => { pending.resolve(listOf([otherSupplier], 25, 20)); });
+  expect(await screen.findByRole("link", { name: otherSupplier.legalName })).toBeVisible();
+  expect(screen.queryByRole("link", { name: supplier.legalName })).toBeNull();
+});
 it("explains an empty filtered result", async () => {
   serve(() => listOf([]));
   open("/suppliers?q=Inexistente&isActive=true");

@@ -8,8 +8,10 @@ type Read<T, E> =
   | { state: "ready"; result: T }
   | ({ state: "error" } & E);
 
+type Request<T> = (signal: AbortSignal) => Promise<T>;
+
 export function useJobRead<T, E>(
-  request: ((signal: AbortSignal) => Promise<T>) | undefined,
+  request: Request<T> | undefined,
   describeError: (error: unknown) => E,
   retryInterruptedRead = false,
 ) {
@@ -20,7 +22,7 @@ export function useJobRead<T, E>(
   const paused = pending || session?.suspended;
   const locationKey = useLocation().key;
   const [attempt, setAttempt] = useState(0);
-  const [settled, setSettled] = useState<{ attempt: number; value: Read<T, E> }>();
+  const [settled, setSettled] = useState<{ attempt: number; request: Request<T>; value: Read<T, E> }>();
   const [interruption, setInterruption] = useState<"waiting" | "queued">();
   const waitingForRetry = interruption === "waiting";
   const access = runtime?.snapshot();
@@ -35,7 +37,7 @@ export function useJobRead<T, E>(
     const controller = new AbortController();
     const { signal } = controller;
     let mayBeOfflineFailure = true;
-    const notice = setTimeout(() => setSettled({ attempt, value: { state: "loading", slow: true } }), 4_000);
+    const notice = setTimeout(() => setSettled({ attempt, request, value: { state: "loading", slow: true } }), 4_000);
     const cancel = () => {
       controller.abort();
       clearTimeout(notice);
@@ -58,12 +60,12 @@ export function useJobRead<T, E>(
     void request(signal).then(
       result => {
         mayBeOfflineFailure = false;
-        if (!signal.aborted) setSettled({ attempt, value: { state: "ready", result } });
+        if (!signal.aborted) setSettled({ attempt, request, value: { state: "ready", result } });
       },
       error => {
         if (!signal.aborted) {
           mayBeOfflineFailure = error instanceof AppError && error.code === "NETWORK";
-          setSettled({ attempt, value: { state: "error", ...describeError(error) } });
+          setSettled({ attempt, request, value: { state: "error", ...describeError(error) } });
         }
       },
     ).finally(() => clearTimeout(notice));
@@ -73,7 +75,10 @@ export function useJobRead<T, E>(
       cancel();
     };
   }, [attempt, request, describeError, paused, runtime, router, locationKey, retryInterruptedRead, waitingForRetry]);
-  const read: Read<T, E> = !paused && settled?.attempt === attempt ? settled.value : { state: "loading", slow: false };
+  // Keep the settled read tied to the request that produced it so a changed query (q, isActive, page or id)
+  // shows loading instead of the previous answer while the new read is pending.
+  const read: Read<T, E> = !paused && settled?.attempt === attempt && settled.request === request
+    ? settled.value : { state: "loading", slow: false };
   return {
     read, pending, offline, interrupted: interruption !== undefined,
     retry: () => {
