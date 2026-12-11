@@ -17,12 +17,12 @@ function openPreview(path: string) {
 }
 
 it.each([
-  ["management", ["Resumen", "Clientes", "Proveedores", "Obras", "Correcciones", "Usuarios", "Auditoría"]],
+  ["management", ["Resumen", "Clientes", "Proveedores", "Inventario", "Obras", "Agenda", "Correcciones", "Usuarios", "Auditoría"]],
   ["finance", ["Oficina", "Clientes", "Proveedores", "Obras", "Cobros", "Usuarios"]],
   ["warehouse", ["Inventario", "Movimientos", "Búsqueda por QR", "Proveedores"]],
-  ["supervisor", ["Mi equipo", "Obras", "Hojas de servicio"]],
+  ["supervisor", ["Mi equipo", "Obras", "Agenda", "Hojas de servicio"]],
   ["technician", ["Mi jornada", "Mis obras", "Hojas de servicio", "Registrar servicio"]],
-  ["reader", ["Registros autorizados"]],
+  ["reader", ["Registros autorizados", "Registro de obras"]],
 ] as const)("opens the %s landing page and exposes its destinations", async (role, labels) => {
   openPreview(`/vista-previa/${role}`);
   const nav = await screen.findByRole("navigation");
@@ -51,3 +51,13 @@ it.each(["supervisor/collections", "reader/service", "unknown/jobs", "constructo
     expect(isRouteErrorResponse(error) && error.status).toBe(404);
   },
 );
+
+it("keeps job links in the preview, including the reader's new entry", async () => {
+  const router = openPreview("/vista-previa/reader");
+  const user = userEvent.setup();
+  const link = await screen.findByRole("link", { name: "Registro de obras" });
+  expect(link).toHaveAttribute("href", "/vista-previa/reader/register");
+  await user.click(link);
+  expect(await screen.findByRole("heading", { name: "Registro de obras" })).toHaveFocus();
+  expect(router.state.location.pathname).toBe("/vista-previa/reader/register");
+});

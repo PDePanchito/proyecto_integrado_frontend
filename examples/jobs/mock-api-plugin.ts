@@ -6,6 +6,7 @@ import type { Plugin } from "vite";
 import { createJobsMockHandler, isJobsMockPath } from "../../app/features/jobs/testing/job-mock";
 import { createV1Seed } from "../../app/features/jobs/testing/job.fixtures";
 import { createJobMockStore } from "../../app/features/jobs/testing/job-store";
+import { previewClients } from "./clients";
 import { selectedAccount } from "./accounts";
 
 const loopbackHosts = ["127.0.0.1", "localhost", "::1"];
@@ -59,7 +60,7 @@ export function jobsMockApi() {
         const origin = browserOrigin(req.headers.host, req.socket.localPort);
         if (!origin || !req.url?.startsWith("/")) return next();
         const url = new URL(origin + req.url);
-        if (!isJobsMockPath(url.pathname)) return next();
+        if (!isJobsMockPath(url.pathname) && url.pathname !== "/api/clients") return next();
 
         const controller = new AbortController();
         const abort = () => controller.abort();
@@ -73,7 +74,10 @@ export function jobsMockApi() {
               return account && { accountId: account.id, role: account.role };
             },
           });
-          const response = await handler(toRequest(req, url, controller.signal), { wireFraming: true });
+          const request = toRequest(req, url, controller.signal);
+          const account = selectedAccount(request.headers.get("Cookie") ?? "");
+          const response = url.pathname === "/api/clients" ? previewClients(request, account?.isActive ? account.role : undefined)
+            : await handler(request, { wireFraming: true });
           if (!res.destroyed) await writeResponse(res, response);
         } catch (error) {
           if (!res.destroyed) next(error);

@@ -1,8 +1,8 @@
 import { render, screen } from "@testing-library/react";
-import { createMemoryRouter, RouterContextProvider, RouterProvider } from "react-router";
+import { createMemoryRouter, RouterContextProvider, RouterProvider, type ShouldRevalidateFunctionArgs } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { runtimeSettingsContext } from "./features/auth/session.server";
-import App, { ErrorBoundary, Layout, loader } from "./root";
+import App, { ErrorBoundary, Layout, loader, shouldRevalidate } from "./root";
 
 vi.mock("../components/theme-switch", () => ({ ThemeSwitch: () => null }));
 
@@ -22,6 +22,7 @@ function load(path: string, settings = disabled) {
 }
 
 const protectedPaths = ["/panel", "/panel/day", "/clients", "/clients/2/edit",
+  "/items", "/items/new", "/items/2", "/items/2/edit",
   "/jobs", "/jobs/2", "/jobs/2/edit", "/agenda", "/agenda/"];
 
 it.each(protectedPaths)("returns an uncached 404 for %s with login disabled", path => {
@@ -30,7 +31,7 @@ it.each(protectedPaths)("returns an uncached 404 for %s with login disabled", pa
   }) }));
 });
 
-it.each(["/", "/panelx", "/clientsx", "/jobsx", "/agendas"])("lets %s past the disabled guard", path => {
+it.each(["/", "/panelx", "/clientsx", "/itemsx", "/jobsx", "/agendas"])("lets %s past the disabled guard", path => {
   expect(load(path).data).toBe("disabled");
 });
 
@@ -76,3 +77,34 @@ it("sets the document locale and theme in the SSR layout", () => {
   expect(document.type).toBe("html");
   expect(document.props).toMatchObject({ lang: "es-CL", className: "omega-theme" });
 });
+
+it.each([
+  ["/jobs", "/jobs?q=Demo", undefined, true, false],
+  ["/jobs/?status=en_proceso", "/jobs?status=finalizada", undefined, true, false],
+  ["/jobs?status=finalizada", "/jobs/?status=en_proceso", undefined, true, false],
+  ["/jobs/?status=en_proceso", "/jobs/?status=en_proceso", undefined, true, true],
+  ["/jobs/", "/jobs/2/?q=Demo", undefined, true, true],
+  ["/jobs?q=Demo", "/jobs?q=Demo", undefined, true, true],
+  ["/items", "/items?q=ART", undefined, true, false],
+  ["/items/?page=1", "/items?page=2", undefined, true, false],
+  ["/items", "/items/101", undefined, true, true],
+  ["/jobs", "/jobs?q=Demo", "POST", true, true],
+  ["/jobs", "/jobs/2", undefined, true, true],
+  ["/", "/jobs?q=Demo", undefined, true, true],
+  ["/agenda", "/agenda?status=finalizada", undefined, true, false],
+  ["/agenda?status=finalizada#contenido", "/agenda", undefined, true, false],
+  ["/agenda#contenido", "/agenda", undefined, true, false],
+  ["/agenda?status=finalizada", "/agenda?status=finalizada", undefined, true, true],
+  ["/agenda", "/agenda?status=finalizada", "POST", true, true],
+  ["/agenda", "/jobs", undefined, true, true],
+  ["/", "/agenda", undefined, true, true],
+  ["/agenda", "/agenda?status=finalizada", undefined, false, false],
+] as const)("preserves the root revalidation default outside client-side collection navigation (%s to %s, %s)",
+  (current, next, formMethod, defaultShouldRevalidate, expected) => {
+    const args: ShouldRevalidateFunctionArgs = {
+      currentUrl: new URL(current, "https://omega.example"), nextUrl: new URL(next, "https://omega.example"),
+      currentParams: {}, nextParams: {}, formMethod, defaultShouldRevalidate,
+    };
+    expect(shouldRevalidate(args)).toBe(expected);
+  },
+);

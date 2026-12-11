@@ -12,9 +12,11 @@ const sections = {
   search: ["Búsqueda por QR", "Localiza un artículo por su código QR."],
   team: ["Mi equipo", "Consulta las asignaciones de tu equipo técnico."],
   sheets: ["Hojas de servicio", "Consulta las hojas de servicio de las obras a tu cargo."],
+  agenda: ["Agenda", "Consulta las obras asignadas y sus fechas planificadas."],
   day: ["Mi jornada", "Consulta las tareas asignadas para tu jornada."],
   assigned: ["Mis obras", "Consulta las obras que tienes asignadas."],
   service: ["Registrar servicio", "Registra el trabajo realizado en una de tus obras."],
+  register: ["Registro de obras", "Consulta el registro de obras de solo lectura."],
   records: ["Registros autorizados", "Consulta los registros disponibles para tu perfil de lectura."],
   audit: ["Auditoría", "Consulta quién realizó cada operación registrada, cuándo y sobre qué registro."],
 } as const;
@@ -23,12 +25,12 @@ type Section = keyof typeof sections;
 type Profile = { label: string; sections: readonly [Section, ...Section[]] };
 
 export const profiles = {
-  management: { label: "Gerencia", sections: ["summary", "clients", "suppliers", "jobs", "corrections", "users", "audit"] },
+  management: { label: "Gerencia", sections: ["summary", "clients", "suppliers", "inventory", "jobs", "agenda", "corrections", "users", "audit"] },
   finance: { label: "Administración y finanzas", sections: ["office", "clients", "suppliers", "jobs", "collections", "users"] },
   warehouse: { label: "Bodega", sections: ["inventory", "movements", "search", "suppliers"] },
-  supervisor: { label: "Supervisión", sections: ["team", "jobs", "sheets"] },
+  supervisor: { label: "Supervisión", sections: ["team", "jobs", "agenda", "sheets"] },
   technician: { label: "Técnico", sections: ["day", "assigned", "sheets", "service"] },
-  reader: { label: "Solo lectura", sections: ["records"] },
+  reader: { label: "Solo lectura", sections: ["records", "register"] },
 } as const satisfies Record<string, Profile>;
 
 export type NavigationRole = keyof typeof profiles;
@@ -37,8 +39,21 @@ export function isNavigationRole(value: string): value is NavigationRole {
   return Object.hasOwn(profiles, value);
 }
 
+const registerDestination = "/jobs?status=en_proceso";
+
+const routeTargets: Partial<Record<Section, string>> = {
+  clients: "/clients",
+  suppliers: "/suppliers",
+  inventory: "/items",
+  agenda: "/agenda",
+  day: "/agenda",
+  jobs: registerDestination,
+  assigned: registerDestination,
+  register: registerDestination,
+};
+
 export function destinations(role: NavigationRole) {
   return profiles[role].sections.map(id => ({
-    id, label: sections[id][0], description: sections[id][1],
+    id, label: sections[id][0], description: sections[id][1], target: routeTargets[id],
   }));
 }

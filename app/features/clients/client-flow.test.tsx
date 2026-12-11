@@ -15,6 +15,19 @@ function open(path: string, role = "finance", withBoundary = false) {
   render(<RouterProvider router={router} />); return router;
 }
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
+it("keeps client words intact inside a named keyboard-accessible table scroller", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json(page)));
+  open("/clients");
+  const table = await screen.findByRole("grid");
+  const label = table.getAttribute("aria-label")!;
+  const region = screen.getByRole("region", { name: label });
+  expect(region).toContainElement(table);
+  expect(region).toHaveClass("overflow-x-auto");
+  expect(region).toHaveAttribute("tabindex", "0");
+  const clientLink = within(table).getByRole("link", { name: client.legalName });
+  expect(clientLink.closest("td")).toHaveClass("break-normal");
+  expect(clientLink).toHaveAttribute("href", "/clients/8");
+});
 it("preserves duplicate edits and displays the RUT error without inventing an existing-client link", async () => {
   const fetcher = vi.fn().mockResolvedValueOnce(Response.json(client)).mockResolvedValueOnce(Response.json({
     code: "VALIDATION_FAILED", details: [{ field: "rut", code: "DUPLICATE" }],

@@ -1,5 +1,6 @@
 import {
   type LoaderFunctionArgs,
+  type ShouldRevalidateFunctionArgs,
   isRouteErrorResponse,
   data,
   useLoaderData,
@@ -23,10 +24,22 @@ export const headers = () => ({ "Cache-Control": "private, no-store" });
 
 export function loader({ request, context }: LoaderFunctionArgs) {
   const mode = loginMode(context.get(runtimeSettingsContext));
-  if (mode === "disabled" && /^\/(panel|clients|suppliers|jobs|agenda)(\/|$)/.test(new URL(request.url).pathname)) {
+  if (mode === "disabled" && /^\/(panel|clients|suppliers|items|jobs|agenda)(\/|$)/.test(new URL(request.url).pathname)) {
     throw new Response(null, { status: 404, headers: headers() });
   }
   return data(mode, { headers: headers() });
+}
+
+export function shouldRevalidate({ currentUrl, nextUrl, formMethod, defaultShouldRevalidate }: ShouldRevalidateFunctionArgs) {
+  // Agenda URL state belongs to the bounded API read, not the root configuration loader.
+  // Keep explicit revalidation and form submissions on the default path.
+  if (/^\/agenda\/?$/.test(currentUrl.pathname) && /^\/agenda\/?$/.test(nextUrl.pathname) &&
+    (currentUrl.search !== nextUrl.search || currentUrl.hash !== nextUrl.hash) && formMethod === undefined) return false;
+  // Register queries belong to the client-side read and its deadline, including on history traversal.
+  if (currentUrl.pathname.replace(/\/$/, "") === nextUrl.pathname.replace(/\/$/, "") &&
+    /^\/(jobs|items)\/?$/.test(currentUrl.pathname) &&
+    currentUrl.search !== nextUrl.search && formMethod === undefined) return false;
+  return defaultShouldRevalidate;
 }
 
 export function Layout({ children }: { children: React.ReactNode }) {

@@ -10,7 +10,7 @@ export function DefaultLayout({ children }: { children: ReactNode }) {
         Saltar al contenido
       </a>
       <header className="border-b border-separator bg-surface">
-        <div className="mx-auto flex min-h-16 max-w-5xl items-center justify-between gap-4 px-4 sm:px-8">
+        <div className="mx-auto flex min-h-16 max-w-5xl flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 sm:px-8">
           <Link to="/" aria-label="Omega FYAG, inicio" className="flex min-h-11 items-center gap-2 font-semibold">
             <img alt="" src="/icons/omega-192.png" width={36} height={36} className="rounded-lg" />
             Omega FYAG
@@ -18,7 +18,7 @@ export function DefaultLayout({ children }: { children: ReactNode }) {
           <ThemeSwitch />
         </div>
       </header>
-      <main id="contenido" tabIndex={-1} className="mx-auto max-w-5xl px-4 py-8 sm:px-8 md:py-12">
+      <main id="contenido" tabIndex={-1} className="mx-auto max-w-5xl px-[min(1rem,3vw)] py-8 sm:px-8 md:py-12">
         <ConnectionNotice />
         {children}
       </main>

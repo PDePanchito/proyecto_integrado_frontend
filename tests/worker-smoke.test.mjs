@@ -30,7 +30,7 @@ after(async () => {
   }
 });
 
-const sessionCheckPaths = ["/jobs", "/jobs/2", "/agenda"];
+const sessionCheckPaths = ["/jobs", "/jobs?status=en_proceso", "/jobs/2", "/agenda", "/jobs/new"];
 for (const path of ["/", "/clients", "/clients/123", "/suppliers", "/suppliers/123", "/panel/inicio", ...sessionCheckPaths]) {
   test("renders direct navigation to " + path + " without exposing server configuration", async () => {
     const response = await fetch(origin + path);
@@ -39,19 +39,27 @@ for (const path of ["/", "/clients", "/clients/123", "/suppliers", "/suppliers/1
     assert.equal(response.headers.get("cache-control"), "private, no-store");
     const html = await response.text();
     assert.match(html, /lang="es-CL"/);
-    if (sessionCheckPaths.includes(path)) assert.match(html, /Cargando…/);
+    if (sessionCheckPaths.includes(path)) {
+      assert.match(html, /Cargando…/);
+      assert.doesNotMatch(html, /Filtros de obras|Cargando obras…|OBR-00[123]/);
+    }
     assert.doesNotMatch(html, /fyag-omega-backend|OMEGA_API_ORIGIN|SESSION_SIGNING_KEY/);
   });
 }
 test("returns an uncached HTML 404 for invalid job URLs", async () => {
-  for (const path of ["/jobs/0", "/jobs/007", "/jobs/2147483648", "/jobs/99999999999999999999", "/jobs/new",
+  for (const path of ["/jobs/0", "/jobs/007", "/jobs/2147483648", "/jobs/99999999999999999999",
     "/jobs/007/edit", "/jobs/1/edit", "/jobs/2/edit", "/jobs/2147483647/edit", "/jobs/2/otra"]) {
     const response = await fetch(origin + path);
     assert.equal(response.status, 404, path);
     assert.match(response.headers.get("content-type"), /text\/html/);
     assert.equal(response.headers.get("cache-control"), "private, no-store");
     const html = await response.text();
-    assert.match(html, /Página no encontrada/);
+    if (/^\/jobs\/\d+$/.test(path)) {
+      assert.match(html, /Cargando…/);
+      assert.doesNotMatch(html, /Cargando la obra|OBR-00[123]/);
+    } else {
+      assert.match(html, /Página no encontrada/);
+    }
     assert.doesNotMatch(html, /fyag-omega-backend|OMEGA_API_ORIGIN|SESSION_SIGNING_KEY/);
   }
 });

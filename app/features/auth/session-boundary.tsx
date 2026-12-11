@@ -1,8 +1,10 @@
 import { Button, Spinner } from "@heroui/react";
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Navigate, Outlet, useLocation } from "react-router";
 import { LoginForm } from "./session-entry";
 import { SessionRuntime } from "./session-runtime";
+
+export const SessionReadContext = createContext<{ runtime: SessionRuntime; suspended: boolean } | null>(null);
 
 function SessionLoading() {
   return <div role="status" className="flex min-h-64 flex-col items-center justify-center gap-4 rounded-2xl border border-separator bg-surface p-6">
@@ -28,7 +30,9 @@ export function SessionBoundary() {
     const { session, suspended } = access;
     return <>
       <div hidden={Boolean(suspended)} key={session.user.id + ":" + session.user.role + ":" + session.expiresAt}>
-        <Outlet context={session} />
+        <SessionReadContext.Provider value={{ runtime, suspended: Boolean(suspended) }}>
+          <Outlet context={session} />
+        </SessionReadContext.Provider>
       </div>
       {suspended === "checking" && <SessionLoading />}
       {suspended === "offline" && <p role="status">Conéctate a internet para continuar.</p>}
