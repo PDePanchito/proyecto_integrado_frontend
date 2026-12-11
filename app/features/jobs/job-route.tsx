@@ -1,18 +1,20 @@
 import { useContext } from "react";
-import { data, useLocation, useOutletContext, useParams, type LoaderFunctionArgs, type ShouldRevalidateFunctionArgs } from "react-router";
+import { Link, data, useLocation, useOutletContext, useParams, type LoaderFunctionArgs, type ShouldRevalidateFunctionArgs } from "react-router";
 import { SessionReadContext } from "../auth/session-boundary";
 import type { SessionView } from "../auth/session";
 import { WorkspaceLayout } from "../navigation/workspace-layout";
 import { jobsTitle } from "./job-access";
+import { JobCreate } from "./job-create";
+import { registerLinkStyle } from "./job-pagination";
 import { JobDetail } from "./job-detail";
 import { JobList } from "./job-list";
 import { parseJobId } from "./job-query";
 
 export function loader({ params: { jobId, action } }: LoaderFunctionArgs) {
   const notFound = { status: 404, headers: { "Cache-Control": "private, no-store" } };
-  if (action !== undefined || jobId === "new") throw new Response(null, notFound);
+  if (action !== undefined) throw new Response(null, notFound);
   // Preserve the uncached document 404 and session shell on direct requests.
-  if (jobId !== undefined && parseJobId(jobId) === undefined) return data(null, notFound);
+  if (jobId !== undefined && jobId !== "new" && parseJobId(jobId) === undefined) return data(null, notFound);
   return null;
 }
 
@@ -32,12 +34,17 @@ export default function JobRoute() {
   const role = session.user.role;
   const readKey = JSON.stringify([session.user.id, role, session.expiresAt, key]);
   const id = parseJobId(jobId);
+  if (jobId === "new") return <WorkspaceLayout session={session} focusKey={readKey} focusHeading={outletVisible}
+    screen={role === "management" ? { label: "Nueva obra", description: "Registra la obra y asigna su equipo inicial." } : undefined}>
+    {role === "management" && <JobCreate key={JSON.stringify([session.user.id, role, session.expiresAt])} />}
+  </WorkspaceLayout>;
   if (jobId !== undefined && id === undefined) throw new Response(null, { status: 404 });
   if (role === "warehouse") return <WorkspaceLayout session={session} focusKey={readKey} focusHeading={outletVisible} screen={undefined} />;
   if (id === undefined) {
     return <WorkspaceLayout session={session} focusKey={readKey} focusHeading={outletVisible} screen={{
       label: jobsTitle(role)!, description: "Consulta las obras correspondientes a tu perfil.",
     }}>
+      {role === "management" && <Link className={registerLinkStyle} to="/jobs/new">Nueva obra</Link>}
       <JobList key={readKey} role={role} />
     </WorkspaceLayout>;
   }
