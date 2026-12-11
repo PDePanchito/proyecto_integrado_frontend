@@ -9,8 +9,8 @@ import type { ServiceSheet, SheetScope } from "./sheet";
 import { useSheetWrite } from "./use-sheet-write";
 
 const api = createSheetsApi();
-export function SheetEditor({ initial, latest, scope, closed, onBack, onReload }: {
-  initial: ServiceSheet; latest: ServiceSheet; scope: SheetScope; closed: boolean; onBack: () => void; onReload: () => void;
+export function SheetEditor({ initial, latest, scope, closed, onBack, onReload, onDenied }: {
+  initial: ServiceSheet; latest: ServiceSheet; scope: SheetScope; closed: boolean; onBack: () => void; onReload: () => void; onDenied: (message: string) => void;
 }) {
   const [current, setCurrent] = useState(initial);
   const [description, setDescription] = useState(initial.currentVersion.description ?? "");
@@ -35,7 +35,10 @@ export function SheetEditor({ initial, latest, scope, closed, onBack, onReload }
     void action.run(signal => api.updateBasics(scope, current, description, hours, signal), result => {
       setCurrent(result); setDescription(result.currentVersion.description ?? ""); setHours(result.currentVersion.hours ?? "");
       setNotice(result.version === current.version ? "No hay cambios para guardar." : "Borrador guardado.");
-    }, error => setFeedback(sheetFeedback(error, true)), () => setFeedback(sheetFeedback(undefined, true)));
+    }, error => {
+      const failure = sheetFeedback(error, true);
+      if (failure.recovery === "terminal") onDenied(failure.message); else setFeedback(failure);
+    }, () => setFeedback(sheetFeedback(undefined, true)));
   }
   return <section aria-label={`Hoja de servicio ${current.id}`} className="grid min-w-0 gap-4">
     <div className="flex flex-wrap items-center gap-3"><h2 ref={heading} tabIndex={-1} className="text-xl font-semibold">Hoja {current.id}</h2>

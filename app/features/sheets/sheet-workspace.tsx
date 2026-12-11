@@ -7,7 +7,7 @@ import { createJobsApi } from "../jobs/job-api";
 import { jobError } from "../jobs/job-errors";
 import { registerLinkStyle } from "../jobs/job-pagination";
 import { useJobRead } from "../jobs/use-job-read";
-import { createSheetsApi, sheetFeedback } from "./sheet-api";
+import { createSheetsApi, SheetFailure, sheetFeedback } from "./sheet-api";
 import { SheetEditor } from "./sheet-editor";
 import { SheetGuard } from "./sheet-guard";
 import { canReadSheets, type ServiceSheet, type SheetScope } from "./sheet";
@@ -18,7 +18,7 @@ const describe = (error: unknown) => sheetFeedback(error);
 const describeJob = (error: unknown) => jobError(error, "read");
 const date = new Intl.DateTimeFormat("es-CL", { dateStyle: "short", timeStyle: "short", timeZone: "America/Santiago" });
 
-function CreateDraft({ scope, closed, onCreated, onPending, onDiscard }: { scope: SheetScope; closed: boolean; onCreated: (id: number) => void; onPending: (value: boolean) => void; onDiscard: () => void }) {
+function CreateDraft({ scope, closed, onCreated, onPending, onDiscard, onDenied, onRefreshJob }: { scope: SheetScope; closed: boolean; onCreated: (id: number) => void; onPending: (value: boolean) => void; onDiscard: () => void; onDenied: (message: string) => void; onRefreshJob: () => void }) {
   const [operation, setOperation] = useState<ReturnType<typeof api.prepareCreate>>();
   const [error, setError] = useState("");
   const action = useSheetWrite();
@@ -29,7 +29,14 @@ function CreateDraft({ scope, closed, onCreated, onPending, onDiscard }: { scope
     if (action.disabled || closed) return;
     const attempt = operation ?? api.prepareCreate(scope); setOperation(attempt); setError("");
     void action.run(attempt.send, sheet => { setOperation(undefined); onCreated(sheet.id); },
-      failure => setError(`${sheetFeedback(failure).message} Reintenta esta misma creación o consulta las hojas antes de crear otra.`),
+      failure => {
+        const feedback = sheetFeedback(failure);
+        if (feedback.recovery === "terminal") onDenied(feedback.message);
+        else {
+          setError(`${feedback.message} Reintenta esta misma creación o consulta las hojas antes de crear otra.`);
+          if (failure instanceof SheetFailure && failure.code === "JOB_CLOSED") onRefreshJob();
+        }
+      },
       () => setError("La creación se interrumpió. Reintenta esta misma creación para evitar duplicados."));
   }
   return <div className="grid gap-3">
@@ -44,7 +51,7 @@ function CreateDraft({ scope, closed, onCreated, onPending, onDiscard }: { scope
     <SheetGuard dirty={Boolean(operation)} />
   </div>;
 }
-function SheetList({ scope, closed, onOpen }: { scope: SheetScope; closed: boolean; onOpen: (id: number) => void }) {
+function SheetList({ scope, closed, onOpen, onDenied, onRefreshJob }: { scope: SheetScope; closed: boolean; onOpen: (id: number) => void; onDenied: (message: string) => void; onRefreshJob: () => void }) {
   const [offset, setOffset] = useState(0);
   const [creating, setCreating] = useState(false);
   const request = useMemo(() => (signal: AbortSignal) => api.list(scope, offset, signal), [scope, offset]);
@@ -56,7 +63,7 @@ function SheetList({ scope, closed, onOpen }: { scope: SheetScope; closed: boole
       <h2 ref={heading} tabIndex={-1} className="text-xl font-semibold">Hojas de esta obra</h2>
       <Button variant="secondary" className="min-h-11" onPress={refresh}>Actualizar hojas</Button>
     </div>
-    {scope.role === "technician" && <CreateDraft scope={scope} closed={closed} onCreated={onOpen} onPending={setCreating} onDiscard={refresh} />}
+    {scope.role === "technician" && <CreateDraft scope={scope} closed={closed} onCreated={onOpen} onPending={setCreating} onDiscard={refresh} onDenied={onDenied} onRefreshJob={onRefreshJob} />}
     {read.state === "loading" ? <CollectionFeedback state="loading" message={read.slow ? "Omega está tardando en responder…" : "Cargando hojas…"} />
       : read.state === "error" ? <CollectionFeedback state="error" message={read.message} onRetry={read.recovery === "retry" ? retry : undefined} />
       : <>
@@ -78,7 +85,7 @@ function SheetList({ scope, closed, onOpen }: { scope: SheetScope; closed: boole
       </>}
   </section>;
 }
-function SheetSelection({ scope, id, closed, onBack }: { scope: SheetScope; id: number; closed: boolean; onBack: () => void }) {
+function SheetSelection({ scope, id, closed, onBack, onDenied, onRefreshJob }: { scope: SheetScope; id: number; closed: boolean; onBack: () => void; onDenied: (message: string) => void; onRefreshJob: () => void }) {
   const [initial, setInitial] = useState<ServiceSheet>(); const [generation, setGeneration] = useState(0);
   const request = useMemo(() => (signal: AbortSignal) => api.get(scope, id, signal), [scope, id]);
   const { read, retry } = useJobRead(request, describe);
@@ -91,7 +98,7 @@ function SheetSelection({ scope, id, closed, onBack }: { scope: SheetScope; id: 
     {read.state === "loading" && <CollectionFeedback state="loading" message={read.slow ? "Omega está tardando en responder…" : "Cargando hoja…"} />}
     <div hidden={read.state !== "ready"}>
       {initial && <SheetEditor key={generation} initial={initial} latest={read.state === "ready" ? read.result : initial}
-        scope={scope} closed={closed} onBack={onBack} onReload={() => { setInitial(undefined); setGeneration(n => n + 1); retry(); }} />}
+        scope={scope} closed={closed} onBack={onBack} onDenied={onDenied} onReload={() => { onRefreshJob(); setInitial(undefined); setGeneration(n => n + 1); retry(); }} />}
     </div>
     {!initial && read.state !== "ready" && <Button className="min-h-11" variant="secondary" onPress={onBack}>Volver al listado</Button>}
   </>;
@@ -99,18 +106,21 @@ function SheetSelection({ scope, id, closed, onBack }: { scope: SheetScope; id: 
 export function SheetWorkspace({ scope }: { scope: SheetScope }) {
   const request = useMemo(() => (signal: AbortSignal) => canReadSheets(scope.role) ? jobs.getJob(scope.jobId, scope.role, signal) : Promise.reject(new Error("Forbidden sheet role")), [scope]);
   const { read, retry } = useJobRead(request, describeJob);
+  const [denied, setDenied] = useState<string>();
   const [closed, setClosed] = useState<boolean>(); const [selected, setSelected] = useState<number>();
   useLayoutEffect(() => {
     if (read.state === "ready") setClosed(read.result.status === "finalizada");
     if (read.state === "error" && read.recovery !== "retry") { setClosed(undefined); setSelected(undefined); }
   }, [read]);
+  function deny(message: string) { setDenied(message); setClosed(undefined); setSelected(undefined); }
   return <div className="mt-5 grid min-w-0 gap-5">
     <Link className={`${registerLinkStyle} w-fit`} to={`/jobs/${scope.jobId}`}>Volver a la obra</Link>
-    {read.state === "loading" && <CollectionFeedback state="loading" message="Cargando la obra…" />}
-    {read.state === "error" && <CollectionFeedback state="error" message={read.message} onRetry={read.recovery === "retry" ? retry : undefined} />}
+    {denied && <CollectionFeedback state="error" message={denied} />}
+    {!denied && read.state === "loading" && <CollectionFeedback state="loading" message="Cargando la obra…" />}
+    {!denied && read.state === "error" && <CollectionFeedback state="error" message={read.message} onRetry={read.recovery === "retry" ? retry : undefined} />}
     <div hidden={read.state !== "ready"}>
-      {closed !== undefined && (selected ? <SheetSelection key={selected} scope={scope} id={selected} closed={closed} onBack={() => setSelected(undefined)} />
-        : <SheetList scope={scope} closed={closed} onOpen={setSelected} />)}
+      {!denied && closed !== undefined && (selected ? <SheetSelection key={selected} scope={scope} id={selected} closed={closed} onBack={() => setSelected(undefined)} onDenied={deny} onRefreshJob={retry} />
+        : <SheetList scope={scope} closed={closed} onOpen={setSelected} onDenied={deny} onRefreshJob={retry} />)}
     </div>
   </div>;
 }

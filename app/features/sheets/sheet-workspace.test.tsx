@@ -139,7 +139,7 @@ it("expires the real session and removes the draft on a current 401", async () =
 });
 it("keeps finalized jobs read-only", async () => {
   open({ closed: true }); expect(await screen.findByRole("button", { name: "Crear borrador" })).toBeDisabled();
-  await userEvent.click(screen.getByRole("button", { name: "Abrir hoja 71" })); await screen.findByText("Descripción del trabajo"); expect(screen.queryByRole("form")).not.toBeInTheDocument();
+  await userEvent.click(await screen.findByRole("button", { name: "Abrir hoja 71" })); await screen.findByText("Descripción del trabajo"); expect(screen.queryByRole("form")).not.toBeInTheDocument();
 });
 it("retries a failed list and a failed sheet read", async () => {
   const { list, read } = open(); list.mockRejectedValueOnce(new TypeError("offline"));
@@ -211,4 +211,42 @@ it("keeps a revalidated closed job read-only without resubmitting the local draf
   });
   await online(); await screen.findByText("La obra está finalizada. Puedes consultar la hoja, pero no guardar cambios.");
   expect(screen.queryByRole("form")).not.toBeInTheDocument(); expect(context.write).not.toHaveBeenCalled();
+});
+it.each([["FORBIDDEN", 403], ["NOT_FOUND", 404]] as const)("discards all protected workspace state after a terminal PATCH %s", async (code, status) => {
+  const { write } = open(); await edit(); fill("Descripción del trabajo", "Borrador privado revocado"); write.mockResolvedValueOnce(error(code, status)); await save();
+  await waitFor(() => expect(screen.queryByDisplayValue("Borrador privado revocado")).not.toBeInTheDocument());
+  expect(screen.queryByRole("form")).not.toBeInTheDocument(); expect(screen.queryByRole("button", { name: "Crear borrador" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Hoja 71" })).not.toBeInTheDocument();
+});
+it("refreshes job status before enabling any write after JOB_CLOSED", async () => {
+  const context = open(); await edit(); fill("Horas trabajadas", "2"); context.write.mockResolvedValueOnce(error("JOB_CLOSED")); await save();
+  await screen.findByRole("button", { name: "Recargar y revisar" }); const original = context.fetcher.getMockImplementation()!;
+  context.fetcher.mockImplementation(async (input, init) => {
+    const result = await original(input, init);
+    if (new URL(String(input)).pathname === `/api/jobs/${jobId}`) return Response.json({ ...await result.json(), status: "finalizada" });
+    return result;
+  });
+  await userEvent.click(screen.getByRole("button", { name: "Recargar y revisar" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Descartar cambios y recargar" }));
+  await screen.findByText("La obra está finalizada. Puedes consultar la hoja, pero no guardar cambios."); expect(screen.queryByRole("form")).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Volver a las hojas" }));
+  expect(await screen.findByRole("button", { name: "Crear borrador" })).toBeDisabled(); expect(context.write).toHaveBeenCalledOnce();
+});
+it("discards the protected list after creation is denied", async () => {
+  const { create } = open(); await screen.findByRole("button", { name: "Abrir hoja 71" }); create.mockResolvedValueOnce(error("FORBIDDEN", 403));
+  await userEvent.click(screen.getByRole("button", { name: "Crear borrador" }));
+  await waitFor(() => expect(screen.queryByRole("heading", { name: "Hoja 71" })).not.toBeInTheDocument());
+  expect(screen.queryByRole("button", { name: "Reintentar misma creación" })).not.toBeInTheDocument();
+});
+it("refreshes and disables creation when a job closes before POST", async () => {
+  const context = open(); await screen.findByRole("button", { name: "Crear borrador" }); context.create.mockResolvedValueOnce(error("JOB_CLOSED"));
+  const original = context.fetcher.getMockImplementation()!;
+  context.fetcher.mockImplementation(async (input, init) => {
+    const result = await original(input, init);
+    if (new URL(String(input)).pathname === `/api/jobs/${jobId}`) return Response.json({ ...await result.json(), status: "finalizada" });
+    return result;
+  });
+  await userEvent.click(screen.getByRole("button", { name: "Crear borrador" }));
+  await screen.findByText("La obra está finalizada. No admite nuevos borradores.");
+  expect(screen.getByRole("button", { name: "Reintentar misma creación" })).toBeDisabled(); expect(context.create).toHaveBeenCalledOnce();
 });
