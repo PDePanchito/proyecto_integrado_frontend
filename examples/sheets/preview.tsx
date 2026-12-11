@@ -9,31 +9,43 @@ import { createJobsMockFetch, createJobsMockHandler } from "../../app/features/j
 import { createJobMockStore } from "../../app/features/jobs/testing/job-store";
 import { accountIds, createV1Seed, jobIds } from "../../app/features/jobs/testing/job.fixtures";
 import { sheetOptionsFixture } from "../../app/features/sheets/testing/sheet-options-fixture";
-import { sheetFixture, summaryFixture } from "../../app/features/sheets/testing/sheet-fixtures";
+import { sheetFixture, readySheetFixture, approvedSheetFixture, summaryFixture } from "../../app/features/sheets/testing/sheet-fixtures";
 import { ThemeSwitch } from "../../components/theme-switch";
 import "../jobs/styles.css";
 
 const jobId = jobIds["OBR-001"], userId = accountIds["tecnico.demo"];
-let sheet = sheetFixture(); sheet.jobId = jobId; sheet.author.id = userId;
+let sheet = readySheetFixture(); sheet.jobId = jobId; sheet.author.id = userId;
 const jobs = createJobsMockFetch(createJobsMockHandler({ store: createJobMockStore(createV1Seed()), allowedOrigin: window.location.origin,
   resolveActor: () => ({ role: "technician", accountId: userId }) }));
 const session = { user: { id: userId, role: "technician", displayName: "Técnica demo" },
   idleExpiresAt: new Date(Date.now() + 1800000).toISOString(), expiresAt: new Date(Date.now() + 28800000).toISOString() };
 const creations = new Map<string, typeof sheet>();
-let failSignature = false;
-const stored: StoredFile[] = [801, 802, 803].map((id, index) => ({ id, jobId, sheetId: null, uploadedBy: userId,
+let failSignature = false, submitFailure: "lost" | "rate" | undefined;
+const submissions = new Map<string, typeof sheet>();
+const stored: StoredFile[] = [801, 802, 803].map((id, index) => ({ id, jobId, sheetId: 501, uploadedBy: userId,
   kind: "photo", slot: (["before", "during", "after"] as const)[index], contentType: "image/jpeg", byteSize: 1024,
   checksumSha256: "a".repeat(64), createdAt: "2026-12-11T12:01:00Z", immutableAt: null }));
+stored.push({ ...stored[0], id: 804, kind: "signature", slot: "signature", contentType: "image/png" });
 const uploads = new Map<string, StoredFile>();
 
 window.fetch = async (input, init) => {
   const url = new URL(String(input));
+  if (url.pathname === "/api/service-sheets/71/submit") {
+    const key = new Headers(init?.headers).get("Idempotency-Key")!;
+    if (!submissions.has(key)) {
+      if (submitFailure === "rate") { submitFailure = undefined; return Response.json({ code: "LABOR_RATE_NOT_CONFIGURED" }, { status: 409 }); }
+      if (JSON.parse(String(init?.body)).expectedVersion !== sheet.version) return Response.json({ code: "VERSION_CONFLICT" }, { status: 409 });
+      sheet = approvedSheetFixture(sheet); submissions.set(key, sheet);
+      if (submitFailure === "lost") { submitFailure = undefined; throw new TypeError("Synthetic lost receipt"); }
+    }
+    return Response.json(submissions.get(key), { headers: { "X-Omega-Preview": "OMEGA_D6_SUBMIT_PREVIEW_ONLY_V1" } });
+  }
   if (url.pathname === "/api/files") {
     if (init?.method === "POST") {
       if (failSignature) { failSignature = false; return Response.json({ code: "STORAGE_UNAVAILABLE" }, { status: 503 }); }
       const data = init.body as FormData, key = String(data.get("uploadId"));
       if (!uploads.has(key)) {
-        const file: StoredFile = { ...stored[0], id: 900 + uploads.size, kind: "signature", slot: "signature", contentType: "image/png" };
+        const file: StoredFile = { ...stored[0], id: 900 + uploads.size, sheetId: null, kind: "signature", slot: "signature", contentType: "image/png" };
         uploads.set(key, file); stored.push(file);
       }
       const file = uploads.get(key)!;
@@ -75,5 +87,7 @@ const router = createMemoryRouter([{ path: "/", Component: SessionBoundary, Hydr
 createRoot(document.getElementById("root")!).render(<I18nProvider locale="es-CL"><main id="contenido" className="mx-auto max-w-7xl px-4 py-6 sm:px-8">
   <header className="mb-5 flex flex-wrap items-center justify-between gap-3"><p>Demostración local · datos ficticios · cambios en memoria</p><ThemeSwitch /></header>
   <Button className="mb-4 min-h-11" variant="secondary" onPress={() => { failSignature = true; }}>Simular error en próxima firma</Button>
+  <Button className="mb-4 min-h-11" variant="secondary" onPress={() => { submitFailure = "lost"; }}>Simular respuesta perdida al enviar</Button>
+  <Button className="mb-4 min-h-11" variant="secondary" onPress={() => { submitFailure = "rate"; }}>Simular tarifa faltante</Button>
   <RouterProvider router={router} />
 </main></I18nProvider>);

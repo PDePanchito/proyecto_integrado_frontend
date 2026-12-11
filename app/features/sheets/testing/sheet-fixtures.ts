@@ -12,3 +12,16 @@ export function summaryFixture(value = sheetFixture()): SheetSummary {
     currentVersionId: value.currentVersionId, status: value.currentVersion.status,
     createdAt: value.createdAt, updatedAt: value.updatedAt };
 }
+
+export function readySheetFixture(): ServiceSheet {
+  const value = sheetFixture();
+  Object.assign(value.currentVersion, { serviceTypeId: "demo-service", checklistVersion: 1,
+    answers: [{ itemId: "safety", checked: true }], description: "Servicio ficticio comprobado", hours: "0.000",
+    photoFileIds: [801, 802, 803], signatureFileId: 804 });
+  return value;
+}
+export function approvedSheetFixture(original = readySheetFixture()): ServiceSheet {
+  const at = "2026-12-11T12:10:00.654321Z";
+  return { ...original, version: original.version + 1, updatedAt: at, currentVersion: { ...original.currentVersion,
+    status: "approved", submittedAt: at, approvedAt: at, approvalOrigin: "automatic", updatedAt: at } };
+}

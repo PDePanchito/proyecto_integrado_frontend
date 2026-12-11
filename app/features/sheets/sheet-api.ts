@@ -6,6 +6,8 @@ import { decodeSheetOptions, type SheetCatalog } from "./sheet-options";
 import { evidencePatch, type SheetEvidence } from "./sheet-evidence";
 import { SheetInputError, workPatch, type SheetWork } from "./sheet-work";
 
+import { decodeApproval, submissionValidation } from "./sheet-submission";
+
 export class SheetFailure extends AppError {
   constructor(code: string, message: string, readonly recovery: "retry" | "reload" | "terminal" | "input", status?: number) {
     super(code, "gestionar la hoja de servicio", message, status);
@@ -20,12 +22,15 @@ const failures: Record<string, [number, string, SheetFailure["recovery"]]> = {
   FILE_IMMUTABLE: [409, "Una evidencia está protegida. Recarga la hoja y consulta sus archivos.", "reload"],
   SHEET_IMMUTABLE: [409, "La hoja aprobada está protegida y no se puede editar.", "reload"],
   IDEMPOTENCY_KEY_REUSED: [409, "La operación ya se utilizó. Consulta las hojas antes de continuar.", "reload"],
+  LABOR_RATE_NOT_CONFIGURED: [409, "Falta una tarifa aplicable. Solicita a Gerencia que la configure antes de volver a enviar.", "input"],
+  STORAGE_NOT_CONFIGURED: [503, "No se pudo verificar la evidencia almacenada. Reintenta el mismo envío más tarde.", "retry"],
+  STORAGE_UNAVAILABLE: [503, "No se pudo verificar la evidencia almacenada. Reintenta el mismo envío más tarde.", "retry"],
   PAYLOAD_TOO_LARGE: [413, "El borrador supera el tamaño que admite el servidor.", "input"],
 };
 function translate(body: unknown, status: number) {
   const code = typeof body === "object" && body !== null && "code" in body ? body.code : undefined;
   const known = typeof code === "string" && Object.hasOwn(failures, code) ? failures[code] : undefined;
-  return known?.[0] === status ? new SheetFailure(code as string, known[1], known[2], status) : undefined;
+  return known?.[0] === status ? new SheetFailure(code as string, code === "VALIDATION_FAILED" ? submissionValidation(body) ?? known[1] : known[1], known[2], status) : undefined;
 }
 export function sheetFeedback(error: unknown, write = false) {
   if (error instanceof SheetInputError) return { message: error.message, recovery: "input" as const };
@@ -46,7 +51,7 @@ export function sheetBasics(description: string, hours: string) {
 }
 export function createSheetsApi(options: { fetcher?: typeof fetch; timeoutMs?: number } = {}) {
   async function send<T>(path: string, scope: SheetScope, signal: AbortSignal, decode: (body: unknown) => T,
-    method = "GET", payload?: object, key?: string, validateResponse?: (value: T, response: Response) => void) {
+    method = "GET", payload?: object, key?: string, validateResponse?: (value: T, response: Response) => void, expectedStatus = method === "POST" ? 201 : 200) {
     signal.throwIfAborted();
     if (!sheetId.safeParse(scope.jobId).success || !sheetId.safeParse(scope.userId).success || !canReadSheets(scope.role)) invalid("No tienes acceso a las hojas de esta obra.");
     if (method !== "GET" && scope.role !== "technician") invalid("Solo el técnico autor puede guardar una hoja.");
@@ -57,7 +62,7 @@ export function createSheetsApi(options: { fetcher?: typeof fetch; timeoutMs?: n
       const result = await request(path, { method, signal, credentials: "same-origin", cache: "no-store", body,
         ...(body && { headers: { "Content-Type": "application/json", "X-Omega-Request": "1", ...(key && { "Idempotency-Key": key }) } }),
         action: "gestionar la hoja de servicio", decode: (value, status) => {
-          if (status !== (method === "POST" ? 201 : 200)) throw new Error("Invalid sheet response status");
+          if (status !== expectedStatus) throw new Error("Invalid sheet response status");
           return decode(value);
         } }, { preserveClientErrors: true, validateResponse });
       signal.throwIfAborted(); return result;
@@ -111,6 +116,14 @@ export function createSheetsApi(options: { fetcher?: typeof fetch; timeoutMs?: n
     get: (scope: SheetScope, id: number, signal: AbortSignal) => {
       if (!sheetId.safeParse(id).success) return Promise.reject(new SheetFailure("INVALID_ID", "La hoja no está disponible.", "terminal"));
       return send(`service-sheets/${id}`, scope, signal, body => decodeSheet(body, scope, id));
+    },
+    prepareSubmit: (scope: SheetScope, current: ServiceSheet) => {
+      const captured = { ...scope }, snapshot = decodeSheet(current, captured, current.id);
+      if (captured.role !== "technician" || snapshot.currentVersion.status !== "draft") invalid("Solo el técnico autor puede enviar un borrador.");
+      const key = crypto.randomUUID();
+      return Object.freeze({ send: (signal: AbortSignal) => send(`service-sheets/${snapshot.id}/submit`, captured, signal,
+        body => decodeApproval(body, captured, snapshot), "POST", { expectedVersion: snapshot.version }, key,
+        (_value, response) => { if (response.headers.has("Location")) throw new Error("Unexpected submission location"); }, 200) });
     },
     prepareCreate: (scope: SheetScope) => {
       const captured = { ...scope }; const key = crypto.randomUUID();

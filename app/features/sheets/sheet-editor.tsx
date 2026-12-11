@@ -4,6 +4,7 @@ import { CollectionFeedback } from "../../components/collection-feedback";
 import { ConfirmAction } from "../../components/confirm-action";
 import { LabeledField } from "../../components/labeled-field";
 import { createSheetsApi, sheetBasics, sheetFeedback } from "./sheet-api";
+import { SheetSubmit } from "./sheet-submit";
 import { SheetEvidenceEditor } from "./sheet-evidence-editor";
 import { SheetGuard } from "./sheet-guard";
 import type { ServiceSheet, SheetScope } from "./sheet";
@@ -35,13 +36,14 @@ export function SheetEditor({ initial, latest, scope, closed, onBack, onReload, 
     }
   }, [optionsRead, options, onFailure]);
   const [showEvidence, setShowEvidence] = useState(false);
+  const [showSubmit, setShowSubmit] = useState(false);
   const [current, setCurrent] = useState(initial);
   const [description, setDescription] = useState(initial.currentVersion.description ?? "");
   const [hours, setHours] = useState(initial.currentVersion.hours ?? "");
   const [feedback, setFeedback] = useState<ReturnType<typeof sheetFeedback>>();
   const [notice, setNotice] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
-  useLayoutEffect(() => { heading.current?.focus(); }, [showEvidence]);
+  useLayoutEffect(() => { heading.current?.focus(); }, [showEvidence, showSubmit]);
   const action = useSheetWrite(); const status = useRef<HTMLDivElement>(null);
   const workDirty = JSON.stringify(work) !== JSON.stringify(sheetWork(current.currentVersion));
   const dirty = workDirty || description !== (current.currentVersion.description ?? "") || hours !== (current.currentVersion.hours ?? "");
@@ -66,6 +68,8 @@ export function SheetEditor({ initial, latest, scope, closed, onBack, onReload, 
   }
   if (showEvidence) return <SheetEvidenceEditor current={current} scope={scope} editable={editable}
     disabled={locked} stale={mustReload} onSaved={setCurrent} onDenied={onDenied} onReload={onReload} onBack={() => setShowEvidence(false)} />;
+  if (showSubmit) return <SheetSubmit current={current} scope={scope} catalog={options} closed={closed} disabled={locked} stale={mustReload}
+    onApproved={setCurrent} onDenied={onDenied} onReload={onReload} onBack={() => setShowSubmit(false)} />;
   const fields = <>
     {optionsRead.state === "loading" && <CollectionFeedback state="loading" message="Cargando opciones de la hoja…" />}
     {optionsRead.state === "error" && <CollectionFeedback state="error" message={optionsRead.message} onRetry={optionsRead.recovery !== "terminal" ? retryOptions : undefined} />}
@@ -92,6 +96,8 @@ export function SheetEditor({ initial, latest, scope, closed, onBack, onReload, 
     </dl>}
     {!editable && fields}
     <Button variant="secondary" className="min-h-11 w-fit" isDisabled={locked || dirty} onPress={() => setShowEvidence(true)}>Fotos y firma</Button>
+    {editable && <Button className="min-h-11 w-fit" isDisabled={locked || dirty} onPress={() => setShowSubmit(true)}>Revisar y enviar</Button>}
+    {current.currentVersion.approvedAt && <p>Origen automático · <time dateTime={current.currentVersion.approvedAt}>{new Intl.DateTimeFormat("es-CL", { dateStyle: "long", timeStyle: "short", timeZone: "America/Santiago" }).format(new Date(current.currentVersion.approvedAt))}</time></p>}
     {dirty && <p className="text-sm text-muted">Guarda los cambios del borrador antes de abrir fotos y firma.</p>}
     <div ref={status} tabIndex={-1} className="grid gap-3">
       {(feedback || stale) && <CollectionFeedback state="error" message={stale ? "La hoja cambió desde que la abriste. Recarga y revisa antes de guardar." : feedback!.message} />}
@@ -100,7 +106,7 @@ export function SheetEditor({ initial, latest, scope, closed, onBack, onReload, 
         description="Se descartarán los cambios locales y se leerá la hoja guardada. Revísala antes de volver a guardar."
         confirmLabel="Descartar cambios y recargar" onConfirm={onReload} />}
     </div>
-    <p className="text-sm text-muted">Este formulario guarda descripción, horas, checklist y materiales. Guardar un borrador no envía ni aprueba la hoja.</p>
+    <p className="text-sm text-muted">{current.currentVersion.status === "approved" ? "Esta versión está protegida. Puedes consultar sus datos y evidencias." : "Este formulario guarda descripción, horas, checklist y materiales. Guardar un borrador no envía ni aprueba la hoja."}</p>
     {guarded ? !action.suspended && <ConfirmAction trigger="Volver a las hojas" title="¿Dejar este borrador?"
       description="Perderás los cambios locales. Si el guardado fue incierto, consulta esta hoja al volver antes de modificarla."
       confirmLabel="Volver sin conservar cambios" onConfirm={onBack} />

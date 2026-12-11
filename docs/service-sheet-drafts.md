@@ -117,8 +117,7 @@ Session suspension hides evidence and portals until job and sheet reads revalida
 selected photos and completed strokes remain in memory. Authorization loss clears
 protected work. Confirmed departure aborts uploads immediately, even while the
 next route loads, and late responses cannot expire the current session. Read-only
-roles and closed jobs have no mutation controls. No submission, automatic approval,
-correction/history UI or real-storage acceptance is claimed by this slice.
+roles and closed jobs have no mutation controls. Submission is described below; correction/history UI and real-storage acceptance remain pending.
 
 Local QA uses the real route/session boundary with synthetic in-memory API data.
 The preview supports an intentionally failed signature upload and carries a marker
@@ -126,3 +125,43 @@ that the production bundle check rejects. Browser checks cover selection, real
 canvas PNG capture, explicit upload retry and save, light 390px and dark 320px
 layouts, plus desktop interaction. Physical devices, screen readers and the real
 API/R2 remain pending integrated acceptance.
+
+
+## Submission and automatic approval
+
+“Revisar y enviar” opens only for a saved technician draft on an open job. The
+HeroUI summary shows stored work/checklist, hours, materials and evidence links.
+It lists every known missing requirement: enabled type/checklist, required answers,
+description, non-null hours, three photos and a signature. Zero hours and empty
+materials remain valid under the current contract. The backend rechecks active
+materials, ownership, scope, storage and the applicable labor rate.
+
+Confirmation prepares one operation with a captured sheet revision and UUID.
+POST `/service-sheets/:id/submit` sends exactly `{expectedVersion}` and accepts
+only HTTP 200 with an unchanged signed payload, the same concrete version and
+history IDs, a single logical revision increment, automatic origin and synchronized
+submission/approval timestamps. Original microsecond timestamps are retained.
+The screen announces approval only after this validated response. Approved work
+and evidence become read-only; no job closure or inventory mutation is requested.
+
+Unknown failures, invalid receipts, timeouts and session interruptions retain the
+same body/key for an explicit retry. A confirmed readback discards the local
+attempt only after warning that the operation may already have completed. Known
+validation errors preserve the draft and identify safe field groups; no server
+values/diagnostics are displayed. A missing rate directs the user to Gerencia.
+Revision/state conflicts require readback. An existing attempt can replay its
+receipt after job closure; it never starts a new submission on a closed job.
+
+Confirmation portals hide throughout session/job/sheet revalidation. Confirmed
+route departure cancels immediately, including when the destination is still
+loading. Late 401 replies cannot terminate the new session. Real authorization
+loss clears the protected workflow. This is in-memory retry support, not an offline
+queue or persistence across browser reloads.
+
+QA: contract and real-route tests plus a synthetic browser run cover missing
+requirements, lost responses, explicit receipt replay, rate rejection, confirmation,
+read-only approval and both themes. CSS widths 320/360/390/768/1280/1440 show no
+horizontal overflow. Screenshots use synthetic API data; real API/R2 acceptance,
+physical devices, screen-reader software and 200% zoom remain pending. The real
+service catalog must be enabled and Gerencia must configure an applicable rate
+before integrated approval acceptance. History/correction UI follows separately.

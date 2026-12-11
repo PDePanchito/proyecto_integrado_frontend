@@ -113,7 +113,7 @@ describe("production jobs bundle checker", async () => {
 
   describe.each([client, "client/assets/lazy/chunk.js", entry, "server/chunks/index.js.map", "client/.vite/manifest.json"])("%s", path => {
     it.each([
-      "OMEGA_D3_MOCK_ONLY_V1", "OMEGA_D6_EVIDENCE_PREVIEW_ONLY_V1", "OBR-001", "OBR-002", "OBR-003", "tecnico2.demo",
+      "OMEGA_D3_MOCK_ONLY_V1", "OMEGA_D6_EVIDENCE_PREVIEW_ONLY_V1", "OMEGA_D6_SUBMIT_PREVIEW_ONLY_V1", "OBR-001", "OBR-002", "OBR-003", "tecnico2.demo",
       "job-mock", "job-store", "job.fixtures", "features/jobs/testing",
     ])("rejects content containing %s", async marker => {
       put(path, JSON.stringify({ marker }));
