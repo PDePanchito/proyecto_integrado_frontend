@@ -120,7 +120,7 @@ const invalidIds = [
 
 it.each([
   ...invalidIds.map(id => `/jobs/${id}/edit`), "/jobs/new/edit",
-  "/jobs/1/edit", "/jobs/2/edit", "/jobs/2147483647/edit", "/jobs/2/otra",
+  ...invalidIds.map(id => `/jobs/${id}/team`), "/jobs/new/team", "/jobs/2/otra",
 ])(
   "returns a root 404 for %s", async path => {
     const { router } = open(path, sessionFor("management"));
