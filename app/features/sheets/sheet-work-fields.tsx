@@ -23,9 +23,9 @@ export function SheetWorkFields({ value, onChange, options, scope, editable, loc
   const [names, setNames] = useState<Record<number, MaterialOption>>({});
   const [text, setText] = useState("");
   const [query, setQuery] = useState<{ q: string; offset: number }>();
-  const request = useCallback((signal: AbortSignal) => api.options(scope, query!.q, query!.offset, signal), [scope, query]);
+  const request = useCallback(async (signal: AbortSignal) => ({ query, value: await api.options(scope, query!.q, query!.offset, signal) }), [scope, query]);
   const { read, retry } = useJobRead(query && editable ? request : undefined, sheetFeedback);
-  const result = query ? read.state === "ready" ? read.result : undefined : options;
+  const result = query ? read.state === "ready" && read.result.query === query ? read.result.value : undefined : options;
   const catalogChanged = Boolean(result && options && catalogFingerprint(result) !== catalogFingerprint(options));
   useLayoutEffect(() => {
     if (query && read.state === "error" && read.recovery === "terminal") onFailure(read);
@@ -86,10 +86,10 @@ export function SheetWorkFields({ value, onChange, options, scope, editable, loc
       </li>)}</ul>
       {editable && <>
         <div className="flex flex-wrap items-end gap-3"><div className="min-w-0 basis-full sm:flex-1 sm:basis-auto"><LabeledField label="Buscar materiales" value={text} onChange={setText}
-          isDisabled={disabled} maxLength={100} hint="Busca por nombre o código. Vacío muestra todos los materiales activos." /></div>
+          isDisabled={disabled} maxLength={100} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); if (!disabled && !event.nativeEvent.isComposing) setQuery({ q: text.trim(), offset: 0 }); } }} hint="Busca por nombre o código. Vacío muestra todos los materiales activos." /></div>
           <Button type="button" variant="secondary" className="min-h-11" isDisabled={disabled} onPress={() => setQuery({ q: text.trim(), offset: 0 })}>Buscar</Button>
           <Button type="button" variant="tertiary" className="min-h-11" isDisabled={disabled} onPress={() => { setText(""); setQuery(undefined); }}>Limpiar búsqueda</Button></div>
-        {query && read.state === "loading" && <CollectionFeedback state="loading" message="Buscando materiales…" />}
+        {query && (read.state === "loading" || (read.state === "ready" && !result)) && <CollectionFeedback state="loading" message="Buscando materiales…" />}
         {query && read.state === "error" && <CollectionFeedback state="error" message={read.message} onRetry={read.recovery !== "terminal" ? retry : undefined} />}
         {result && !catalogChanged && <>
           <p role="status">{result.materials.total} materiales encontrados · {result.materials.items.length} en esta página</p>
