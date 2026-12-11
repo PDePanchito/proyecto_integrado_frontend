@@ -36,8 +36,10 @@ function translate(body: unknown, status: number) {
 }
 export function sheetFeedback(error: unknown, write = false) {
   if (error instanceof SheetInputError) return { message: error.message, recovery: "input" as const };
-  if (error instanceof SheetFailure) return { message: error.message, recovery: error.recovery };
   if (error instanceof AppError && error.status === 401) return { message: "Tu sesión terminó. Inicia sesión de nuevo.", recovery: "terminal" as const };
+  if (error instanceof AppError && (error.status === 403 || error.status === 404))
+    return { message: error.status === 403 ? failures.FORBIDDEN[1] : failures.NOT_FOUND[1], recovery: "terminal" as const };
+  if (error instanceof SheetFailure) return { message: error.message, recovery: error.recovery };
   return { message: write ? "No pudimos confirmar el guardado. Recarga la hoja y revisa sus datos antes de guardar otra vez."
     : "No pudimos cargar las hojas. Revisa tu conexión y vuelve a intentarlo.", recovery: write ? "reload" as const : "retry" as const };
 }

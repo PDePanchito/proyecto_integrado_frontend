@@ -127,3 +127,18 @@ it("hides the selector and correction portals until delayed sheet revalidation f
   expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(); expect(screen.queryByRole("button", { name: /Versión a consultar/ })).not.toBeInTheDocument();
   await act(async () => pending.resolve(Response.json(context.value))); expect(await screen.findByRole("button", { name: "Crear corrección" })).toBeEnabled(); expect(context.correct).not.toHaveBeenCalled();
 });
+
+it.each([401, 403, 404].flatMap(status => ["", "{broken", '{"code":"UNRECOGNIZED"}'].map(body => ({ status, body }))))("clears all protected history after noncanonical denial $status / $body", async ({ status, body }) => {
+  const context = start(); context.correct.mockResolvedValueOnce(new Response(body, { status }));
+  await open(); await confirm();
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Historial y correcciones" })).not.toBeInTheDocument());
+  expect(screen.queryByRole("button", { name: "Reintentar misma corrección" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("article")).not.toBeInTheDocument(); expect(context.correct).toHaveBeenCalledOnce();
+});
+it.each([401, 403, 404].flatMap(status => ["", "{broken", '{"code":"UNRECOGNIZED"}'].map(body => ({ status, body }))))("clears historical selection after noncanonical read denial $status / $body", async ({ status, body }) => {
+  const context = start(); context.value = correctedSheetFixture(context.value);
+  context.history.mockResolvedValueOnce(new Response(body, { status }));
+  await open(); await choose("Versión 1 · Histórica");
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Historial y correcciones" })).not.toBeInTheDocument());
+  expect(screen.queryByRole("article")).not.toBeInTheDocument(); expect(context.history).toHaveBeenCalledOnce();
+});
