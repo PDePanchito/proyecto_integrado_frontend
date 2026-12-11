@@ -1,15 +1,17 @@
 import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { createMemoryRouter, Outlet, RouterProvider } from "react-router";
+import { createMemoryRouter, type LoaderFunction, Outlet, RouterProvider } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
+import { shouldRevalidate as shouldRevalidateRoot } from "../../root";
 import { SessionBoundary } from "../auth/session-boundary";
 import SupplierRoute from "./supplier-route";
 import { supplierFixture as supplier, supplierWithoutBankFixture as readOnly } from "./supplier.fixtures";
 
 const session = (role: string) => ({ user: { id: 1, role, displayName: "Persona ficticia" },
   idleExpiresAt: new Date(Date.now() + 1800000).toISOString(), expiresAt: new Date(Date.now() + 28800000).toISOString() });
-function open(path: string, role = "finance", withBoundary = false) {
+function open(path: string, role = "finance", withBoundary = false, rootLoader?: LoaderFunction) {
   const router = createMemoryRouter([{ path: "/", element: withBoundary ? <SessionBoundary /> : <Outlet context={session(role)} />,
+    loader: rootLoader, shouldRevalidate: rootLoader && shouldRevalidateRoot, HydrateFallback: () => null,
     children: [{ path: "suppliers/:supplierId?/:action?", Component: SupplierRoute }] }], { initialEntries: [path] });
   render(<RouterProvider router={router} />); return router;
 }
@@ -302,4 +304,37 @@ it("rereads the ficha after an offline session suspension", async () => {
   await act(async () => { window.dispatchEvent(new Event("online")); });
   expect(await screen.findByText(supplier.contact.name)).toBeVisible();
   expect(supplierCalls(fetcher)).toHaveLength(2);
+});
+const sidebarLink = (name: string) => within(screen.getByRole("navigation", { name: /^Navegación de / })).getByRole("link", { name });
+it.each(["finance", "management", "warehouse"])("keeps the current read when %s reselects Proveedores in the menu", async role => {
+  const rootLoader = vi.fn<LoaderFunction>().mockResolvedValue(null);
+  const fetcher = vi.fn().mockImplementation(() => Promise.resolve(listOf([readOnly])));
+  vi.stubGlobal("fetch", fetcher); const router = open("/suppliers", role, false, rootLoader);
+  await screen.findByRole("link", { name: supplier.legalName });
+  const location = router.state.location;
+  await userEvent.click(sidebarLink("Proveedores"));
+  expect(router.state.location).toBe(location); expect(router.state.navigation.state).toBe("idle");
+  expect(rootLoader).toHaveBeenCalledOnce(); expect(fetcher).toHaveBeenCalledOnce();
+});
+it("returns to page one from the menu without rerunning the root loader", async () => {
+  const rootLoader = vi.fn<LoaderFunction>().mockResolvedValue(null);
+  const fetcher = serve((_, path) => path.includes("offset=20") ? listOf([otherSupplier], 25, 20) : listOf([supplier], 25));
+  const router = open("/suppliers?page=2", "finance", false, rootLoader);
+  await screen.findByRole("link", { name: otherSupplier.legalName });
+  await userEvent.click(sidebarLink("Proveedores"));
+  expect(await screen.findByRole("link", { name: supplier.legalName })).toBeVisible();
+  expect(router.state.location.search).toBe(""); expect(rootLoader).toHaveBeenCalledOnce();
+  expect(supplierCalls(fetcher).map(([url]) => new URL(url).search)).toEqual(["?limit=20&offset=20", "?limit=20&offset=0"]);
+});
+it("commits the next page and starts its read while a root revalidation is pending", async () => {
+  const rootLoader = vi.fn<LoaderFunction>().mockResolvedValueOnce(null).mockReturnValue(new Promise(() => {}));
+  const fetcher = serve((_, path) => path.includes("offset=20") ? listOf([otherSupplier], 25, 20) : listOf([supplier], 25));
+  const router = open("/suppliers", "finance", false, rootLoader);
+  await screen.findByRole("link", { name: supplier.legalName });
+  act(() => { void router.revalidate(); });
+  expect(router.state.revalidation).toBe("loading");
+  await userEvent.click(screen.getByRole("button", { name: "Siguiente" }));
+  expect(router.state.location.search).toBe("?page=2");
+  expect(await screen.findByRole("link", { name: otherSupplier.legalName })).toBeVisible();
+  expect(rootLoader).toHaveBeenCalledTimes(2); expect(supplierCalls(fetcher)).toHaveLength(2);
 });

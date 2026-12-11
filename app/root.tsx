@@ -37,7 +37,7 @@ export function shouldRevalidate({ currentUrl, nextUrl, formMethod, defaultShoul
     (currentUrl.search !== nextUrl.search || currentUrl.hash !== nextUrl.hash) && formMethod === undefined) return false;
   // Register queries belong to the client-side read and its deadline, including on history traversal.
   if (currentUrl.pathname.replace(/\/$/, "") === nextUrl.pathname.replace(/\/$/, "") &&
-    /^\/(jobs|items)\/?$/.test(currentUrl.pathname) &&
+    /^\/(jobs|items|suppliers)\/?$/.test(currentUrl.pathname) &&
     currentUrl.search !== nextUrl.search && formMethod === undefined) return false;
   return defaultShouldRevalidate;
 }
