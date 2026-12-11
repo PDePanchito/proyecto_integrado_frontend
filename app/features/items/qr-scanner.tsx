@@ -24,6 +24,16 @@ function cameraErrorMessage(error: unknown): string {
   return "No pudimos acceder a la cámara. Puedes escribir el código del artículo manualmente abajo.";
 }
 
+function createQrDetector(): BarcodeDetectorLike | undefined {
+  const globalDetector = (globalThis as unknown as { BarcodeDetector?: BarcodeDetectorConstructor }).BarcodeDetector;
+  if (!globalDetector) return undefined;
+  try {
+    return new globalDetector({ formats: ["qr_code"] });
+  } catch {
+    return undefined;
+  }
+}
+
 export function QrScanner({
   onDetected,
   disabled = false,
@@ -82,6 +92,21 @@ export function QrScanner({
   useEffect(() => {
     if (disabled) stopCamera();
   }, [disabled, stopCamera]);
+
+  useEffect(() => {
+    function handleVisibilityChange() {
+      if (document.visibilityState === "hidden") stopCamera();
+    }
+    function handlePageHide() {
+      stopCamera();
+    }
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("pagehide", handlePageHide);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("pagehide", handlePageHide);
+    };
+  }, [stopCamera]);
 
   async function decodeVideoFrame(detector: BarcodeDetectorLike | undefined): Promise<string | undefined> {
     const video = videoRef.current;
@@ -148,8 +173,7 @@ export function QrScanner({
         }
       }
 
-      const globalDetector = (globalThis as unknown as { BarcodeDetector?: BarcodeDetectorConstructor }).BarcodeDetector;
-      const detector = globalDetector ? new globalDetector({ formats: ["qr_code"] }) : undefined;
+      const detector = createQrDetector();
 
       let scanning = false;
       timerRef.current = setInterval(() => {
@@ -162,6 +186,11 @@ export function QrScanner({
               stopCamera();
               onDetectedRef.current(value);
             }
+          })
+          .catch(() => {
+            if (!mountedRef.current || attempt !== attemptRef.current) return;
+            stopCamera();
+            setNotice("No pudimos procesar la imagen de la cámara. Intenta nuevamente o usa el ingreso manual abajo.");
           })
           .finally(() => {
             scanning = false;

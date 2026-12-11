@@ -325,3 +325,256 @@ it("cancels active camera scan on warehouse change so it neither queries the pre
   expect(fetcher.mock.calls.some(([input]) => String(input).includes("warehouseId=7"))).toBe(false);
   vi.useRealTimers();
 });
+
+// 21x21 QR matrix encoding plain text "ART-002".
+const ART_002_QR_MATRIX = [
+  "111111100011101111111",
+  "100000101110101000001",
+  "101110100011101011101",
+  "101110101100101011101",
+  "101110100100101011101",
+  "100000101001001000001",
+  "111111101010101111111",
+  "000000000100000000000",
+  "111110111001010101010",
+  "100111010011111100101",
+  "100110110010101100100",
+  "110111001011111100110",
+  "010110110100100111000",
+  "000000001100100101100",
+  "111111101011010100110",
+  "100000100000000101010",
+  "101110101101010101100",
+  "101110101111111111000",
+  "101110101110101110100",
+  "100000101111111111000",
+  "111111101110100000010",
+] as const;
+
+function renderQrRgbaFrame(matrix: readonly string[], scale = 4, pad = 2) {
+  const n = matrix.length;
+  const dim = (n + pad * 2) * scale;
+  const data = new Uint8ClampedArray(dim * dim * 4);
+  data.fill(255);
+  for (let y = 0; y < dim; y++) {
+    for (let x = 0; x < dim; x++) {
+      const r = Math.floor(y / scale) - pad;
+      const c = Math.floor(x / scale) - pad;
+      if (r >= 0 && r < n && c >= 0 && c < n && matrix[r][c] === "1") {
+        const offset = (y * dim + x) * 4;
+        data[offset] = 0;
+        data[offset + 1] = 0;
+        data[offset + 2] = 0;
+      }
+    }
+  }
+  return { data, width: dim, height: dim };
+}
+
+it("falls back to jsqr when BarcodeDetector constructor throws and decodes the QR image", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const stopTrack = vi.fn();
+  const stream = { getTracks: () => [{ stop: stopTrack }] } as unknown as MediaStream;
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: { getUserMedia: vi.fn().mockResolvedValue(stream) },
+  });
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  Object.defineProperty(HTMLVideoElement.prototype, "readyState", { configurable: true, value: 4 });
+  Object.defineProperty(HTMLVideoElement.prototype, "videoWidth", { configurable: true, value: 100 });
+  Object.defineProperty(HTMLVideoElement.prototype, "videoHeight", { configurable: true, value: 100 });
+
+  const frame = renderQrRgbaFrame(ART_002_QR_MATRIX);
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    drawImage: vi.fn(),
+    getImageData: vi.fn().mockReturnValue(frame),
+  } as unknown as CanvasRenderingContext2D);
+
+  class BrokenBarcodeDetector {
+    constructor() {
+      throw new DOMException("Format not supported", "NotSupportedError");
+    }
+  }
+  vi.stubGlobal("BarcodeDetector", BrokenBarcodeDetector);
+
+  const item2 = {
+    ...warehouseItemFixture,
+    id: 102,
+    itemCode: "ART-002",
+    name: "Filtro secador",
+    minimumStock: "5.000",
+    criticalStock: "2.000",
+  };
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ items: [warehouseFixture], total: 1, limit: 100, offset: 0 }))
+    .mockResolvedValueOnce(Response.json({ items: [{ ...balanceFixture, itemId: 102, itemCode: "ART-002", quantity: "6.000" }], total: 1, limit: 1, offset: 0 }))
+    .mockResolvedValueOnce(Response.json(item2));
+  vi.stubGlobal("fetch", fetcher);
+
+  openSearch("warehouse");
+  await screen.findByText(/Bodega Central Demo Chillán/);
+
+  await userEvent.click(screen.getByRole("button", { name: "Activar cámara" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(300);
+  });
+
+  expect(await screen.findByText("6.000 UN")).toBeVisible();
+  expect(screen.getByText(/ART-002 · Filtro secador/)).toBeVisible();
+  expect(screen.getByText("Normal")).toBeVisible();
+  expect(stopTrack).toHaveBeenCalledTimes(1);
+  vi.useRealTimers();
+});
+
+it("supports stopping/restarting the camera and repeated scans of the same code without mutations", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const stopFirst = vi.fn();
+  const stopSecond = vi.fn();
+  const stopThird = vi.fn();
+  const getUserMedia = vi.fn()
+    .mockResolvedValueOnce({ getTracks: () => [{ stop: stopFirst }] } as unknown as MediaStream)
+    .mockResolvedValueOnce({ getTracks: () => [{ stop: stopSecond }] } as unknown as MediaStream)
+    .mockResolvedValueOnce({ getTracks: () => [{ stop: stopThird }] } as unknown as MediaStream);
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia } });
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  Object.defineProperty(HTMLVideoElement.prototype, "readyState", { configurable: true, value: 4 });
+  Object.defineProperty(HTMLVideoElement.prototype, "videoWidth", { configurable: true, value: 320 });
+  Object.defineProperty(HTMLVideoElement.prototype, "videoHeight", { configurable: true, value: 240 });
+
+  let detectCalls = 0;
+  class FakeBarcodeDetector {
+    async detect() {
+      detectCalls++;
+      return [{ rawValue: "ART-001" }];
+    }
+  }
+  vi.stubGlobal("BarcodeDetector", FakeBarcodeDetector);
+
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ items: [warehouseFixture], total: 1, limit: 100, offset: 0 }))
+    .mockResolvedValueOnce(Response.json({ items: [{ ...balanceFixture, quantity: "12.000" }], total: 1, limit: 1, offset: 0 }))
+    .mockResolvedValueOnce(Response.json(warehouseItemFixture))
+    .mockResolvedValueOnce(Response.json({ items: [{ ...balanceFixture, quantity: "9.000" }], total: 1, limit: 1, offset: 0 }))
+    .mockResolvedValueOnce(Response.json(warehouseItemFixture));
+  vi.stubGlobal("fetch", fetcher);
+
+  openSearch("warehouse");
+  await screen.findByText(/Bodega Central Demo Chillán/);
+
+  // Stop immediately before scanning starts.
+  await userEvent.click(screen.getByRole("button", { name: "Activar cámara" }));
+  await userEvent.click(screen.getByRole("button", { name: "Detener cámara" }));
+  expect(stopFirst).toHaveBeenCalledTimes(1);
+  expect(detectCalls).toBe(0);
+
+  // Restart camera and scan ART-001.
+  await userEvent.click(screen.getByRole("button", { name: "Activar cámara" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(300);
+  });
+  expect(await screen.findByText("12.000 UN")).toBeVisible();
+  expect(stopSecond).toHaveBeenCalledTimes(1);
+
+  // Scan the exact same code ART-001 again.
+  await userEvent.click(screen.getByRole("button", { name: "Activar cámara" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(300);
+  });
+  expect(await screen.findByText("9.000 UN")).toBeVisible();
+  expect(stopThird).toHaveBeenCalledTimes(1);
+  expect(fetcher).toHaveBeenCalledTimes(5);
+  expect(fetcher.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
+  vi.useRealTimers();
+});
+
+it("stops camera and discards pending detection when tab becomes hidden", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const stopTrack = vi.fn();
+  const stream = { getTracks: () => [{ stop: stopTrack }] } as unknown as MediaStream;
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: { getUserMedia: vi.fn().mockResolvedValue(stream) },
+  });
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  Object.defineProperty(HTMLVideoElement.prototype, "readyState", { configurable: true, value: 4 });
+  Object.defineProperty(HTMLVideoElement.prototype, "videoWidth", { configurable: true, value: 320 });
+  Object.defineProperty(HTMLVideoElement.prototype, "videoHeight", { configurable: true, value: 240 });
+
+  let resolveDetection!: (codes: Array<{ rawValue?: string }>) => void;
+  const detect = vi.fn().mockReturnValueOnce(new Promise<Array<{ rawValue?: string }>>(resolve => {
+    resolveDetection = resolve;
+  }));
+  class FakeBarcodeDetector {
+    detect = detect;
+  }
+  vi.stubGlobal("BarcodeDetector", FakeBarcodeDetector);
+
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ items: [warehouseFixture], total: 1, limit: 100, offset: 0 }));
+  vi.stubGlobal("fetch", fetcher);
+
+  openSearch("warehouse");
+  await screen.findByText(/Bodega Central Demo Chillán/);
+
+  await userEvent.click(screen.getByRole("button", { name: "Activar cámara" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(300);
+  });
+  expect(detect).toHaveBeenCalledTimes(1);
+
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: "hidden" });
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+  });
+
+  expect(stopTrack).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole("button", { name: "Activar cámara" })).toBeVisible();
+
+  await act(async () => {
+    resolveDetection([{ rawValue: "ART-001" }]);
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(400);
+  });
+
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
+  vi.useRealTimers();
+});
+
+it("stops camera and reports error safely if frame processing throws", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const stopTrack = vi.fn();
+  const stream = { getTracks: () => [{ stop: stopTrack }] } as unknown as MediaStream;
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: { getUserMedia: vi.fn().mockResolvedValue(stream) },
+  });
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  Object.defineProperty(HTMLVideoElement.prototype, "readyState", { configurable: true, value: 4 });
+  Object.defineProperty(HTMLVideoElement.prototype, "videoWidth", { configurable: true, value: 100 });
+  Object.defineProperty(HTMLVideoElement.prototype, "videoHeight", { configurable: true, value: 100 });
+  vi.stubGlobal("BarcodeDetector", undefined);
+  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({
+    drawImage: vi.fn(),
+    getImageData: vi.fn(() => {
+      throw new Error("Tainted canvas");
+    }),
+  } as unknown as CanvasRenderingContext2D);
+
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ items: [warehouseFixture], total: 1, limit: 100, offset: 0 }));
+  vi.stubGlobal("fetch", fetcher);
+
+  openSearch("warehouse");
+  await screen.findByText(/Bodega Central Demo Chillán/);
+
+  await userEvent.click(screen.getByRole("button", { name: "Activar cámara" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(300);
+  });
+
+  expect(stopTrack).toHaveBeenCalledTimes(1);
+  expect(await screen.findByRole("alert")).toHaveTextContent(/No pudimos procesar la imagen de la cámara/);
+  expect(screen.getByRole("button", { name: "Activar cámara" })).toBeVisible();
+  vi.useRealTimers();
+});

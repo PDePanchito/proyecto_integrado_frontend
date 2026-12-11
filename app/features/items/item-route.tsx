@@ -269,6 +269,7 @@ export default function ItemRoute() {
             manage={permissions.manage}
             onUpdated={onSaved}
             onRefresh={() => setAttempt(n => n + 1)}
+            refreshing={refreshingSameItem && result.key !== key}
             selectedWarehouseId={detailWarehouseId}
             onWarehouseChange={next => setDetailWarehouse({ itemId, warehouseId: next })}
           />

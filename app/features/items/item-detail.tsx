@@ -19,6 +19,7 @@ export function ItemDetail({
   manage,
   onUpdated,
   onRefresh,
+  refreshing = false,
   selectedWarehouseId,
   onWarehouseChange,
 }: {
@@ -26,6 +27,7 @@ export function ItemDetail({
   manage: boolean;
   onUpdated: (saved: Item) => void;
   onRefresh?: () => void;
+  refreshing?: boolean;
   selectedWarehouseId?: number;
   onWarehouseChange?: (warehouseId: number | undefined) => void;
 }) {
@@ -121,7 +123,13 @@ export function ItemDetail({
       <section className="space-y-3 rounded-xl border border-separator p-4">
         <h2 className="text-lg font-semibold">Existencias por bodega (solo lectura)</h2>
         <WarehouseSelector selectedId={warehouseId} onChange={handleWarehouseChange} />
-        {stock.status === "loading" && <p role="status">Consultando existencias…</p>}
+        {(stock.status === "loading" || (refreshing && stock.status === "ready")) && (
+          <p role="status">
+            {stock.status === "loading"
+              ? "Consultando existencias…"
+              : "Actualizando datos y umbrales del artículo…"}
+          </p>
+        )}
         {stock.status === "error" && (
           <div role="alert" className="flex flex-wrap items-center gap-3 text-danger">
             <span>{stock.message}</span>
@@ -130,7 +138,7 @@ export function ItemDetail({
             </Button>
           </div>
         )}
-        {stock.status === "ready" && stock.warehouseId === warehouseId && (
+        {!refreshing && stock.status === "ready" && stock.warehouseId === warehouseId && (
           <div className="flex flex-wrap items-center gap-3">
             <p className="text-base">
               Existencia actual: <strong>{stock.quantity} {item.unit}</strong>

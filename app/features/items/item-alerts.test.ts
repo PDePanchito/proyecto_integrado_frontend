@@ -21,6 +21,11 @@ it("evaluates critical, low, normal, equality, zero, and high-precision threshol
     label: "Bajo",
     zeroThresholds: false,
   });
+  expect(evaluateStockAlert("9.999", "10.000", "5.000")).toEqual({
+    level: "low",
+    label: "Bajo",
+    zeroThresholds: false,
+  });
   expect(evaluateStockAlert("10.000", "10.000", "5.000")).toEqual({
     level: "low",
     label: "Bajo",
