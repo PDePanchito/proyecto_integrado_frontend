@@ -2,7 +2,7 @@
 
 This slice follows the [delivered D6 contract](https://github.com/PDePanchito/proyecto_integrado_backend/blob/cb6b98b7/docs/service-sheets-api-contract.md).
 The adapter reads scoped 20-row pages and full current versions, creates minimal
-empty drafts, and updates only description/hours with the logical `expectedVersion`.
+empty drafts, and updates draft fields together with the logical `expectedVersion`.
 Technicians write their own assigned sheets; management and supervisors read their
 server-authorized scope. Finance, warehouse and reader are excluded.
 
@@ -21,7 +21,7 @@ including late 401s. Requests use the bounded shared HTTP transport and private 
 The production catalog still contains a disabled placeholder. It must never be used
 as a real service choice. Minimal drafts and basic editing can proceed while FYAG
 confirms service types/checklists. This slice does not submit or approve a sheet,
-capture signatures, link evidence, select materials, or create correction versions.
+capture signatures, link evidence, or create correction versions.
 Those remain separate integrations; D6 is not complete. Real API/R2/device acceptance
 has not been established by the simulated adapter tests.
 
@@ -42,5 +42,31 @@ and browser unload warn about unsaved/uncertain work. No automatic retry of PATC
 Run `yarn vite --config examples/sheets/vite.config.ts --host 127.0.0.1 --port 5189`
 for an isolated synthetic browser preview. It uses the real route/session/components,
 but its single in-memory sheet is a UI fixture, not backend acceptance evidence.
-Full checklist/material/evidence binding, signature, submission and correction/history
+Evidence binding, signature, submission and correction/history
 workflows remain separate D6 slices. This UI neither sends nor approves a sheet.
+
+
+## Checklist and materials
+
+The editor reads `/service-sheet-options`, including the complete versioned service
+catalog and a paginated material projection (20 rows, name/code search). Only enabled
+service types are selectable. The synthetic preview catalog is confined to testing;
+the production placeholder stays disabled. Unknown or older checklist versions display
+stored answers without applying a newer definition. Changing/clearing a type requires
+confirmation and explicitly replaces its pair and answers; unrelated fields stay intact.
+Missing and unchecked required answers remain valid in drafts.
+
+Materials use only ID/code/name/unit from this endpoint, never `/items`, prices or stock.
+Selections survive searches and pagination; unavailable historical IDs remain visible
+with their stored units and quantities. Removing a line is a local draft edit until Save.
+Quantities are positive decimal strings with at most 15 integer and 3 fractional digits
+for both UN and M. Duplicate IDs are rejected; normalized no-ops do not send a PATCH.
+Saving checks the complete returned work projection and preserves evidence fields.
+Registration does not consume inventory. The server remains authoritative for active
+materials, unit consistency, assignment, job closure and concurrent revision checks.
+
+Options revalidate with the session. A changed catalog locks saving until a confirmed
+sheet reload, and access denial clears protected work. Search responses from cancelled
+requests cannot replace newer results. Dialogs and selections hide during suspension.
+The local preview uses an explicitly synthetic enabled service; enabling real business
+types still requires the FYAG mapping and backend catalog delivery.

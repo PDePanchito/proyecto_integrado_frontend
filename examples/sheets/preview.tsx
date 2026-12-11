@@ -6,6 +6,7 @@ import JobRoute, { loader } from "../../app/features/jobs/job-route";
 import { createJobsMockFetch, createJobsMockHandler } from "../../app/features/jobs/testing/job-mock";
 import { createJobMockStore } from "../../app/features/jobs/testing/job-store";
 import { accountIds, createV1Seed, jobIds } from "../../app/features/jobs/testing/job.fixtures";
+import { sheetOptionsFixture } from "../../app/features/sheets/testing/sheet-options-fixture";
 import { sheetFixture, summaryFixture } from "../../app/features/sheets/testing/sheet-fixtures";
 import { ThemeSwitch } from "../../components/theme-switch";
 import "../jobs/styles.css";
@@ -20,6 +21,12 @@ const creations = new Map<string, typeof sheet>();
 window.fetch = async (input, init) => {
   const url = new URL(String(input));
   if (["/api/auth/session", "/api/auth/session/activity"].includes(url.pathname)) return Response.json(session);
+  if (url.pathname === "/api/service-sheet-options") {
+    const options = sheetOptionsFixture(), q = (url.searchParams.get("q") ?? "").toLowerCase();
+    options.materials.items = options.materials.items.filter(item => `${item.name} ${item.itemCode}`.toLowerCase().includes(q));
+    options.materials.total = options.materials.items.length;
+    return Response.json(options);
+  }
   if (url.pathname.endsWith("/service-sheets")) {
     if (init?.method === "POST") {
       const key = new Headers(init.headers).get("Idempotency-Key")!;
@@ -30,9 +37,9 @@ window.fetch = async (input, init) => {
   }
   if (url.pathname === "/api/service-sheets/71") {
     if (init?.method === "PATCH") {
-      const { expectedVersion, description, hours } = JSON.parse(String(init.body));
+      const { expectedVersion, ...patch } = JSON.parse(String(init.body));
       if (expectedVersion !== sheet.version) return Response.json({ code: "VERSION_CONFLICT" }, { status: 409 });
-      sheet = { ...sheet, version: sheet.version + 1, currentVersion: { ...sheet.currentVersion, description, hours } };
+      sheet = { ...sheet, version: sheet.version + 1, currentVersion: { ...sheet.currentVersion, ...patch } };
     }
     return Response.json(sheet);
   }
