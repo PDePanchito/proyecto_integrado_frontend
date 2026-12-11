@@ -302,6 +302,50 @@ it("narrows actions and record types to the costing module", async () => {
   }));
 });
 
+it("shows service sheet corrections and automatic approvals and filters by that module", async () => {
+  const job = { kind: "job", id: 31, label: "OBR-001" };
+  const sheet = { kind: "service_sheet", id: 71, label: null };
+  const sheetEvents = [
+    {
+      id: uuid(30), occurredAt: "2026-12-11T12:10:00.000Z", actor: { kind: "system" }, module: "service_sheets",
+      action: "service_sheet.approve", entity: "service_sheet", outcome: "success", record: sheet, related: [job],
+      details: { jobId: 31, versionId: 502, submissionEventId: uuid(29) },
+    },
+    {
+      id: uuid(28), occurredAt: "2026-12-11T12:00:00.000Z", actor: { kind: "user", id: 24, displayName: "Técnica Demo" },
+      module: "service_sheets", action: "service_sheet.correct", entity: "service_sheet", outcome: "success", record: sheet,
+      related: [job], details: { jobId: 31, versionId: 502, replacesVersionId: 501 },
+    },
+  ];
+  const fetcher = serve(() => Response.json(page(sheetEvents)));
+  const user = userEvent.setup();
+  render(<AuditHistory />);
+  const grid = await screen.findByRole("grid", { name: "Historial de auditoría" });
+  const [, approval, correction] = within(grid).getAllByRole("row");
+  expect(within(approval).getByText("Hoja de servicio aprobada")).toBeVisible();
+  expect(within(approval).getByText("Sistema")).toBeVisible();
+  expect(within(approval).getByText("Hojas de servicio")).toBeVisible();
+  expect(within(approval).getByText("Hoja de servicio")).toBeVisible();
+  expect(within(approval).getByText("Automática al enviar la hoja")).toBeVisible();
+  expect(within(correction).getByText("Corrección de hoja de servicio creada")).toBeVisible();
+  expect(within(correction).getByText("Técnica Demo")).toBeVisible();
+  expect(within(correction).getByText("Versión N.º 501")).toBeVisible();
+  expect(grid).not.toHaveTextContent(/Operación no reconocida|Otro módulo|000000000029/);
+  await choose(user, /Módulo/, "Hojas de servicio");
+  await user.click(screen.getByRole("button", { name: /Acción/ }));
+  expect((await screen.findAllByRole("option")).map(option => option.textContent)).toEqual([
+    "Todas las acciones", "Hoja de servicio creada", "Hoja de servicio actualizada", "Corrección de hoja de servicio creada",
+    "Hoja de servicio enviada", "Hoja de servicio aprobada",
+  ]);
+  await user.click(screen.getByRole("option", { name: "Corrección de hoja de servicio creada" }));
+  await choose(user, /Tipo de registro/, "Hoja de servicio");
+  await user.type(screen.getByLabelText("N.º de registro"), "71");
+  await user.click(screen.getByRole("button", { name: "Buscar" }));
+  await waitFor(() => expect(eventQueries(fetcher).at(-1)).toEqual({
+    module: "service_sheets", action: "service_sheet.correct", entity: "service_sheet", recordId: "71", limit: "20", offset: "0",
+  }));
+});
+
 it("distinguishes an empty history from a search without results", async () => {
   const fetcher = serve(() => Response.json(page([], 0)));
   const user = userEvent.setup();
