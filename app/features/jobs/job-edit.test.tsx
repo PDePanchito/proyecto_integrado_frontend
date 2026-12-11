@@ -61,7 +61,9 @@ it("patches only changed metadata, clears description and chains the returned ve
   expect(payload(write)).toEqual({ version: 1, name: "Nueva denominación", description: null });
   fill("Ubicación", "Ubicación actualizada"); submit(); await saved();
   expect(payload(write, 1)).toEqual({ version: 2, location: "Ubicación actualizada" });
-  fireEvent.click(screen.getByRole("button", { name: "Volver a la obra" }));
+  // Allow the completed save and router blocker effects to settle before the next interaction.
+  await userEvent.click(screen.getByRole("button", { name: "Volver a la obra" }));
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   expect(await screen.findByRole("heading", { name: "Datos de la obra" })).toBeVisible();
   expect(screen.getByText("Nueva denominación")).toBeVisible(); expect(screen.getByText("Ubicación actualizada")).toBeVisible();
   expect(router.state.location.pathname).toBe(`/jobs/${jobId}`);
@@ -98,9 +100,48 @@ it("persists a client change before operational references exist", async () => {
 it.each([
   ["Nombre de obra", " "], ["Nombre de obra", "x".repeat(201)], ["Ubicación", "x".repeat(501)],
   ["Descripción (opcional)", "x".repeat(501)], ["Inicio planificado", ""], ["Término planificado", "2026-11-22"],
-])("rejects invalid %s before transport", async (label, value) => {
+].flatMap(([label, value]) => ["desktop", "iOS"].map(platform => ({ label, value, platform }))))("rejects invalid $label before transport ($platform)", async ({ label, value, platform }) => {
+  if (platform === "iOS") vi.spyOn(navigator, "platform", "get").mockReturnValue("iPhone");
   const { write } = open(); await editor(); fill(label, value); submit();
   expect(fieldControl(label)).toHaveAttribute("aria-invalid", "true"); expect(fieldControl(label)).toHaveFocus(); expect(write).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["2026-01-31", "month", "02", "2026-02-28"],
+  ["2026-03-31", "month", "04", "2026-04-30"],
+  ["2028-02-29", "year", "2027", "2027-02-28"],
+  ["2000-02-29", "year", "1900", "1900-02-28"],
+].flatMap(([initial, type, text, corrected]) => ["desktop", "iOS"].map(platform => ({ initial, type, text, corrected, platform }))))(
+  "blocks impossible visible $initial edits and saves only the corrected date ($platform)", async ({ initial, type, text, corrected, platform }) => {
+    if (platform === "iOS") vi.spyOn(navigator, "platform", "get").mockReturnValue("iPhone");
+    const seed = createV1Seed(); seed.jobs[0].startDate = "1800-01-01"; seed.jobs[0].endDate = initial;
+    const { write } = open({ seed }); await editor();
+    const field = screen.getByRole("group", { name: "Término planificado" });
+    const segment = field.querySelector<HTMLElement>(`[data-type="${type}"]`)!;
+    fireEvent.focus(segment);
+    for (let i = 0; i < 4; i++) fireEvent.keyDown(segment, { key: "Backspace" });
+    for (const key of text) fireEvent(segment, new InputEvent("beforeinput", { bubbles: true, cancelable: true, inputType: "insertText", data: key }));
+    expect(field.querySelector(`[data-type="${type}"]`)).toHaveTextContent(String(Number(text)));
+    expect(field.querySelector('[data-type="day"]')).toHaveTextContent(initial.slice(-2));
+    submit();
+    expect(write).not.toHaveBeenCalled(); expect(fieldControl("Término planificado")).toHaveFocus();
+    expect(fieldControl("Término planificado")).toHaveAttribute("aria-invalid", "true");
+    fill("Término planificado", corrected); submit(); await saved();
+    expect(write).toHaveBeenCalledOnce(); expect(payload(write)).toEqual({ version: 1, endDate: corrected });
+  },
+);
+
+it.each(["desktop", "iOS"])("rejects a partial date and preserves unrelated draft changes (%s)", async platform => {
+  if (platform === "iOS") vi.spyOn(navigator, "platform", "get").mockReturnValue("iPhone");
+  const { write } = open(); await editor(); fill("Nombre de obra", "Borrador con fecha parcial");
+  const month = screen.getByRole("group", { name: "Inicio planificado" }).querySelector<HTMLElement>('[data-type="month"]')!;
+  fireEvent.focus(month);
+  for (let i = 0; i < 4; i++) fireEvent.keyDown(month, { key: "Backspace" });
+  submit();
+  expect(write).not.toHaveBeenCalled(); expect(fieldControl("Inicio planificado")).toHaveFocus();
+  expect(screen.getByLabelText("Nombre de obra")).toHaveValue("Borrador con fecha parcial");
+  fill("Inicio planificado", "2026-11-23"); submit(); await saved();
+  expect(payload(write)).toEqual({ version: 1, name: "Borrador con fecha parcial" });
 });
 
 it("keeps HeroUI calendar dates inclusive and rejects a missing client", async () => {

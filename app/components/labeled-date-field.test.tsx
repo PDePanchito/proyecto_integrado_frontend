@@ -65,3 +65,64 @@ it("opens with the keyboard, closes on Escape and restores trigger focus without
   await waitFor(() => expect(trigger).toHaveFocus());
   expect(submit).not.toHaveBeenCalled();
 });
+
+function replaceSegment(container: HTMLElement, type: string, text: string) {
+  const segment = container.querySelector<HTMLElement>(`[data-type="${type}"]`)!;
+  fireEvent.focus(segment);
+  for (let i = 0; i < 4; i++) fireEvent.keyDown(segment, { key: "Backspace" });
+  for (const key of text) fireEvent(segment, new InputEvent("beforeinput", {
+    bubbles: true, cancelable: true, inputType: "insertText", data: key,
+  }));
+}
+
+it.each([
+  ["2026-01-31", "month", "02"],
+  ["2026-03-31", "month", "04"],
+  ["2028-02-29", "year", "2027"],
+  ["2000-02-29", "year", "1900"],
+])("rejects visible impossible dates instead of submitting the previous value (%s)", (initial, type, text) => {
+  const changed = vi.fn(); const submitted = vi.fn();
+  const { container } = render(<form onSubmit={event => {
+    event.preventDefault(); submitted(new FormData(event.currentTarget).get("date"));
+  }}><LabeledDateField label="Fecha" name="date" defaultValue={initial} onChange={changed} /></form>);
+  replaceSegment(container, type, text);
+  expect(container.querySelector(`[data-type="${type}"]`)).toHaveTextContent(String(Number(text)));
+  expect(new FormData(container.querySelector("form")!).get("date")).toBe("incomplete");
+  expect(changed).toHaveBeenLastCalledWith("incomplete");
+  fireEvent.submit(container.querySelector("form")!);
+  expect(submitted).toHaveBeenLastCalledWith("incomplete");
+  fillField("Fecha", "2028-02-29");
+  expect(new FormData(container.querySelector("form")!).get("date")).toBe("2028-02-29");
+  expect(changed).toHaveBeenLastCalledWith("2028-02-29");
+});
+
+it("keeps a controlled impossible edit visible and emits the correction", () => {
+  const changed = vi.fn();
+  function Controlled() {
+    const [value, setValue] = useState("2026-01-31");
+    return <form><LabeledDateField label="Fecha" name="date" value={value}
+      onChange={next => { changed(next); setValue(next); }} /></form>;
+  }
+  const { container } = render(<Controlled />);
+  replaceSegment(container, "month", "02");
+  expect(container.querySelector('[data-type="day"]')).toHaveTextContent("31");
+  expect(container.querySelector('[data-type="month"]')).toHaveTextContent("02");
+  expect(changed).toHaveBeenLastCalledWith("incomplete");
+  expect(new FormData(container.querySelector("form")!).get("date")).toBe("incomplete");
+});
+
+it.each([true, false])("serializes only enabled fields (disabled=%s)", isDisabled => {
+  const { container } = render(<form><LabeledDateField label="Fecha" name="date"
+    defaultValue="2026-12-09" isDisabled={isDisabled} isReadOnly={!isDisabled} /></form>);
+  expect(new FormData(container.querySelector("form")!).get("date")).toBe(isDisabled ? null : "2026-12-09");
+});
+
+it.each(["0001-01-15", "1899-12-15", "2100-01-15", "9999-12-15"])("allows calendar selection across the civil-date range (%s)", async initial => {
+  const { container } = render(<form><LabeledDateField label="Fecha" name="date" defaultValue={initial} /></form>);
+  fireEvent.click(screen.getByRole("button", { name: /Abrir calendario/ }));
+  const grid = await screen.findByRole("grid");
+  const day = within(grid).getByRole("button", { name: /16 de/ });
+  expect(day).not.toHaveAttribute("aria-disabled", "true");
+  fireEvent.click(day);
+  expect(new FormData(container.querySelector("form")!).get("date")).toBe(initial.replace(/15$/, "16"));
+});

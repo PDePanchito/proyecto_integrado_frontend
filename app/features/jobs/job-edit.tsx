@@ -93,7 +93,7 @@ function JobEditForm({ initial, mode, onReload }: { initial: OperationalJobDetai
   }, [dirty, busy, mustReload]);
   useLayoutEffect(() => {
     if (!access?.suspended && feedback) {
-      const invalid = form.current?.querySelector<HTMLElement>("input[aria-invalid=true], [role=spinbutton][aria-invalid=true]");
+      const invalid = form.current?.querySelector<HTMLElement>("input[aria-invalid=true], [data-date-segment][aria-invalid=true]");
       (invalid ?? notice.current)?.focus();
     }
   }, [feedback, access?.suspended]);

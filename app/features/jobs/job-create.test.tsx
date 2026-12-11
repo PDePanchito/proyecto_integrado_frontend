@@ -64,14 +64,18 @@ it("creates with named client/team selections and reloads the saved detail", asy
   expect(post).toHaveBeenCalledOnce();
 });
 
-it("requires both selections, validates dates/code and focuses the first invalid input", async () => {
+it.each(["desktop", "iOS"])("requires both selections, validates dates/code and focuses the first invalid input (%s)", async platform => {
+  if (platform === "iOS") vi.spyOn(navigator, "platform", "get").mockReturnValue("iPhone");
   const { post } = open();
   expect(await screen.findByRole("button", { name: "Crear obra" })).toBeDisabled();
   await valid(); fill("Código de obra", "lowercase"); fill("Término planificado", "2026-12-08"); submit();
   expect(screen.getByLabelText("Código de obra")).toHaveFocus();
   expect(fieldControl("Término planificado")).toHaveAttribute("aria-invalid", "true");
   expect(post).not.toHaveBeenCalled();
-  fill("Código de obra", "OBR-NEW"); fill("Término planificado", "2026-12-09"); submit(); await created();
+  fill("Código de obra", "OBR-NEW"); submit();
+  expect(fieldControl("Término planificado")).toHaveFocus();
+  expect(post).not.toHaveBeenCalled();
+  fill("Término planificado", "2026-12-09"); submit(); await created();
   expect(JSON.parse(String(post.mock.calls[0][1]?.body)).technicianIds).toEqual([]);
 });
 
