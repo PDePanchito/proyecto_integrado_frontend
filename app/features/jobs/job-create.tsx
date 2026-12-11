@@ -4,6 +4,7 @@ import { Link, useBlocker } from "react-router";
 import { LabeledField } from "../../components/labeled-field";
 import { SessionReadContext } from "../auth/session-boundary";
 import { createJobsApi } from "./job-api";
+import { jobCreateLabels as labels } from "./job-field-labels";
 import { jobError, jobValidationFailure, type JobFeedback } from "./job-errors";
 import type { CreateJobInput } from "./job";
 import { JobPicker, type PickedRecord } from "./job-picker";
@@ -11,7 +12,6 @@ import { registerLinkStyle } from "./job-pagination";
 import { validateCreateJob } from "./job-validation";
 
 const api = createJobsApi();
-const labels = { jobCode: "Código de obra", name: "Nombre de obra", location: "Ubicación", startDate: "Inicio planificado", endDate: "Término planificado", description: "Descripción (opcional)" };
 const empty = { jobCode: "", name: "", location: "", startDate: "", endDate: "", description: "" };
 
 export function JobCreate() {

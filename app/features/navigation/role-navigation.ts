@@ -25,7 +25,7 @@ type Section = keyof typeof sections;
 type Profile = { label: string; sections: readonly [Section, ...Section[]] };
 
 export const profiles = {
-  management: { label: "Gerencia", sections: ["summary", "clients", "suppliers", "inventory", "jobs", "agenda", "corrections", "users", "audit"] },
+  management: { label: "Gerencia", sections: ["summary", "clients", "suppliers", "inventory", "search", "jobs", "agenda", "corrections", "users", "audit"] },
   finance: { label: "Administración y finanzas", sections: ["office", "clients", "suppliers", "jobs", "collections", "users"] },
   warehouse: { label: "Bodega", sections: ["inventory", "movements", "search", "suppliers"] },
   supervisor: { label: "Supervisión", sections: ["team", "jobs", "agenda", "sheets"] },
@@ -45,6 +45,7 @@ const routeTargets: Partial<Record<Section, string>> = {
   clients: "/clients",
   suppliers: "/suppliers",
   inventory: "/items",
+  search: "/search",
   agenda: "/agenda",
   day: "/agenda",
   jobs: registerDestination,

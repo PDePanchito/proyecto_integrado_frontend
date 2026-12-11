@@ -354,6 +354,35 @@ export async function getItemWarehouseBalance(
   return page.items[0];
 }
 
+export async function getItemBalanceByCode(
+  warehouseId: number,
+  itemCode: string,
+  signal: AbortSignal,
+): Promise<WarehouseBalance> {
+  const params = new URLSearchParams({
+    warehouseId: String(warehouseId),
+    itemCode,
+    limit: "1",
+    offset: "0",
+  });
+  const page = await authenticated(
+    request()(`inventory/balances?${params}`, {
+      ...options,
+      signal,
+      action: "buscar el artículo por código",
+      decode: (body, status) => {
+        if (status !== 200) throw new Error("Invalid balance code status");
+        return decodeBalancePage(body, warehouseId, 1, 0);
+      },
+    }, { preserveClientErrors: true }),
+    signal,
+  );
+  if (!page.items[0]) {
+    throw new ItemFailure("NOT_FOUND", 404, "No encontramos un artículo con ese código.");
+  }
+  return page.items[0];
+}
+
 export async function getWarehouseBalancesForItems(
   warehouseId: number,
   itemIds: readonly number[],

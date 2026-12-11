@@ -14,7 +14,7 @@ vi.mock("../../../components/theme-switch", () => ({ ThemeSwitch: () => null }))
 const roles = [
   { role: "management", profile: "Gerencia", register: "Obras", agenda: "Agenda", menu: [
     ["summary", "Resumen", "/panel/summary"], ["clients", "Clientes", "/clients"], ["suppliers", "Proveedores", "/suppliers"],
-    ["inventory", "Inventario", "/items"], ["jobs", "Obras", "/jobs?status=en_proceso"], ["agenda", "Agenda", "/agenda"],
+    ["inventory", "Inventario", "/items"], ["search", "Búsqueda por QR", "/search"], ["jobs", "Obras", "/jobs?status=en_proceso"], ["agenda", "Agenda", "/agenda"],
     ["corrections", "Correcciones", "/panel/corrections"], ["users", "Usuarios", "/panel/users"],
     ["audit", "Auditoría", "/panel/audit"],
   ] },
@@ -25,7 +25,7 @@ const roles = [
   ] },
   { role: "warehouse", profile: "Bodega", register: undefined, agenda: undefined, menu: [
     ["inventory", "Inventario", "/items"], ["movements", "Movimientos", "/panel/movements"],
-    ["search", "Búsqueda por QR", "/panel/search"],
+    ["search", "Búsqueda por QR", "/search"],
     ["suppliers", "Proveedores", "/suppliers"],
   ] },
   { role: "supervisor", profile: "Supervisión", register: "Obras", agenda: "Agenda", menu: [
@@ -123,7 +123,7 @@ const invalidIds = [
 
 it.each([
   ...invalidIds.map(id => `/jobs/${id}/edit`), "/jobs/new/edit",
-  "/jobs/1/edit", "/jobs/2/edit", "/jobs/2147483647/edit", "/jobs/2/otra",
+  ...invalidIds.map(id => `/jobs/${id}/team`), "/jobs/new/team", "/jobs/2/otra",
 ])(
   "returns a root 404 for %s", async path => {
     const { router } = open(path, sessionFor("management"));

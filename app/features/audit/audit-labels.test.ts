@@ -43,6 +43,49 @@ it("shows only allowlisted details and names unknown client fields generically",
   expect(JSON.stringify(view)).not.toMatch(/abc|secret/);
 });
 
+it("names changed item fields without their values", () => {
+  const item = (action: string, details: Record<string, unknown>) => describeEvent(event({
+    module: "items", action, entity: "item", record: { kind: "item", id: 101, label: "ART-001" }, details,
+  }));
+  expect(item("item.create", { version: 1 })).toEqual({
+    operation: "Artículo creado", variant: undefined, failure: undefined, record: { kind: "Artículo", text: "ART-001" },
+    details: [["Versión", "1"]],
+  });
+  const update = item("item.update", {
+    versionBefore: 2, versionAfter: 3, changedFields: ["currentListPrice", "minimumStock", "barcode"], currentListPrice: 15990,
+  });
+  expect(update).toMatchObject({
+    operation: "Artículo actualizado",
+    details: [["Campos modificados", "Precio de lista, Stock mínimo, Otro campo"], ["Versión", "de 2 a 3"]],
+  });
+  expect(JSON.stringify(update)).not.toMatch(/15990|barcode/);
+});
+
+it("names changed supplier fields and a bank account change without exposing bank data", () => {
+  const supplier = (action: string, details: Record<string, unknown>) => describeEvent(event({
+    module: "suppliers", action, entity: "supplier", record: { kind: "supplier", id: 7, label: null }, details,
+  }));
+  expect(supplier("supplier.create", { partyId: 7, version: 1 })).toEqual({
+    operation: "Proveedor creado", variant: undefined, failure: undefined, record: { kind: "Proveedor", text: "N.º 7" },
+    details: [["Versión", "1"]],
+  });
+  expect(supplier("supplier.update", {
+    partyId: 7, versionBefore: 1, versionAfter: 2, changedFields: ["paymentDays", "isActive"], bankAccountChanged: false,
+  })).toMatchObject({
+    operation: "Proveedor actualizado", details: [["Campos modificados", "Plazo de pago, Estado"], ["Versión", "de 1 a 2"]],
+  });
+  const bankOnly = supplier("supplier.update", {
+    partyId: 7, versionBefore: 2, versionAfter: 3, changedFields: [], bankAccountChanged: true, accountNumber: "DEMO-0000-0001",
+  });
+  expect(bankOnly.details).toEqual([["Campos modificados", "Cuenta bancaria"], ["Versión", "de 2 a 3"]]);
+  expect(JSON.stringify(bankOnly)).not.toMatch(/DEMO-0000/);
+  expect(supplier("supplier.contact.update", {
+    partyId: 7, versionBefore: 3, versionAfter: 4, changedFields: ["contact.email", "contact.phone"],
+  })).toMatchObject({
+    operation: "Contacto de proveedor actualizado",
+    details: [["Campos modificados", "Correo de contacto, Teléfono de contacto"], ["Versión", "de 3 a 4"]],
+  });
+});
 it("keeps an unrecognized operation visible without exposing its details", () => {
   expect(describeEvent(event({ action: "payment.create", details: { amount: 1000 } })))
     .toMatchObject({ operation: "Operación no reconocida", details: [] });
