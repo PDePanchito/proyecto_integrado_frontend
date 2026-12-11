@@ -122,6 +122,7 @@ const invalidIds = [
 ];
 
 it.each([
+  ...invalidIds.map(id => `/jobs/${id}/sheets`), "/jobs/new/sheets",
   ...invalidIds.map(id => `/jobs/${id}/edit`), "/jobs/new/edit",
   ...invalidIds.map(id => `/jobs/${id}/team`), "/jobs/new/team", "/jobs/2/otra",
 ])(

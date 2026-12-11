@@ -1,4 +1,5 @@
 import { fieldControl, fillField } from "../../../tests/date-fields";
+import userEvent from "@testing-library/user-event";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { createMemoryRouter, Outlet, RouterProvider } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
@@ -56,7 +57,7 @@ it("creates with named client/team selections and reloads the saved detail", asy
   expect(new URL(String(url)).pathname).toBe("/api/jobs");
   expect(JSON.parse(String(init?.body))).toMatchObject({ jobCode: "OBR-NEW", supervisorId: accountIds["supervisor.demo"], technicianIds: [accountIds["tecnico.demo"]] });
   expect(new Headers(init?.headers).get("Idempotency-Key")).toMatch(/^[a-f0-9-]{36}$/);
-  fireEvent.click(screen.getByRole("link", { name: "Ver obra creada" }));
+  await userEvent.click(screen.getByRole("link", { name: "Ver obra creada" }));
   expect(await screen.findByRole("heading", { name: "Datos de la obra" })).toBeVisible();
   expect(screen.getByText("Obra de prueba")).toBeVisible();
   const response = await mock(new URL(`/api${router.state.location.pathname}`, window.location.origin));
