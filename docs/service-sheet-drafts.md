@@ -117,7 +117,7 @@ Session suspension hides evidence and portals until job and sheet reads revalida
 selected photos and completed strokes remain in memory. Authorization loss clears
 protected work. Confirmed departure aborts uploads immediately, even while the
 next route loads, and late responses cannot expire the current session. Read-only
-roles and closed jobs have no mutation controls. Submission is described below; correction/history UI and real-storage acceptance remain pending.
+roles and closed jobs have no mutation controls. Submission and history are described below; real-storage acceptance remains pending.
 
 Local QA uses the real route/session boundary with synthetic in-memory API data.
 The preview supports an intentionally failed signature upload and carries a marker
@@ -164,7 +164,7 @@ read-only approval and both themes. CSS widths 320/360/390/768/1280/1440 show no
 horizontal overflow. Screenshots use synthetic API data; real API/R2 acceptance,
 physical devices, screen-reader software and 200% zoom remain pending. The real
 service catalog must be enabled and Gerencia must configure an applicable rate
-before integrated approval acceptance. History/correction UI follows separately.
+before integrated approval acceptance. History/correction behavior is described below.
 
 ## Version history and corrections
 

@@ -101,7 +101,7 @@ export function SheetEditor({ initial, latest, scope, closed, onBack, onReload, 
     {!editable && fields}
     <Button variant="secondary" className="min-h-11 w-fit" isDisabled={locked || dirty} onPress={() => setShowEvidence(true)}>Fotos y firma</Button>
     <Button variant="secondary" className="min-h-11 w-fit" isDisabled={locked || dirty} onPress={() => setShowHistory(true)}>Historial y correcciones</Button>
-    {editable && <Button className="min-h-11 w-fit" isDisabled={locked || dirty} onPress={() => setShowSubmit(true)}>Revisar y enviar</Button>}
+    {editable && <Button className="min-h-11 w-fit" isDisabled={locked || dirty || !options} onPress={() => setShowSubmit(true)}>Revisar y enviar</Button>}
     {current.currentVersion.approvedAt && <p>Origen automático · <time dateTime={current.currentVersion.approvedAt}>{new Intl.DateTimeFormat("es-CL", { dateStyle: "long", timeStyle: "short", timeZone: "America/Santiago" }).format(new Date(current.currentVersion.approvedAt))}</time></p>}
     {dirty && <p className="text-sm text-muted">Guarda los cambios del borrador antes de abrir fotos y firma.</p>}
     <div ref={status} tabIndex={-1} className="grid gap-3">
