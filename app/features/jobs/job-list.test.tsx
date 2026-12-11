@@ -415,10 +415,11 @@ it.each([
 it("shows timeout feedback when the initial register GET reaches its 15-second deadline", async () => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const fetcher = mockFetch().mockReturnValueOnce(deferred().promise);
-  const listJobs = vi.spyOn(adapter.instances[1], "listJobs");
+  const spies = adapter.instances.map(instance => vi.spyOn(instance, "listJobs"));
   open("/jobs");
   await act(async () => { await vi.advanceTimersByTimeAsync(0); });
   expect(lastQuery(fetcher)).toEqual({ limit: "20", offset: "0" });
+  const listJobs = spies.find(spy => spy.mock.calls.length)!;
   const rejection = expect(listJobs.mock.results[0].value).rejects.toMatchObject({ code: "TIMEOUT" });
   await act(async () => { await vi.advanceTimersByTimeAsync(14_999); });
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -786,11 +787,14 @@ it.each(["", "&page=1"])("keeps the original GET and both deadlines when activat
 const sidebarLink = (name: string) => within(screen.getByRole("navigation", { name: /^Navegación de / }))
   .getByRole("link", { name });
 
-it.each([
-  ["management", "Obras"],
-  ["technician", "Mis obras"],
-  ["reader", "Registro de obras"],
-] as const)("preserves the pending GET and both deadlines when re-selecting the %s sidebar link", async (role, label) => {
+const registerMenuCases = ([
+  ["management", "Obras"], ["finance", "Obras"], ["supervisor", "Obras"],
+  ["technician", "Mis obras"], ["reader", "Registro de obras"],
+] as const).flatMap(([role, label]) => ["/jobs", "/jobs/"].flatMap(path =>
+  ["", "#contenido"].map(hash => ({ role, label, path: `${path}?status=en_proceso${hash}` })),
+));
+
+it.each(registerMenuCases)("preserves $role GET and deadlines when re-selecting the sidebar from $path", async ({ role, label, path }) => {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const held = deferred<null>();
   const stalled = deferred();
@@ -798,7 +802,7 @@ it.each([
   const routeLoader = vi.fn<LoaderFunction>().mockResolvedValueOnce(null).mockReturnValue(held.promise);
   const fetcher = vi.fn<typeof fetch>().mockReturnValueOnce(stalled.promise).mockResolvedValueOnce(empty());
   vi.stubGlobal("fetch", fetcher);
-  const { router } = open("/jobs?status=en_proceso", role, false, rootLoader, shouldRevalidateRoot, routeLoader);
+  const { router } = open(path, role, false, rootLoader, shouldRevalidateRoot, routeLoader);
   await act(async () => { await vi.advanceTimersByTimeAsync(0); });
   const link = sidebarLink(label);
   expect(link).toHaveAttribute("href", "/jobs?status=en_proceso");
@@ -914,7 +918,8 @@ it("returns to Obras after the Resumen loader settles but before the sidebar re-
   expect(await screen.findByRole("grid", { name: "Registro de obras" })).toBeVisible();
 });
 
-it.each(["/jobs?status=finalizada", "/panel/summary"])("navigates normally via the Obras sidebar link from %s", async path => {
+it.each(["/jobs?status=finalizada", "/jobs?status=finalizada#contenido",
+  "/jobs/?status=en_proceso&page=2#contenido", "/jobs#contenido", "/panel/summary"])("navigates normally via the Obras sidebar link from %s", async path => {
   const fetcher = mockFetch();
   const { router } = open(path, "management", false, undefined, shouldRevalidateRoot);
   const link = await screen.findByRole("link", { name: "Obras" });
@@ -928,9 +933,10 @@ it.each(["/jobs?status=finalizada", "/panel/summary"])("navigates normally via t
   expect(screen.getByRole("heading", { name: "Resumen" })).toBeVisible();
 });
 
-it("keeps focus and the current read when the active sidebar link is activated with Enter", async () => {
+it.each(registerMenuCases.filter(({ role }) => role === "management"))(
+  "keeps focus and the current read when the sidebar is activated with Enter from $path", async ({ path }) => {
   const fetcher = mockFetch();
-  const { router } = open("/jobs?status=en_proceso");
+  const { router } = open(path);
   await screen.findByRole("grid");
   const link = sidebarLink("Obras");
   const location = router.state.location;
@@ -944,7 +950,7 @@ it("keeps focus and the current read when the active sidebar link is activated w
 it.each([{ metaKey: true }, { altKey: true }, { ctrlKey: true }, { shiftKey: true }, { button: 1 }])(
   "leaves sidebar clicks with %j to the browser", async modifiers => {
     const fetcher = mockFetch();
-    const { router } = open("/jobs?status=en_proceso");
+    const { router } = open("/jobs/?status=en_proceso#contenido");
     await screen.findByRole("grid");
     const link = sidebarLink("Obras");
     const location = router.state.location;
@@ -962,6 +968,28 @@ it.each([{ metaKey: true }, { altKey: true }, { ctrlKey: true }, { shiftKey: tru
     expect(fetcher).toHaveBeenCalledOnce();
   },
 );
+
+it.each(["/jobs", "/jobs/"])("preserves the real session and handles a current 401 after reselection from %s with a fragment", async path => {
+  const pending = deferred();
+  const fetcher = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(sessionFor("management")))
+    .mockReturnValueOnce(pending.promise);
+  vi.stubGlobal("fetch", fetcher);
+  const rootLoader = vi.fn<LoaderFunction>().mockResolvedValue(null);
+  const { router } = open(`${path}?status=en_proceso#contenido`, "management", true, rootLoader, shouldRevalidateRoot);
+  const link = await screen.findByRole("link", { name: "Obras" });
+  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(2));
+  const location = router.state.location;
+  await userEvent.click(link);
+  expect(router.state.location).toBe(location);
+  expect(router.state.navigation.state).toBe("idle");
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher.mock.calls[1][1]?.signal?.aborted).toBe(false);
+  expect(rootLoader).toHaveBeenCalledOnce();
+  await act(async () => { pending.resolve(problem(401, "SESSION_REQUIRED")); });
+  expect(await screen.findByRole("heading", { name: "Iniciar sesión" })).toBeVisible();
+  expect(screen.getByText("Tu sesión terminó. Inicia sesión de nuevo para continuar.")).toBeVisible();
+  expect(router.state.location.pathname).toBe("/");
+});
 
 it.each(["loaded", "in flight"] as const)("replaces %s results while the root loader is pending", async state => {
   const root = deferred();
@@ -1044,10 +1072,11 @@ it("does not publish a successful result from an adapter that resolves after can
   const fetcher = mockFetch("reader");
   let release!: (data: JobPage<JobSummary>) => void;
   const stale = new Promise<JobPage<JobSummary>>(resolve => { release = resolve; });
-  const listJobs = vi.spyOn(adapter.instances[1], "listJobs").mockReturnValueOnce(stale);
+  const spies = adapter.instances.map(instance => vi.spyOn(instance, "listJobs").mockReturnValueOnce(stale));
   const { changeSession } = open("/jobs");
   await screen.findByText(loading);
   changeSession(sessionFor("reader"));
+  const listJobs = spies.find(spy => spy.mock.calls.length)!;
   expect(listJobs.mock.calls[0][2].aborted).toBe(true);
   await screen.findByRole("grid");
   await act(async () => { release({ items: [], limit: 20, offset: 0, total: 0 }); });

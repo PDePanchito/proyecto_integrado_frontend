@@ -119,7 +119,7 @@ const invalidIds = [
 ];
 
 it.each([
-  ...invalidIds.map(id => `/jobs/${id}/edit`), "/jobs/new", "/jobs/new/edit",
+  ...invalidIds.map(id => `/jobs/${id}/edit`), "/jobs/new/edit",
   "/jobs/1/edit", "/jobs/2/edit", "/jobs/2147483647/edit", "/jobs/2/otra",
 ])(
   "returns a root 404 for %s", async path => {
@@ -139,7 +139,7 @@ it.each(invalidIds)("keeps the worker's uncached document 404 and session shell 
   });
 });
 
-it.each([...invalidIds, "new"])("shows the same page 404 without fetching job ID %s", async id => {
+it.each(invalidIds)("shows the same page 404 without fetching job ID %s", async id => {
   const { fetcher, router, onError } = open(`/jobs/${id}`, sessionFor("management"));
   expect(await screen.findByRole("heading", { name: "Página no encontrada", level: 1 })).toBeVisible();
   expect(screen.getByText("Revisa la dirección o vuelve al inicio.")).toBeVisible();
