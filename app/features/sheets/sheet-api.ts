@@ -1,0 +1,113 @@
+import { createHttpClient } from "../../lib/http/client";
+import { AppError, isTimeoutError } from "../../lib/http/errors";
+import { decodePageProjection, utcInstant } from "../../lib/http/response-data";
+import { canReadSheets, decodeSheet, decodeSheetSummary, isSheetDescription, sheetId, type ServiceSheet, type SheetScope } from "./sheet";
+
+export class SheetFailure extends AppError {
+  constructor(code: string, message: string, readonly recovery: "retry" | "reload" | "terminal" | "input", status?: number) {
+    super(code, "gestionar la hoja de servicio", message, status);
+  }
+}
+const failures: Record<string, [number, string, SheetFailure["recovery"]]> = {
+  VALIDATION_FAILED: [400, "Revisa la descripción y las horas antes de guardar.", "input"],
+  FORBIDDEN: [403, "Tu perfil no tiene permiso para realizar esta acción.", "terminal"],
+  NOT_FOUND: [404, "La hoja o la obra no está disponible.", "terminal"],
+  VERSION_CONFLICT: [409, "La hoja cambió. Recarga los datos y revisa tus cambios.", "reload"],
+  JOB_CLOSED: [409, "La obra está finalizada y no admite cambios de hojas.", "reload"],
+  SHEET_IMMUTABLE: [409, "La hoja aprobada está protegida y no se puede editar.", "reload"],
+  IDEMPOTENCY_KEY_REUSED: [409, "La operación ya se utilizó. Consulta las hojas antes de continuar.", "reload"],
+  PAYLOAD_TOO_LARGE: [413, "La descripción supera el tamaño que admite el servidor.", "input"],
+};
+function translate(body: unknown, status: number) {
+  const code = typeof body === "object" && body !== null && "code" in body ? body.code : undefined;
+  const known = typeof code === "string" && Object.hasOwn(failures, code) ? failures[code] : undefined;
+  return known?.[0] === status ? new SheetFailure(code as string, known[1], known[2], status) : undefined;
+}
+export function sheetFeedback(error: unknown, write = false) {
+  if (error instanceof SheetFailure) return { message: error.message, recovery: error.recovery };
+  if (error instanceof AppError && error.status === 401) return { message: "Tu sesión terminó. Inicia sesión de nuevo.", recovery: "terminal" as const };
+  return { message: write ? "No pudimos confirmar el guardado. Recarga la hoja y revisa sus datos antes de guardar otra vez."
+    : "No pudimos cargar las hojas. Revisa tu conexión y vuelve a intentarlo.", recovery: write ? "reload" as const : "retry" as const };
+}
+function invalid(message = "Revisa la descripción y las horas. Usa punto decimal y hasta tres decimales."): never {
+  throw new SheetFailure("INVALID_INPUT", message, "input");
+}
+export function sheetBasics(description: string, hours: string) {
+  if (typeof description !== "string" || typeof hours !== "string" || !isSheetDescription(description)) invalid();
+  const value = hours.trim();
+  if (value && !/^\d{1,15}(?:\.\d{1,3})?$/.test(value)) invalid();
+  const [whole, fraction = ""] = value.split(".");
+  return { description: description.trim() || null, hours: value ? `${whole.replace(/^0+(?=\d)/, "")}.${fraction.padEnd(3, "0")}` : null };
+}
+export function createSheetsApi(options: { fetcher?: typeof fetch; timeoutMs?: number } = {}) {
+  async function send<T>(path: string, scope: SheetScope, signal: AbortSignal, decode: (body: unknown) => T,
+    method = "GET", payload?: object, key?: string, validateResponse?: (value: T, response: Response) => void) {
+    signal.throwIfAborted();
+    if (!sheetId.safeParse(scope.jobId).success || !sheetId.safeParse(scope.userId).success || !canReadSheets(scope.role)) invalid("No tienes acceso a las hojas de esta obra.");
+    if (method !== "GET" && scope.role !== "technician") invalid("Solo el técnico autor puede guardar una hoja.");
+    const body = payload ? JSON.stringify(payload) : undefined;
+    if (body && new TextEncoder().encode(body).length > 100 * 1024) invalid("La descripción supera el tamaño que admite el servidor.");
+    const request = createHttpClient({ ...options, baseUrl: new URL("/api/", window.location.origin).href, translateError: translate });
+    try {
+      const result = await request(path, { method, signal, credentials: "same-origin", cache: "no-store", body,
+        ...(body && { headers: { "Content-Type": "application/json", "X-Omega-Request": "1", ...(key && { "Idempotency-Key": key }) } }),
+        action: "gestionar la hoja de servicio", decode: (value, status) => {
+          if (status !== (method === "POST" ? 201 : 200)) throw new Error("Invalid sheet response status");
+          return decode(value);
+        } }, { preserveClientErrors: true, validateResponse });
+      signal.throwIfAborted(); return result;
+    } catch (error) {
+      if (signal.aborted && !isTimeoutError(signal.reason)) throw signal.reason;
+      if (error instanceof AppError && error.status === 401) window.dispatchEvent(new Event("omega:session-required"));
+      throw error;
+    }
+  }
+  return {
+    list: (scope: SheetScope, offset: number, signal: AbortSignal) => {
+      if (!Number.isInteger(offset) || offset < 0 || offset > 2147483647) return Promise.reject(new SheetFailure("INVALID_PAGE", "La página no es válida.", "input"));
+      return send(`jobs/${scope.jobId}/service-sheets?limit=20&offset=${offset}`, scope, signal, body => {
+        const page = decodePageProjection(body, { limit: 20, offset }, Number.MAX_SAFE_INTEGER, item => decodeSheetSummary(item, scope));
+        for (let i = 1; i < page.items.length; i++) {
+          const before = page.items[i - 1], after = page.items[i];
+          if (utcInstant(before.createdAt) < utcInstant(after.createdAt) ||
+            (utcInstant(before.createdAt) === utcInstant(after.createdAt) && before.id <= after.id)) throw new Error("Invalid sheet order");
+        }
+        return page;
+      });
+    },
+    get: (scope: SheetScope, id: number, signal: AbortSignal) => {
+      if (!sheetId.safeParse(id).success) return Promise.reject(new SheetFailure("INVALID_ID", "La hoja no está disponible.", "terminal"));
+      return send(`service-sheets/${id}`, scope, signal, body => decodeSheet(body, scope, id));
+    },
+    prepareCreate: (scope: SheetScope) => {
+      const captured = { ...scope }; const key = crypto.randomUUID();
+      return { send: (signal: AbortSignal) => send(`jobs/${captured.jobId}/service-sheets`, captured, signal, body => {
+        const value = decodeSheet(body, captured), draft = value.currentVersion;
+        if (value.version !== 1 || draft.number !== 1 || draft.status !== "draft" || draft.description !== null || draft.hours !== null ||
+          draft.serviceTypeId !== null || draft.answers.length || draft.materials.length || draft.photoFileIds.length || draft.signatureFileId !== null) throw new Error("Invalid draft receipt");
+        return value;
+      }, "POST", {}, key, (value, response) => {
+        if (response.headers.get("Location") !== `/api/service-sheets/${value.id}`) throw new Error("Invalid draft location");
+      }) };
+    },
+    updateBasics: (scope: SheetScope, current: ServiceSheet, description: string, hours: string, signal: AbortSignal) => {
+      signal.throwIfAborted();
+      if (scope.role !== "technician") invalid("Solo el técnico autor puede guardar una hoja.");
+      const snapshot = decodeSheet(current, scope, current.id), original = snapshot.currentVersion;
+      if (original.status !== "draft") return Promise.reject(new SheetFailure("SHEET_IMMUTABLE", "La hoja aprobada no se puede editar.", "terminal"));
+      const input = sheetBasics(description, hours);
+      const changed = input.description !== original.description || input.hours !== original.hours;
+      if (!changed) return Promise.resolve(snapshot);
+      return send(`service-sheets/${snapshot.id}`, scope, signal, body => {
+        const value = decodeSheet(body, scope, snapshot.id), next = value.currentVersion;
+        const preserved = (Object.keys(original) as (keyof typeof original)[])
+          .filter(key => !["description", "hours", "updatedAt"].includes(key));
+        if (value.version !== snapshot.version + 1 || value.currentVersionId !== snapshot.currentVersionId ||
+          JSON.stringify(value.versionIds) !== JSON.stringify(snapshot.versionIds) || value.author.id !== snapshot.author.id ||
+          utcInstant(value.createdAt) !== utcInstant(snapshot.createdAt) || utcInstant(value.updatedAt) < utcInstant(snapshot.updatedAt) ||
+          next.description !== input.description || next.hours !== input.hours || preserved.some(key => JSON.stringify(original[key]) !== JSON.stringify(next[key]))) throw new Error("Invalid saved draft");
+        return value;
+      }, "PATCH", { expectedVersion: snapshot.version, ...input });
+    },
+  };
+}

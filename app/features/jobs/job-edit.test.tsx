@@ -288,7 +288,7 @@ it("warns on browser unload only while changes remain unsaved", async () => {
   const clean = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(clean); expect(clean.defaultPrevented).toBe(false);
   fill("Nombre de obra", "Cambio pendiente");
   const dirty = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(dirty); expect(dirty.defaultPrevented).toBe(true);
-  submit(); await saved();
+  await userEvent.click(screen.getByRole("button", { name: "Guardar datos" })); await saved();
   const stored = new Event("beforeunload", { cancelable: true }); window.dispatchEvent(stored); expect(stored.defaultPrevented).toBe(false);
 });
 
