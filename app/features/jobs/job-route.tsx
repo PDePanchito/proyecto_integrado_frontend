@@ -5,6 +5,7 @@ import type { SessionView } from "../auth/session";
 import { WorkspaceLayout } from "../navigation/workspace-layout";
 import { jobsTitle } from "./job-access";
 import { JobCreate } from "./job-create";
+import { JobEdit } from "./job-edit";
 import { registerLinkStyle } from "./job-pagination";
 import { JobDetail } from "./job-detail";
 import { JobList } from "./job-list";
@@ -12,7 +13,7 @@ import { parseJobId } from "./job-query";
 
 export function loader({ params: { jobId, action } }: LoaderFunctionArgs) {
   const notFound = { status: 404, headers: { "Cache-Control": "private, no-store" } };
-  if (action !== undefined) throw new Response(null, notFound);
+  if (action !== undefined && (!["edit", "team"].includes(action) || parseJobId(jobId) === undefined)) throw new Response(null, notFound);
   // Preserve the uncached document 404 and session shell on direct requests.
   if (jobId !== undefined && jobId !== "new" && parseJobId(jobId) === undefined) return data(null, notFound);
   return null;
@@ -29,7 +30,7 @@ export default function JobRoute() {
   const session = useOutletContext<SessionView | undefined>();
   const outletVisible = !useContext(SessionReadContext)?.suspended;
   const { key } = useLocation();
-  const { jobId } = useParams();
+  const { jobId, action } = useParams();
   if (!session) throw new Response(null, { status: 404 });
   const role = session.user.role;
   const readKey = JSON.stringify([session.user.id, role, session.expiresAt, key]);
@@ -39,6 +40,10 @@ export default function JobRoute() {
     {role === "management" && <JobCreate key={JSON.stringify([session.user.id, role, session.expiresAt])} />}
   </WorkspaceLayout>;
   if (jobId !== undefined && id === undefined) throw new Response(null, { status: 404 });
+  if (action === "edit" || action === "team") return <WorkspaceLayout session={session} focusKey={readKey} focusHeading={outletVisible}
+    screen={role === "management" ? { label: action === "edit" ? "Editar obra" : "Cambiar equipo", description: "Actualiza la obra y revisa los cambios antes de guardar." } : undefined}>
+    {role === "management" && <JobEdit key={JSON.stringify([session.user.id, role, session.expiresAt, id, action])} id={id!} mode={action} />}
+  </WorkspaceLayout>;
   if (role === "warehouse") return <WorkspaceLayout session={session} focusKey={readKey} focusHeading={outletVisible} screen={undefined} />;
   if (id === undefined) {
     return <WorkspaceLayout session={session} focusKey={readKey} focusHeading={outletVisible} screen={{

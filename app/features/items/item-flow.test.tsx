@@ -267,7 +267,9 @@ it("recovers from a list read error via retry and discards out-of-order response
 });
 
 it("clears protected item detail through SessionBoundary when a 401 response body stalls", async () => {
-  vi.useFakeTimers({ shouldAdvanceTime: true });
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  let resolveItem!: (response: Response) => void;
+  const pendingItem = new Promise<Response>(resolve => { resolveItem = resolve; });
   const stalledBody = new ReadableStream({
     start() {
       // Keep the 401 stream open so the client deadline triggers B1.
@@ -275,21 +277,24 @@ it("clears protected item detail through SessionBoundary when a 401 response bod
   });
   const fetcher = vi.fn()
     .mockResolvedValueOnce(Response.json(session("management")))
-    .mockResolvedValueOnce(Response.json(itemFixture))
+    .mockReturnValueOnce(pendingItem)
     .mockResolvedValueOnce(Response.json({ items: [warehouseFixture], total: 1, limit: 100, offset: 0 }))
     .mockResolvedValueOnce(new Response(stalledBody, { status: 401 }));
   vi.stubGlobal("fetch", fetcher);
 
-  open("/items/101", "management", true);
-
-  await screen.findByRole("heading", { name: "Ficha del artículo" });
+  await act(async () => { open("/items/101", "management", true); });
+  // The route heading renders before the detail request has completed.
+  expect(screen.getByRole("heading", { name: "Ficha del artículo" })).toBeVisible();
+  expect(screen.queryByText(itemFixture.name)).toBeNull();
+  await act(async () => { resolveItem(Response.json(itemFixture)); });
   expect(screen.getByText(itemFixture.name)).toBeVisible();
-  await waitFor(() => expect(fetcher).toHaveBeenCalledTimes(4));
+  expect(fetcher).toHaveBeenCalledTimes(4);
 
-  await act(async () => {
-    await vi.advanceTimersByTimeAsync(15_000);
-  });
+  await act(async () => { await vi.advanceTimersByTimeAsync(14_999); });
+  expect(screen.getByText(itemFixture.name)).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "Iniciar sesión" })).toBeNull();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1); });
 
-  expect(await screen.findByRole("heading", { name: "Iniciar sesión" })).toBeVisible();
+  expect(screen.getByRole("heading", { name: "Iniciar sesión" })).toBeVisible();
   expect(screen.queryByText(itemFixture.name)).toBeNull();
 });

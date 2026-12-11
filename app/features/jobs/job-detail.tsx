@@ -1,8 +1,8 @@
 import { Button } from "@heroui/react";
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
-import { Link, useLocation } from "react-router";
 import { JobFiles } from "../files/job-files";
+import { createPortal } from "react-dom";
+import { Link, useLocation, useNavigate } from "react-router";
 import { CollectionFeedback } from "../../components/collection-feedback";
 import { AppError } from "../../lib/http/errors";
 import type { JobAssignment, JobDetail as JobRecord, JobReadRole } from "./job";
@@ -75,7 +75,9 @@ const offlineFeedback = describeError(new AppError("NETWORK", "cargar la obra", 
 
 export function JobDetail({ id, userId, role, outletVisible }: { id: number; userId: number; role: JobReadRole; outletVisible: boolean }) {
   const [showFiles, setShowFiles] = useState(false);
+  const [filesClosed, setFilesClosed] = useState(false);
   const { state } = useLocation();
+  const navigate = useNavigate();
   const fromAgenda = typeof state?.agendaSearch === "string";
   const search: unknown = fromAgenda ? state.agendaSearch : state?.registerSearch;
   // Only the query is retained. The pathname is fixed, even for manipulated history state.
@@ -85,6 +87,12 @@ export function JobDetail({ id, userId, role, outletVisible }: { id: number; use
   };
   const request = useMemo(() => (signal: AbortSignal) => jobsApi.getJob(id, role, signal), [id, role]);
   const { read, pending, offline, interrupted, retry } = useJobRead(request, describeError, true);
+  // Keep the upload mounted while the parent read is suspended/revalidating.
+  // SessionBoundary and the route key still destroy it on session/job departure.
+  useLayoutEffect(() => {
+    if (read.state === "ready") setFilesClosed(read.result.status === "finalizada");
+    else if (read.state === "error" && ["none", "return-to-list", "sign-in"].includes(read.feedback.recovery)) setShowFiles(false);
+  }, [read]);
   const region = useRef<HTMLElement>(null);
   const feedback = pending ? undefined : interrupted ? offlineFeedback : read.state === "error" ? read.feedback : undefined;
   const showOffline = offline && interrupted && !pending;
@@ -101,9 +109,12 @@ export function JobDetail({ id, userId, role, outletVisible }: { id: number; use
         } : undefined} />
         : read.state === "ready" ? <>
           <DetailRecord job={read.result} />
-          {(["management", "supervisor", "technician"] as JobReadRole[]).includes(role) && (showFiles
-            ? <JobFiles jobId={id} userId={userId} role={role} closed={read.result.status === "finalizada"} />
-            : <Button variant="secondary" className="min-h-11 w-fit" onPress={() => setShowFiles(true)}>Ver fotos y archivos</Button>)}
+          {(["management", "supervisor", "technician"] as JobReadRole[]).includes(role) && !showFiles &&
+            <Button variant="secondary" className="min-h-11 w-fit" onPress={() => setShowFiles(true)}>Ver fotos y archivos</Button>}
+          {role === "management" && read.result.status === "en_proceso" && <div className="flex flex-wrap gap-3">
+            <Button variant="secondary" onPress={() => void navigate(`/jobs/${id}/edit`, { state })}>Editar datos</Button>
+            <Button variant="secondary" onPress={() => void navigate(`/jobs/${id}/team`, { state })}>Cambiar equipo</Button>
+          </div>}
         </>
           : <CollectionFeedback state="loading" message={read.state === "loading" && read.slow
             ? "Omega está tardando en responder…" : "Cargando la obra…"} />}
@@ -115,6 +126,9 @@ export function JobDetail({ id, userId, role, outletVisible }: { id: number; use
     <div className={detailStyle}>
       <Link className={`${registerLinkStyle} w-fit max-w-full`} to={register}>{fromAgenda ? "Volver a la agenda" : "Volver al registro"}</Link>
       {!showOffline && results}
+      <div hidden={!outletVisible || read.state !== "ready" || Boolean(feedback)}>
+        {showFiles && <JobFiles jobId={id} userId={userId} role={role} closed={filesClosed} />}
+      </div>
     </div>
     {showOffline && createPortal(results, document.getElementById("contenido")!)}
   </>;

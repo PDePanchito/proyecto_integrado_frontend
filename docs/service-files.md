@@ -30,9 +30,10 @@ and PDF documents remain uncompressed by this adapter.
 
 ## Remaining integration
 
-D6 still needs its backend contract for sheet drafts, checklist/service types,
-hours/materials, submission/idempotency, correction versions and transactional
-attachment approval. B5 alone neither enforces three photos/signature completeness
+The delivered [D6 contract](https://github.com/PDePanchito/proyecto_integrado_backend/blob/master/docs/service-sheets-api-contract.md)
+now defines sheet drafts, checklist/service types, hours/materials, submission/idempotency,
+correction versions and transactional attachment approval. Their frontend integration
+remains separate from this job-files panel. B5 alone neither enforces three photos/signature completeness
 nor creates or approves a sheet. No such endpoints are invented here.
 
 The B5 document's original WorkAccessPort paragraph is stale: the current provider
@@ -56,7 +57,12 @@ storage configuration and real API acceptance still require separate verificatio
   Discarding an attempted upload requires confirmation, refreshes the list and never
   deletes server data. Navigation/reload warns about the pending selection.
 - Refresh lists current server metadata; it does not count job-level photos as a
-  complete service sheet. Session suspension cancels requests. Logout/expiry removes
+  complete service sheet. Session suspension cancels requests, but the job detail keeps
+  the selected bytes, preview and prepared upload UUID mounted in the hidden protected
+  outlet. They become available only after session and job revalidation succeed;
+  retry is explicit and reuses the same operation. A definitive job-access denial or
+  revalidated closure discards the upload; a recoverable read failure keeps it hidden
+  until retry succeeds. Logout/expiry removes
   protected UI and local previews. Leaving the job/session may lose an uncertain
   operation; inspect stored files before selecting the same evidence again.
 - Authenticated content links use only `/api/files/:id/content` in a separate tab.
