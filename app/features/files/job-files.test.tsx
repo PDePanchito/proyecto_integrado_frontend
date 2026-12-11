@@ -250,3 +250,47 @@ it("makes the entire HeroUI radio control clickable", async () => {
   await userEvent.click(radio.closest('label')!.querySelector('[data-slot="radio-control"]')!);
   expect(radio).toBeChecked();
 });
+
+const pagedFiles = Array.from({ length: 21 }, (_, i) => ({ ...stored, id: i + 1 }));
+it.each(["next", "previous", "refresh"])("hides stale file links and delete controls during delayed %s page loading", async direction => {
+  const { fetcher } = setup(pagedFiles); await screen.findByText("Antes · Archivo 1"); select();
+  if (direction !== "next") { await userEvent.click(screen.getByRole("button", { name: "Siguiente" })); await screen.findByText("Antes · Archivo 21"); }
+  const pending = deferred<Response>(); fetcher.mockReturnValueOnce(pending.promise);
+  await userEvent.click(screen.getByRole("button", { name: direction === "next" ? "Siguiente" : direction === "previous" ? "Anterior" : "Actualizar archivos" }));
+  expect(screen.queryByRole("list", { name: "Archivos almacenados" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("link", { name: /Abrir imagen/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /Eliminar archivo/ })).not.toBeInTheDocument();
+  expect(screen.queryByRole("navigation", { name: "Páginas de archivos" })).not.toBeInTheDocument();
+  expect(screen.getByText("Cargando archivos…")).toBeVisible();
+  expect(screen.getByAltText("Vista previa local de la foto seleccionada")).toBeVisible();
+  const offset = direction === "next" ? 20 : 0;
+  await act(async () => pending.resolve(Response.json({ items: pagedFiles.slice(offset, offset + 20), total: 21, limit: 20, offset })));
+  expect(await screen.findByText(`Página ${offset / 20 + 1} · 21 archivos`)).toBeVisible();
+  expect(screen.getByRole("button", { name: `Eliminar archivo ${offset + 1}` })).toBeEnabled();
+  expect(fetcher.mock.calls.filter(([, init]) => init?.method === "DELETE")).toHaveLength(0);
+});
+it("retries the requested page after failure without restoring previous file actions", async () => {
+  const { fetcher } = setup(pagedFiles); await screen.findByText("Antes · Archivo 1");
+  fetcher.mockResolvedValueOnce(Response.json({ code: "STORAGE_UNAVAILABLE" }, { status: 503 }));
+  await userEvent.click(screen.getByRole("button", { name: "Siguiente" })); await screen.findByRole("alert");
+  expect(screen.queryByRole("list", { name: "Archivos almacenados" })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+  expect(await screen.findByText("Antes · Archivo 21")).toBeVisible();
+  expect(new URL(String(fetcher.mock.calls.at(-1)![0])).searchParams.get("offset")).toBe("20");
+});
+it.each([200, 401])("ignores a superseded page response with HTTP %s after refresh", async status => {
+  const { fetcher } = setup(pagedFiles, "technician", false, true); await screen.findByText("Antes · Archivo 1");
+  const pending = deferred<Response>(); fetcher.mockReturnValueOnce(pending.promise);
+  await userEvent.click(screen.getByRole("button", { name: "Siguiente" })); const signal = fetcher.mock.calls.at(-1)![1]!.signal!;
+  await userEvent.click(screen.getByRole("button", { name: "Actualizar archivos" })); await screen.findByText("Página 1 · 21 archivos"); expect(signal.aborted).toBe(true);
+  await act(async () => pending.resolve(Response.json(status === 200 ? { items: pagedFiles.slice(20), total: 21, limit: 20, offset: 20 } : { code: "SESSION_REQUIRED" }, { status })));
+  expect(screen.getByText("Página 1 · 21 archivos")).toBeVisible(); expect(screen.queryByText("Antes · Archivo 21")).not.toBeInTheDocument();
+  expect(screen.queryByRole("heading", { name: "Iniciar sesión" })).not.toBeInTheDocument();
+});
+it("shows an empty page when the collection shrinks, then refreshes safely", async () => {
+  const { fetcher } = setup(pagedFiles); await screen.findByText("Antes · Archivo 1");
+  fetcher.mockResolvedValueOnce(Response.json({ items: [], total: 20, limit: 20, offset: 20 }));
+  await userEvent.click(screen.getByRole("button", { name: "Siguiente" })); expect(await screen.findByText("Sin archivos en esta página")).toBeVisible();
+  expect(screen.queryByRole("button", { name: /Eliminar archivo/ })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("button", { name: "Actualizar archivos" })); expect(await screen.findByText("Antes · Archivo 1")).toBeVisible();
+});

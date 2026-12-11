@@ -9,7 +9,11 @@ import "./styles.css";
 
 // Browser-only fixture; never imported by an application entry point.
 let fail = false;
-let records: StoredFile[] = [];
+const pagination = new URLSearchParams(window.location.search).has("pagination");
+let releasePage: (() => void) | undefined;
+let records: StoredFile[] = pagination ? Array.from({ length: 21 }, (_, index) => ({ id: index + 101, jobId: 7, sheetId: null, uploadedBy: 9,
+  kind: "photo", slot: "before", contentType: "image/jpeg", byteSize: 1024, checksumSha256: "a".repeat(64),
+  immutableAt: null, createdAt: "2026-12-10T12:00:00Z" })) : [];
 const receipts = new Map<string, StoredFile>();
 window.fetch = async (input, init) => {
   const url = new URL(String(input));
@@ -29,6 +33,7 @@ window.fetch = async (input, init) => {
     return Response.json(file, { status: 201, headers: { Location: `/api/files/${file.id}` } });
   }
   const offset = Number(url.searchParams.get("offset"));
+  if (pagination && offset === 20) await new Promise<void>(resolve => { releasePage = resolve; });
   return Response.json({ items: records.slice(offset, offset + 20), total: records.length, limit: 20, offset });
 };
 const previewRole = "technician";
@@ -37,6 +42,7 @@ createRoot(document.getElementById("root")!).render(<I18nProvider locale="es-CL"
   <main className="mx-auto grid max-w-4xl gap-5 p-4 text-foreground sm:p-8">
     <header className="flex flex-wrap items-center justify-between gap-3"><div><p className="font-semibold text-accent">OMEGA · FYAG</p><h1 className="text-2xl font-semibold">Mantención de cámara de frío</h1></div><ThemeSwitch /></header>
     <p>Datos ficticios · vista previa local. Sin almacenamiento real ni descarga de contenido.</p>
+    {pagination && <Button variant="secondary" className="min-h-11 w-fit" onPress={() => { releasePage?.(); releasePage = undefined; }}>Completar página demorada</Button>}
     <RouterProvider router={router} />
     <Button variant="secondary" className="w-fit" onPress={() => { fail = true; }}>Simular falla en próxima solicitud</Button>
   </main>

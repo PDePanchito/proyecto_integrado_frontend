@@ -45,6 +45,10 @@ storage configuration and real API acceptance still require separate verificatio
 
 - `listFiles(jobId, offset, signal)` reads 20 records per page, including sheet-associated
   evidence. It validates the page envelope, job scope and metadata before rendering.
+  The panel binds each result to its requested job and offset. Changing pages hides
+  previous links and delete actions until the matching response arrives, while
+  preserving the upload selection. Retry targets the requested page; refresh returns
+  to the first page and ignores superseded responses.
 - Technicians can select one JPEG/PNG/WebP photo (before/during/after) or PDF at a
   time for an open job. MIME/size checks are preliminary; the server verifies bytes.
   The native file picker is triggered by a HeroUI button through React Aria FileTrigger.
@@ -81,7 +85,8 @@ storage configuration and real API acceptance still require separate verificatio
 
 Run `yarn vite --config examples/files/vite.config.ts --port 4336` for the isolated
 HeroUI demo. It uses synthetic in-memory receipts and simulates one failed request;
-reload resets it. It does not test R2, real authentication, binary validation or content
+reload resets it. Add `?pagination` to start with 21 records and hold the second
+page until "Completar página demorada" is pressed. It does not test R2, real authentication, binary validation or content
 streaming. Production entry points never import this preview. Tests cover validation,
 permissions, pagination, cancellation, expiry, duplicate actions and safe recovery.
 

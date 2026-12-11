@@ -16,8 +16,9 @@ export function JobFiles({ jobId, userId, role, closed }: { jobId: number; userI
   const [offset, setOffset] = useState(0);
   const [message, setMessage] = useState("");
   const [error, setError] = useState<string>();
-  const request = useMemo(() => (signal: AbortSignal) => api.listFiles(jobId, offset, signal), [jobId, offset]);
+  const request = useMemo(() => async (signal: AbortSignal) => ({ ...await api.listFiles(jobId, offset, signal), jobId, offset }), [jobId, offset]);
   const { read, retry } = useJobRead(request, describe);
+  const page = read.state === "ready" && read.result.jobId === jobId && read.result.offset === offset ? read.result : undefined;
   const action = useFileAction();
   const feedback = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { if (error) feedback.current?.focus(); }, [error]);
@@ -39,13 +40,13 @@ export function JobFiles({ jobId, userId, role, closed }: { jobId: number; userI
     {closed && <p>La obra está finalizada: puedes consultar sus archivos, pero no agregar nuevos.</p>}
     {error && <div ref={feedback} tabIndex={-1}><CollectionFeedback state="error" message={error} onRetry={() => { setError(undefined); refresh(); }} /></div>}
     <p role="status">{action.busy ? "Eliminando archivo…" : message}</p>
-    {read.state === "loading" ? <CollectionFeedback state="loading" message={read.slow ? "Omega está tardando en responder…" : "Cargando archivos…"} />
-      : read.state === "error" ? <CollectionFeedback state="error" message={read.message} onRetry={retry} />
+    {read.state === "error" ? <CollectionFeedback state="error" message={read.message} onRetry={retry} />
+      : !page ? <CollectionFeedback state="loading" message={read.state === "loading" && read.slow ? "Omega está tardando en responder…" : "Cargando archivos…"} />
       : <>
-        {read.result.items.length === 0 ? <CollectionFeedback state="empty" title="Sin archivos en esta página"
+        {page.items.length === 0 ? <CollectionFeedback state="empty" title="Sin archivos en esta página"
           message="Todavía no hay evidencias disponibles aquí. Actualiza para consultar la primera página." />
           : <ul aria-label="Archivos almacenados" className="grid min-w-0 gap-3 sm:grid-cols-2">
-            {read.result.items.map(file => <li key={file.id} className="grid min-w-0 content-start gap-3 rounded-xl border border-separator bg-surface p-4">
+            {page.items.map(file => <li key={file.id} className="grid min-w-0 content-start gap-3 rounded-xl border border-separator bg-surface p-4">
               <h3 className="font-semibold">{fileLabels[file.slot]} · Archivo {file.id}</h3>
               <p className="text-sm text-muted">{file.kind === "document" ? "PDF" : file.contentType.replace("image/", "").toUpperCase()} · {(file.byteSize / 1024).toLocaleString("es-CL", { maximumFractionDigits: 0 })} KiB</p>
               <time className="text-sm" dateTime={file.createdAt}>{dates.format(new Date(file.createdAt))}</time>
@@ -61,8 +62,8 @@ export function JobFiles({ jobId, userId, role, closed }: { jobId: number; userI
           </ul>}
         <nav aria-label="Páginas de archivos" className="flex flex-wrap items-center gap-3">
           <Button variant="secondary" className="min-h-11" isDisabled={offset === 0 || action.disabled} onPress={() => setOffset(n => Math.max(0, n - 20))}>Anterior</Button>
-          <p className="text-sm">Página {offset / 20 + 1} · {read.result.total} archivos</p>
-          <Button variant="secondary" className="min-h-11" isDisabled={offset + 20 >= read.result.total || offset > 2147483627 || action.disabled} onPress={() => setOffset(n => n + 20)}>Siguiente</Button>
+          <p className="text-sm">Página {offset / 20 + 1} · {page.total} archivos</p>
+          <Button variant="secondary" className="min-h-11" isDisabled={offset + 20 >= page.total || offset > 2147483627 || action.disabled} onPress={() => setOffset(n => n + 20)}>Siguiente</Button>
         </nav>
       </>}
   </section>;
