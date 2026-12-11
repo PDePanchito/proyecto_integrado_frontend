@@ -116,7 +116,8 @@ it("filters the operations the system performed automatically", async () => {
   await waitFor(() => expect(eventQueries(fetcher).at(-1)).toEqual({ actor: "system", limit: "20", offset: "0" }));
 });
 
-it("explains invalid filters next to the field and does not query", async () => {
+it.each(["desktop", "iOS"])("explains invalid filters next to the field and does not query (%s)", async platform => {
+  if (platform === "iOS") vi.spyOn(navigator, "platform", "get").mockReturnValue("iPhone");
   const fetcher = serve();
   const user = userEvent.setup();
   render(<AuditHistory />);

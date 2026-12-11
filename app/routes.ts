@@ -3,6 +3,7 @@ import { index, route, type RouteConfig } from "@react-router/dev/routes";
 export default [
   index("routes/_index.tsx"),
   route("clients/:clientId?/:action?", "features/clients/client-route.tsx"),
+  route("items/:itemId?/:action?", "features/items/item-route.tsx"),
   route("jobs/:jobId?/:action?", "features/jobs/job-route.tsx"),
   route("agenda", "features/jobs/agenda-route.tsx"),
   route("panel/:section", "features/navigation/protected-route.tsx"),
