@@ -96,6 +96,18 @@ it.each(["VERSION_CONFLICT", "JOB_CLOSED", "SHEET_IMMUTABLE", "IDEMPOTENCY_KEY_R
   const context = setup(); context.submit.mockResolvedValueOnce(Response.json({ code }, { status: 409 })); await review(); await confirm();
   expect(await screen.findByRole("button", { name: "Consultar hoja guardada" })).toBeVisible(); expect(screen.getByRole("button", { name: "Enviar hoja" })).toBeDisabled();
   expect(context.submit).toHaveBeenCalledOnce();
+  await userEvent.click(screen.getByRole("button", { name: "Volver al borrador" }));
+  expect(screen.getByRole("alertdialog", { name: "¿Dejar este envío?" })).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Cancelar" }));
+  expect(screen.getByRole("button", { name: "Enviar hoja" })).toBeDisabled();
+  expect(screen.queryByRole("form")).not.toBeInTheDocument();
+  const pending = deferred<Response>(); context.read.mockReturnValueOnce(pending.promise);
+  await userEvent.click(screen.getByRole("button", { name: "Volver al borrador" }));
+  await userEvent.click(screen.getByRole("button", { name: "Consultar hoja al volver" }));
+  await waitFor(() => expect(context.read).toHaveBeenCalledTimes(2));
+  expect(screen.queryByRole("form")).not.toBeInTheDocument(); expect(context.submit).toHaveBeenCalledOnce();
+  await act(async () => pending.resolve(Response.json(context.value)));
+  expect(await screen.findByRole("form")).toBeVisible();
 });
 it("reads back a completed operation after its response was lost without creating a new key", async () => {
   const context = setup(); context.submit.mockImplementationOnce(async () => { context.value = approvedSheetFixture(context.value); throw new TypeError("lost"); });

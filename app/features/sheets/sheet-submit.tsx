@@ -23,7 +23,7 @@ export function SheetSubmit({ current, scope, catalog, closed, disabled, stale, 
   const issues = submissionIssues(current, catalog);
   const reload = stale || feedback?.recovery === "reload";
   const locked = action.disabled || disabled || closed || reload || scope.role !== "technician";
-  const guarded = Boolean(operation) || action.busy;
+  const guarded = Boolean(operation) || action.busy || reload;
   useLayoutEffect(() => { heading.current?.focus(); }, []);
   useLayoutEffect(() => { if (feedback || approved) status.current?.focus(); }, [feedback, approved]);
   function submit() {
