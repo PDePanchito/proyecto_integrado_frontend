@@ -7,7 +7,7 @@ import { validateSupplier } from "./supplier-validation";
 const signal = () => new AbortController().signal;
 const input = (value = supplier, mode: "create" | "edit" | "contact" = "edit") => validateSupplier(supplierDraft(value), mode).value;
 const sent = (fetcher: ReturnType<typeof vi.fn>, index = 0) => JSON.parse(fetcher.mock.calls[index][1].body);
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 it("lists with limit/offset only and rejects pagination overflow before transport", async () => {
   const fetcher = vi.fn().mockResolvedValue(Response.json({ items: [supplierWithoutBankFixture], total: 21, limit: 20, offset: 20 }));
@@ -118,10 +118,52 @@ it.each([
   const failure = await saveSupplier(input(), supplier, "edit", signal()).catch(error => error);
   expect(supplierError(failure)).toMatch(message);
 });
-it("ends the session on 401 unless the request was cancelled", async () => {
+const operations = [
+  ["list", (abort: AbortSignal) => listSuppliers(1, abort)],
+  ["detail", (abort: AbortSignal) => getSupplier(21, abort)],
+  ["create", (abort: AbortSignal) => saveSupplier(input(supplier, "create"), undefined, "create", abort)],
+  ["edit", (abort: AbortSignal) => saveSupplier(input(), supplier, "edit", abort)],
+  ["status change", (abort: AbortSignal) => setSupplierActive(supplier, false, abort)],
+] as const;
+async function observeSessionEnd(test: (required: ReturnType<typeof vi.fn>) => Promise<void>) {
   const required = vi.fn(); window.addEventListener("omega:session-required", required);
+  try { await test(required); } finally { window.removeEventListener("omega:session-required", required); }
+}
+it.each(operations)("ends the session on a complete 401 from the %s request", (_name, run) => observeSessionEnd(async required => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ code: "SESSION_REQUIRED" }, { status: 401 })));
-  await expect(getSupplier(21, signal())).rejects.toMatchObject({ status: 401 });
-  expect(required).toHaveBeenCalledTimes(1);
-  window.removeEventListener("omega:session-required", required);
-});
+  await expect(run(signal())).rejects.toMatchObject({ status: 401, code: "SESSION_REQUIRED" });
+  expect(required).toHaveBeenCalledOnce();
+}));
+it.each(operations)("keeps a 401 whose body stalls past the deadline and ends the session for the %s request", (_name, run) => observeSessionEnd(async required => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const cancel = vi.fn();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(new ReadableStream({ cancel }), { status: 401 })));
+  const rejected = expect(run(signal())).rejects.toMatchObject({ status: 401, code: "HTTP_401" });
+  await vi.advanceTimersByTimeAsync(14_999);
+  expect(required).not.toHaveBeenCalled(); expect(cancel).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(1);
+  await rejected;
+  expect(required).toHaveBeenCalledOnce(); expect(cancel).toHaveBeenCalledOnce();
+}));
+it.each(operations)("does not end the session when the caller cancels the %s request before its 401 arrives", (_name, run) => observeSessionEnd(async required => {
+  let respond!: (response: Response) => void;
+  vi.stubGlobal("fetch", vi.fn().mockReturnValue(new Promise<Response>(resolve => { respond = resolve; })));
+  const controller = new AbortController();
+  const pending = run(controller.signal);
+  controller.abort();
+  respond(Response.json({ code: "SESSION_REQUIRED" }, { status: 401 }));
+  await expect(pending).rejects.toBe(controller.signal.reason);
+  expect(required).not.toHaveBeenCalled();
+}));
+it.each(operations)("does not end the session when the caller cancels the %s request while its 401 body stalls", (_name, run) => observeSessionEnd(async required => {
+  const cancel = vi.fn();
+  const fetcher = vi.fn().mockResolvedValue(new Response(new ReadableStream({ cancel }), { status: 401 }));
+  vi.stubGlobal("fetch", fetcher);
+  const controller = new AbortController();
+  const pending = run(controller.signal);
+  await vi.waitFor(() => expect(fetcher).toHaveBeenCalledOnce());
+  await new Promise(resolve => setTimeout(resolve, 0));
+  controller.abort();
+  await expect(pending).rejects.toBe(controller.signal.reason);
+  expect(cancel).toHaveBeenCalledOnce(); expect(required).not.toHaveBeenCalled();
+}));

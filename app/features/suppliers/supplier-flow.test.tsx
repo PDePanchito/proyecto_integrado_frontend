@@ -1,4 +1,4 @@
-import { act, render, screen, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, Outlet, RouterProvider } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
@@ -14,7 +14,16 @@ function open(path: string, role = "finance", withBoundary = false) {
   render(<RouterProvider router={router} />); return router;
 }
 const body = (fetcher: ReturnType<typeof vi.fn>, method: string) => JSON.parse(fetcher.mock.calls.find(call => call[1]?.method === method)![1].body);
-afterEach(() => { vi.unstubAllGlobals(); });
+// Answers session checks with an active Finance session and every supplier request with `reply`.
+function serve(reply: (method: string, path: string) => Response | Promise<Response>) {
+  const fetcher = vi.fn((url: URL, init?: RequestInit) => {
+    const { pathname, search } = new URL(url);
+    return pathname.startsWith("/api/auth/session") ? Promise.resolve(Response.json(session("finance")))
+      : Promise.resolve(reply(init?.method ?? "GET", pathname + search));
+  });
+  vi.stubGlobal("fetch", fetcher); return fetcher;
+}
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); localStorage.clear(); });
 
 it("lets Finance create a supplier with a bank account and shows the saved ficha", async () => {
   const user = userEvent.setup();
@@ -161,12 +170,37 @@ it("keeps the ficha and asks to reread it when deactivation fails", async () => 
   expect(screen.queryByRole("button", { name: "Desactivar proveedor" })).toBeNull();
   expect(screen.getByRole("link", { name: "Consultar ficha actual" })).toHaveAttribute("href", "/suppliers/21");
 });
-it.each(["read", "save"])("clears protected supplier data after a %s request returns 401", async operation => {
-  const fetcher = vi.fn().mockResolvedValueOnce(Response.json(session("finance")));
-  if (operation === "save") fetcher.mockResolvedValueOnce(Response.json(supplier));
-  fetcher.mockResolvedValue(Response.json({ code: "SESSION_REQUIRED" }, { status: 401 })); vi.stubGlobal("fetch", fetcher);
+const unauthorized = {
+  complete: () => Response.json({ code: "SESSION_REQUIRED" }, { status: 401 }),
+  // Headers arrive but the body never ends: only the shared deadline can settle the request.
+  stalled: () => new Response(new ReadableStream(), { status: 401 }),
+};
+it.each(["complete", "stalled"] as const)("ends the session when the ficha read gets a %s 401", async kind => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const fetcher = serve(() => unauthorized[kind]());
+  open("/suppliers/21", "finance", true);
+  await waitFor(() => expect(fetcher.mock.calls.some(([url]) => new URL(url).pathname === "/api/suppliers/21")).toBe(true));
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+  expect(await screen.findByRole("heading", { name: "Iniciar sesión" })).toBeVisible();
+  expect(screen.queryByText(supplier.legalName)).toBeNull();
+});
+it.each([
+  ["complete", "save"], ["stalled", "save"], ["complete", "status change"], ["stalled", "status change"],
+] as const)("removes the visible ficha and bank data when a %s 401 answers the %s", async (kind, operation) => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const fetcher = serve(method => method === "PATCH" ? unauthorized[kind]() : Response.json(supplier));
   open(operation === "save" ? "/suppliers/21/edit" : "/suppliers/21", "finance", true);
-  if (operation === "save") await userEvent.click(await screen.findByRole("button", { name: "Guardar proveedor" }));
+  if (operation === "save") {
+    expect(await screen.findByDisplayValue("DEMO-0000-0001")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Guardar proveedor" }));
+  } else {
+    expect(await screen.findByText("DEMO-0000-0001")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Desactivar proveedor" }));
+    await userEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Sí, desactivar proveedor" }));
+  }
+  await waitFor(() => expect(fetcher.mock.calls.some(([, init]) => init?.method === "PATCH")).toBe(true));
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
   expect(await screen.findByRole("heading", { name: "Iniciar sesión" })).toBeVisible();
   expect(screen.queryByText("DEMO-0000-0001")).toBeNull(); expect(screen.queryByDisplayValue("DEMO-0000-0001")).toBeNull();
+  expect(screen.queryByText(supplier.legalName)).toBeNull(); expect(screen.queryByDisplayValue(supplier.legalName)).toBeNull();
 });

@@ -1,5 +1,5 @@
 import { createHttpClient } from "../../lib/http/client";
-import { AppError } from "../../lib/http/errors";
+import { AppError, isTimeoutError } from "../../lib/http/errors";
 import { translateSessionError } from "../auth/session-errors";
 import { maxInteger, pageSize } from "../clients/client";
 import { normalizeRut } from "../clients/rut";
@@ -69,10 +69,16 @@ function translate(body: unknown, status: number, editing = false) {
 function request(editing = false) { return createHttpClient({ baseUrl: new URL("/api/", window.location.origin).href, translateError: (body, status) => translate(body, status, editing) }); }
 const options = { credentials: "same-origin", cache: "no-store" } as const;
 const headers = { "Content-Type": "application/json", "X-Omega-Request": "1" };
+// The shared deadline keeps a received 401 even when its body stalls, so the session still ends.
+const deadline = { preserveClientErrors: true } as const;
 async function authenticated<T>(operation: Promise<T>, signal: AbortSignal): Promise<T> {
-  try { return await operation; }
-  catch (error) {
-    if (!signal.aborted && error instanceof AppError && error.status === 401) window.dispatchEvent(new Event("omega:session-required"));
+  try {
+    const result = await operation;
+    signal.throwIfAborted();
+    return result;
+  } catch (error) {
+    if (signal.aborted && !isTimeoutError(signal.reason)) throw error;
+    if (error instanceof AppError && error.status === 401) window.dispatchEvent(new Event("omega:session-required"));
     throw error;
   }
 }
@@ -81,10 +87,10 @@ export function listSuppliers(page: number, signal: AbortSignal): Promise<Suppli
   if (!Number.isInteger(page) || page < 1 || offset > maxInteger) throw new Error("Invalid supplier page");
   return authenticated(request()(`suppliers?limit=${pageSize}&offset=${offset}`, {
     ...options, signal, action: "cargar el listado de proveedores", decode: body => decodePage(body, offset),
-  }), signal);
+  }, deadline), signal);
 }
 export function getSupplier(id: number, signal: AbortSignal) {
-  return authenticated(request()("suppliers/" + id, { ...options, signal, action: "cargar la ficha del proveedor", decode: decodeSupplier }), signal);
+  return authenticated(request()("suppliers/" + id, { ...options, signal, action: "cargar la ficha del proveedor", decode: decodeSupplier }, deadline), signal);
 }
 function payload(value: SupplierInput, current: Supplier | undefined, mode: SupplierFormMode) {
   const contact = { name: value.contact.name, email: value.contact.email, phone: value.contact.phone };
@@ -103,14 +109,14 @@ export function saveSupplier(value: SupplierInput, current: Supplier | undefined
     ...options, signal, headers, action: "guardar el proveedor", method: current ? "PATCH" : "POST",
     body: JSON.stringify(current ? { ...body, version: current.version } : body),
     decode: (response, status) => { if (status !== (current ? 200 : 201)) throw new Error("Invalid save status"); return decodeSupplier(response); },
-  }), signal);
+  }, deadline), signal);
 }
 export function setSupplierActive(supplier: Supplier, isActive: boolean, signal: AbortSignal) {
   return authenticated(request(true)("suppliers/" + supplier.id, {
     ...options, signal, headers, method: "PATCH", action: isActive ? "reactivar el proveedor" : "desactivar el proveedor",
     body: JSON.stringify({ isActive, version: supplier.version }),
     decode: (response, status) => { if (status !== 200) throw new Error("Invalid save status"); return decodeSupplier(response); },
-  }), signal);
+  }, deadline), signal);
 }
 export function supplierError(error: unknown) {
   if (error instanceof AppError) {
