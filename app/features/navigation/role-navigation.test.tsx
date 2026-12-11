@@ -17,10 +17,10 @@ function openPreview(path: string) {
 }
 
 it.each([
-  ["management", ["Resumen", "Clientes", "Inventario", "Búsqueda por QR", "Obras", "Correcciones", "Usuarios", "Auditoría"]],
+  ["management", ["Resumen", "Clientes", "Inventario", "Búsqueda por QR", "Obras", "Agenda", "Correcciones", "Usuarios", "Auditoría"]],
   ["finance", ["Oficina", "Clientes", "Obras", "Cobros", "Usuarios"]],
   ["warehouse", ["Inventario", "Movimientos", "Búsqueda por QR"]],
-  ["supervisor", ["Mi equipo", "Obras", "Hojas de servicio"]],
+  ["supervisor", ["Mi equipo", "Obras", "Agenda", "Hojas de servicio"]],
   ["technician", ["Mi jornada", "Mis obras", "Hojas de servicio", "Registrar servicio"]],
   ["reader", ["Registros autorizados", "Registro de obras"]],
 ] as const)("opens the %s landing page and exposes its destinations", async (role, labels) => {
