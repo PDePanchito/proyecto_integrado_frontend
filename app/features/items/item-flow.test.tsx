@@ -330,3 +330,54 @@ it("displays stock alerts in catalog and detail only when warehouse balances suc
   expect(await within(table).findByText("Bajo")).toBeVisible();
   expect(within(table).getByText("Crítico / sin stock")).toBeVisible();
 });
+
+it("keeps selected warehouse on detail refresh, refetches balance and thresholds, and updates stock alert", async () => {
+  const secondWarehouse = { id: 8, name: "Bodega Norte Demo" };
+  let itemReads = 0;
+  let balanceReads = 0;
+
+  const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), window.location.origin);
+    if (url.pathname === "/api/inventory/lookups") {
+      return Response.json({ items: [warehouseFixture, secondWarehouse], total: 2, limit: 100, offset: 0 });
+    }
+    if (url.pathname === "/api/items/101") {
+      itemReads++;
+      return Response.json(
+        itemReads === 1
+          ? { ...itemFixture, version: 1, minimumStock: "10.000", criticalStock: "3.000" }
+          : { ...itemFixture, version: 2, minimumStock: "15.000", criticalStock: "5.000" },
+      );
+    }
+    if (url.pathname === "/api/inventory/balances") {
+      expect(url.searchParams.get("warehouseId")).toBe("8");
+      balanceReads++;
+      return Response.json({
+        items: [{ ...balanceFixture, warehouseId: 8, quantity: balanceReads === 1 ? "12.000" : "4.500" }],
+        total: 1,
+        limit: 1,
+        offset: 0,
+      });
+    }
+    throw new Error(`Unexpected fetch: ${url.pathname}${url.search}`);
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  open("/items/101", "management");
+
+  const selector = await screen.findByLabelText("Bodega para consultar existencias");
+  await userEvent.selectOptions(selector, "8");
+
+  expect(await screen.findByText("12.000 UN")).toBeVisible();
+  expect(screen.getByText("Normal")).toBeVisible();
+
+  await userEvent.click(screen.getByRole("button", { name: "Actualizar consulta" }));
+
+  expect(await screen.findByText("4.500 UN")).toBeVisible();
+  expect(await screen.findByText("Crítico")).toBeVisible();
+  expect(screen.getByLabelText("Bodega para consultar existencias")).toHaveValue("8");
+  expect(screen.getByText("15.000")).toBeVisible();
+  expect(screen.getByText("5.000")).toBeVisible();
+  expect(itemReads).toBe(2);
+  expect(balanceReads).toBe(2);
+});

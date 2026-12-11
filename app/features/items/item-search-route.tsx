@@ -55,6 +55,7 @@ export default function ItemSearchRoute() {
     activeRequest.current = null;
     requestSeq.current += 1;
     setWarehouseId(nextWarehouseId);
+    setCodeError(undefined);
     setLookup({ status: "idle" });
   }
 
@@ -248,7 +249,7 @@ export default function ItemSearchRoute() {
                 <WarehouseSelector selectedId={warehouseId} onChange={handleWarehouseChange} />
               </div>
 
-              <QrScanner onDetected={handleQrScan} disabled={warehouseId === undefined} />
+              <QrScanner onDetected={handleQrScan} disabled={warehouseId === undefined} scopeKey={warehouseId} />
 
               <form onSubmit={handleManualSubmit} className="grid gap-4 rounded-xl border border-separator p-4 sm:grid-cols-[1fr_auto] sm:items-end">
                 <LabeledField

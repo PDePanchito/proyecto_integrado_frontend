@@ -27,19 +27,26 @@ function cameraErrorMessage(error: unknown): string {
 export function QrScanner({
   onDetected,
   disabled = false,
+  scopeKey,
 }: {
   onDetected: (rawValue: string) => void;
   disabled?: boolean;
+  scopeKey?: string | number;
 }) {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const mountedRef = useRef(true);
+  const attemptRef = useRef(0);
+  const onDetectedRef = useRef(onDetected);
+  onDetectedRef.current = onDetected;
   const [active, setActive] = useState(false);
   const [starting, setStarting] = useState(false);
   const [notice, setNotice] = useState<string | undefined>();
 
   const stopCamera = useCallback(() => {
+    attemptRef.current += 1;
     if (timerRef.current !== null) {
       clearInterval(timerRef.current);
       timerRef.current = null;
@@ -53,11 +60,28 @@ export function QrScanner({
     if (videoRef.current) {
       videoRef.current.srcObject = null;
     }
-    setActive(false);
-    setStarting(false);
+    if (mountedRef.current) {
+      setActive(false);
+      setStarting(false);
+    }
   }, []);
 
-  useEffect(() => () => stopCamera(), [stopCamera]);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      stopCamera();
+    };
+  }, [stopCamera]);
+
+  useEffect(() => {
+    stopCamera();
+    setNotice(undefined);
+  }, [scopeKey, stopCamera]);
+
+  useEffect(() => {
+    if (disabled) stopCamera();
+  }, [disabled, stopCamera]);
 
   async function decodeVideoFrame(detector: BarcodeDetectorLike | undefined): Promise<string | undefined> {
     const video = videoRef.current;
@@ -97,12 +121,20 @@ export function QrScanner({
       return;
     }
 
+    const attempt = ++attemptRef.current;
     setStarting(true);
     try {
       const stream = await mediaDevices.getUserMedia({
         video: { facingMode: { ideal: "environment" } },
         audio: false,
       });
+      if (!mountedRef.current || attempt !== attemptRef.current) {
+        for (const track of stream.getTracks()) {
+          track.stop();
+        }
+        return;
+      }
+
       streamRef.current = stream;
       setActive(true);
       setStarting(false);
@@ -110,6 +142,10 @@ export function QrScanner({
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play().catch(() => {});
+        if (!mountedRef.current || attempt !== attemptRef.current) {
+          stopCamera();
+          return;
+        }
       }
 
       const globalDetector = (globalThis as unknown as { BarcodeDetector?: BarcodeDetectorConstructor }).BarcodeDetector;
@@ -117,13 +153,14 @@ export function QrScanner({
 
       let scanning = false;
       timerRef.current = setInterval(() => {
-        if (scanning) return;
+        if (!mountedRef.current || attempt !== attemptRef.current || scanning) return;
         scanning = true;
         void decodeVideoFrame(detector)
           .then(value => {
+            if (!mountedRef.current || attempt !== attemptRef.current) return;
             if (value) {
               stopCamera();
-              onDetected(value);
+              onDetectedRef.current(value);
             }
           })
           .finally(() => {
@@ -131,6 +168,7 @@ export function QrScanner({
           });
       }, 250);
     } catch (error) {
+      if (!mountedRef.current || attempt !== attemptRef.current) return;
       stopCamera();
       setNotice(cameraErrorMessage(error));
     }

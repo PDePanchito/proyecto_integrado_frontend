@@ -19,21 +19,31 @@ export function ItemDetail({
   manage,
   onUpdated,
   onRefresh,
+  selectedWarehouseId,
+  onWarehouseChange,
 }: {
   item: Item;
   manage: boolean;
   onUpdated: (saved: Item) => void;
   onRefresh?: () => void;
+  selectedWarehouseId?: number;
+  onWarehouseChange?: (warehouseId: number | undefined) => void;
 }) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<unknown>();
-  const [warehouseId, setWarehouseId] = useState<number | undefined>();
+  const [localWarehouseId, setLocalWarehouseId] = useState<number | undefined>();
+  const isControlledWarehouse = onWarehouseChange !== undefined;
+  const warehouseId = isControlledWarehouse ? selectedWarehouseId : localWarehouseId;
+  const handleWarehouseChange = isControlledWarehouse ? onWarehouseChange : setLocalWarehouseId;
   const [stockAttempt, setStockAttempt] = useState(0);
   const [stock, setStock] = useState<StockState>({ status: "idle" });
   const pending = useRef<AbortController | null>(null);
   const notice = useRef<HTMLDivElement>(null);
 
   useEffect(() => () => pending.current?.abort(), []);
+  useEffect(() => {
+    setFailure(undefined);
+  }, [item.id, item.version]);
   useEffect(() => {
     if (failure) notice.current?.focus();
   }, [failure]);
@@ -110,7 +120,7 @@ export function ItemDetail({
 
       <section className="space-y-3 rounded-xl border border-separator p-4">
         <h2 className="text-lg font-semibold">Existencias por bodega (solo lectura)</h2>
-        <WarehouseSelector selectedId={warehouseId} onChange={setWarehouseId} />
+        <WarehouseSelector selectedId={warehouseId} onChange={handleWarehouseChange} />
         {stock.status === "loading" && <p role="status">Consultando existencias…</p>}
         {stock.status === "error" && (
           <div role="alert" className="flex flex-wrap items-center gap-3 text-danger">

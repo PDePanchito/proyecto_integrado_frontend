@@ -211,3 +211,117 @@ it.each(["finance", "supervisor", "technician", "reader"])("denies %s access to 
   expect(screen.getByRole("alert")).toHaveTextContent(/no tiene permiso para consultar la búsqueda por QR/);
   expect(fetcher).not.toHaveBeenCalled();
 });
+
+it("stops tracks and does not start scanning when camera permission resolves after leaving /search", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  let resolveMedia!: (stream: MediaStream) => void;
+  const pendingMedia = new Promise<MediaStream>(resolve => { resolveMedia = resolve; });
+  const getUserMedia = vi.fn().mockReturnValueOnce(pendingMedia);
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia } });
+
+  const stopTrack = vi.fn();
+  const detect = vi.fn().mockResolvedValue([{ rawValue: "ART-002" }]);
+  class FakeBarcodeDetector {
+    detect = detect;
+  }
+  vi.stubGlobal("BarcodeDetector", FakeBarcodeDetector);
+
+  const fetcher = vi.fn()
+    .mockResolvedValueOnce(Response.json({ items: [warehouseFixture], total: 1, limit: 100, offset: 0 }));
+  vi.stubGlobal("fetch", fetcher);
+
+  const router = openSearch("warehouse");
+  await screen.findByText(/Bodega Central Demo Chillán/);
+
+  await userEvent.click(screen.getByRole("button", { name: "Activar cámara" }));
+  expect(getUserMedia).toHaveBeenCalledTimes(1);
+
+  await act(() => router.navigate("/items/101"));
+  expect(screen.getByText("Detalle artículo")).toBeVisible();
+
+  await act(async () => {
+    resolveMedia({ getTracks: () => [{ stop: stopTrack }] } as unknown as MediaStream);
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(600);
+  });
+
+  expect(stopTrack).toHaveBeenCalledTimes(1);
+  expect(detect).not.toHaveBeenCalled();
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  vi.useRealTimers();
+});
+
+it("cancels active camera scan on warehouse change so it neither queries the previous warehouse nor replaces a new search", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const stopTrack = vi.fn();
+  const stream = { getTracks: () => [{ stop: stopTrack }] } as unknown as MediaStream;
+  Object.defineProperty(navigator, "mediaDevices", {
+    configurable: true,
+    value: { getUserMedia: vi.fn().mockResolvedValue(stream) },
+  });
+  vi.spyOn(HTMLMediaElement.prototype, "play").mockResolvedValue();
+  Object.defineProperty(HTMLVideoElement.prototype, "readyState", { configurable: true, value: 4 });
+  Object.defineProperty(HTMLVideoElement.prototype, "videoWidth", { configurable: true, value: 320 });
+  Object.defineProperty(HTMLVideoElement.prototype, "videoHeight", { configurable: true, value: 240 });
+
+  let resolveDetection!: (codes: Array<{ rawValue?: string }>) => void;
+  const detect = vi.fn().mockReturnValueOnce(new Promise<Array<{ rawValue?: string }>>(resolve => {
+    resolveDetection = resolve;
+  }));
+  class FakeBarcodeDetector {
+    detect = detect;
+  }
+  vi.stubGlobal("BarcodeDetector", FakeBarcodeDetector);
+
+  const secondWarehouse = { id: 8, name: "Bodega Norte Demo" };
+  const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), window.location.origin);
+    if (url.pathname === "/api/inventory/lookups") {
+      return Response.json({ items: [warehouseFixture, secondWarehouse], total: 2, limit: 100, offset: 0 });
+    }
+    if (url.pathname === "/api/inventory/balances" && url.searchParams.get("warehouseId") === "8") {
+      return Response.json({
+        items: [{ ...balanceFixture, itemId: 102, itemCode: "ART-002", warehouseId: 8, quantity: "14.000" }],
+        total: 1,
+        limit: 1,
+        offset: 0,
+      });
+    }
+    if (url.pathname === "/api/items/102") {
+      return Response.json({ ...warehouseItemFixture, id: 102, itemCode: "ART-002", name: "Filtro Norte" });
+    }
+    throw new Error(`Unexpected fetch: ${url.pathname}${url.search}`);
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  openSearch("warehouse");
+  const select = await screen.findByLabelText("Bodega para consultar existencias");
+  await userEvent.selectOptions(select, "7");
+
+  await userEvent.click(screen.getByRole("button", { name: "Activar cámara" }));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(300);
+  });
+  expect(detect).toHaveBeenCalledTimes(1);
+
+  await userEvent.selectOptions(select, "8");
+  expect(stopTrack).toHaveBeenCalledTimes(1);
+
+  await userEvent.type(screen.getByRole("textbox", { name: /Código del artículo/ }), "ART-002");
+  await userEvent.click(screen.getByRole("button", { name: "Buscar artículo" }));
+
+  expect(await screen.findByText("14.000 UN")).toBeVisible();
+  expect(screen.getByText(/ART-002 · Filtro Norte/)).toBeVisible();
+
+  await act(async () => {
+    resolveDetection([{ rawValue: "ART-001" }]);
+    await Promise.resolve();
+    await vi.advanceTimersByTimeAsync(500);
+  });
+
+  expect(screen.getByText("14.000 UN")).toBeVisible();
+  expect(screen.getByText(/ART-002 · Filtro Norte/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Activar cámara" })).toBeVisible();
+  expect(fetcher.mock.calls.some(([input]) => String(input).includes("warehouseId=7"))).toBe(false);
+  vi.useRealTimers();
+});

@@ -16,7 +16,7 @@ import { validateItemSearchQuery } from "./item-validation";
 import { StockAlertBadge } from "./stock-alert-badge";
 import { WarehouseSelector } from "./warehouse-selector";
 
-type Result = { key: string; item?: Item; list?: ItemPage; error?: unknown };
+type Result = { baseKey: string; key: string; item?: Item; list?: ItemPage; error?: unknown };
 type StockMapState =
   | { status: "idle" }
   | { status: "loading" }
@@ -41,8 +41,9 @@ export default function ItemRoute() {
   const [searchInput, setSearchInput] = useState(rawQ);
   const [searchError, setSearchError] = useState<string | undefined>();
   const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<Result>({ key: "" });
+  const [result, setResult] = useState<Result>({ baseKey: "", key: "" });
   const [warehouseId, setWarehouseId] = useState<number | undefined>();
+  const [detailWarehouse, setDetailWarehouse] = useState<{ itemId?: string; warehouseId?: number }>({});
   const [stockMap, setStockMap] = useState<StockMapState>({ status: "idle" });
   const [stockAttempt, setStockAttempt] = useState(0);
   const [slowRead, setSlowRead] = useState(false);
@@ -68,7 +69,9 @@ export default function ItemRoute() {
     Number.isSafeInteger(page) &&
     (page - 1) * pageSize <= maxInteger;
 
-  const key = JSON.stringify([session?.user.id, role, itemId, action, page, rawQ.trim(), activeFilter, attempt]);
+  const baseKey = JSON.stringify([session?.user.id, role, itemId, action, page, rawQ.trim(), activeFilter]);
+  const key = JSON.stringify([baseKey, attempt]);
+  const detailWarehouseId = detailWarehouse.itemId === itemId ? detailWarehouse.warehouseId : undefined;
 
   useEffect(() => {
     setSearchInput(rawQ);
@@ -96,9 +99,9 @@ export default function ItemRoute() {
                 controller.signal,
               ),
             };
-        if (!controller.signal.aborted) setResult({ key, ...data });
+        if (!controller.signal.aborted) setResult({ baseKey, key, ...data });
       } catch (error) {
-        if (!controller.signal.aborted) setResult({ key, error });
+        if (!controller.signal.aborted) setResult({ baseKey, key, error });
       } finally {
         clearTimeout(timer);
         if (!controller.signal.aborted) setSlowRead(false);
@@ -109,7 +112,7 @@ export default function ItemRoute() {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [key, permissions.read, permissions.manage, valid, creating, editing, itemId, id, page, rawQ, activeFilter]);
+  }, [baseKey, key, permissions.read, permissions.manage, valid, creating, editing, itemId, id, page, rawQ, activeFilter]);
 
   const listItemsIds = useMemo(
     () => (result.key === key && result.list ? result.list.items.map(item => item.id) : []),
@@ -158,12 +161,21 @@ export default function ItemRoute() {
         ? "Ficha del artículo"
         : "Catálogo de artículos";
 
-  const item = result.key === key ? result.item : undefined;
+  const refreshingSameItem =
+    Boolean(itemId) &&
+    !creating &&
+    !editing &&
+    result.baseKey === baseKey &&
+    !result.error &&
+    Boolean(result.item);
+
+  const item = result.key === key ? result.item : refreshingSameItem ? result.item : undefined;
 
   function onSaved(saved: Item) {
     if (item && saved.id === item.id) {
-      const nextKey = JSON.stringify([session?.user.id, role, String(saved.id), undefined, page, rawQ.trim(), activeFilter, attempt]);
-      setResult({ key: nextKey, item: saved });
+      const nextBaseKey = JSON.stringify([session?.user.id, role, String(saved.id), undefined, page, rawQ.trim(), activeFilter]);
+      const nextKey = JSON.stringify([nextBaseKey, attempt]);
+      setResult({ baseKey: nextBaseKey, key: nextKey, item: saved });
     }
     navigate(`/items/${saved.id}`, { replace: true });
   }
@@ -236,7 +248,7 @@ export default function ItemRoute() {
     if (editing && !permissions.manage) {
       return <p role="alert">Tu perfil no tiene permiso para editar artículos.</p>;
     }
-    if (result.key !== key) {
+    if (result.key !== key && !refreshingSameItem) {
       return (
         <CollectionFeedback
           state="loading"
@@ -252,11 +264,13 @@ export default function ItemRoute() {
         ? <ItemForm key={`${item.id}:${item.version}`} item={item} onSaved={onSaved} />
         : (
           <ItemDetail
-            key={`${item.id}:${item.version}`}
+            key={item.id}
             item={item}
             manage={permissions.manage}
             onUpdated={onSaved}
             onRefresh={() => setAttempt(n => n + 1)}
+            selectedWarehouseId={detailWarehouseId}
+            onWarehouseChange={next => setDetailWarehouse({ itemId, warehouseId: next })}
           />
         );
     }
