@@ -66,26 +66,23 @@ export function SheetEvidenceEditor({ current: initial, scope, editable, disable
   const action = useSheetWrite(); const { cancel } = action; const heading = useRef<HTMLHeadingElement>(null), status = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { heading.current?.focus(); }, []);
   useLayoutEffect(() => { if (feedback || notice) status.current?.focus(); }, [feedback, notice]);
-  const request = useCallback(async (signal: AbortSignal): Promise<SheetEvidence & { revision: number }> => {
-    const version = current.currentVersion;
-    const loaded: StoredFile[] = [];
-    for (const id of [...version.photoFileIds, ...(version.signatureFileId ? [version.signatureFileId] : [])]) {
-      const file = await files.getFile(id, signal);
-      if (file.jobId !== current.jobId || file.sheetId !== current.currentVersionId || file.uploadedBy !== current.author.id ||
-        file.kind !== (id === version.signatureFileId ? "signature" : "photo")) throw new Error("Invalid version evidence");
-      loaded.push(file);
-    }
-    return { revision: current.version, photos: loaded.filter(file => file.kind === "photo"), signature: loaded.find(file => file.kind === "signature") ?? null };
-  }, [current]);
+  const request = useCallback((signal: AbortSignal) => sheets.savedEvidence(scope, current, signal), [scope, current]);
   const { read, retry } = useJobRead(request, describe);
   useLayoutEffect(() => {
-    if (read.state === "ready" && read.result.revision === current.version && !selection) setSelection(read.result);
+    if (read.state === "ready" && read.result.revision === current.version) setSelection(previous => {
+      if (!previous) return read.result;
+      // Revalidate saved files while retaining unsaved choices and a newly stored signature.
+      const photos = previous.photos.flatMap(file => current.currentVersion.photoFileIds.includes(file.id)
+        ? read.result.photos.filter(saved => saved.id === file.id) : [file]);
+      const signature = previous.signature?.id === current.currentVersion.signatureFileId ? read.result.signature : previous.signature;
+      return { photos, signature };
+    });
     if (read.state === "error" && read.recovery === "terminal") onDenied(read.message);
-  }, [read, selection, onDenied, current.version]);
+  }, [read, onDenied, current.version, current.currentVersion]);
   useLayoutEffect(() => {
     if (!editable) { cancel(); setUpload(undefined); setDrawing(false); setPadKey(n => n + 1); setSelection(undefined); }
   }, [editable, cancel]);
-  const mustReload = stale || feedback?.recovery === "reload";
+  const mustReload = stale || feedback?.recovery === "reload" || (read.state === "error" && read.recovery === "reload");
   const locked = disabled || action.disabled || !selection || read.state !== "ready" || read.result.revision !== current.version || mustReload;
   const dirty = Boolean(selection && (JSON.stringify(selection.photos.map(file => file.id).sort((a, b) => a - b)) !== JSON.stringify(current.currentVersion.photoFileIds) ||
     (selection.signature?.id ?? null) !== current.currentVersion.signatureFileId));
@@ -122,7 +119,11 @@ export function SheetEvidenceEditor({ current: initial, scope, editable, disable
     <p>Versión {current.currentVersion.number} · {editable ? "Borrador" : "Solo lectura"}</p>
     <p className="text-sm">Para enviar se requieren al menos tres fotos almacenadas y una firma. Puedes guardar una selección incompleta como borrador.</p>
     {read.state === "loading" && <CollectionFeedback state="loading" message="Comprobando las evidencias guardadas…" />}
-    {read.state === "error" && <CollectionFeedback state="error" message={read.message} onRetry={retry} />}
+    {read.state === "error" && !stale && <CollectionFeedback state="error" message={read.message} onRetry={read.recovery === "retry" ? retry : undefined} />}
+    {read.state === "ready" && (read.result.missingPhotoIds.length > 0 || read.result.missingSignature) && <p role="alert">
+      Algunas evidencias guardadas ya no están disponibles.{read.result.missingPhotoIds.length > 0 && ` Fotos faltantes: ${read.result.missingPhotoIds.join(", ")}.`}
+      {read.result.missingSignature && " Falta la firma guardada."} {editable ? "Revisa y guarda la selección disponible; puedes agregar nuevas evidencias." : "La versión permanece de solo lectura."}
+    </p>}
     {selection && <>
       <p role="status">{selection.photos.length} fotos seleccionadas · {current.currentVersion.photoFileIds.length} guardadas en la hoja</p>
       <ul aria-label="Fotos seleccionadas" className="grid gap-2">{selection.photos.map(file => <li key={file.id} className="flex flex-wrap items-center gap-3">
@@ -154,8 +155,8 @@ export function SheetEvidenceEditor({ current: initial, scope, editable, disable
     </div>
     {editable && <Button className="min-h-11 w-fit" isDisabled={locked || Boolean(upload) || drawing} onPress={save}>{action.busy && !upload ? "Guardando evidencias…" : "Guardar selección de evidencias"}</Button>}
     <p className="text-sm text-muted">Quitar una selección no elimina archivos ni libera su asociación con una versión anterior. Guardar aquí no envía ni aprueba la hoja.</p>
-    {guarded ? !action.suspended && <ConfirmAction trigger="Volver al borrador" title="¿Dejar las evidencias?" description="Perderás la selección y el trazo locales. Las subidas confirmadas permanecen en la obra."
-      confirmLabel="Volver sin conservar selección" onConfirm={() => { action.cancel(); onBack(); }} />
+    {guarded ? !action.suspended && <ConfirmAction trigger="Volver al borrador" title="¿Dejar las evidencias?" description={mustReload ? "Se consultará la hoja guardada antes de permitir otra edición. Se descartarán los cambios locales." : "Perderás la selección y el trazo locales. Las subidas confirmadas permanecen en la obra."}
+      confirmLabel="Volver sin conservar selección" onConfirm={() => { action.cancel(); if (mustReload) onReload(); else onBack(); }} />
       : <Button className="min-h-11 w-fit" variant="secondary" onPress={onBack}>Volver al borrador</Button>}
     <SheetGuard dirty={guarded} onLeave={leave} />
   </section>;
