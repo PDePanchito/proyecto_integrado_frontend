@@ -172,7 +172,7 @@ export function AuditHistory() {
       const issues = outcome.errors;
       setErrors(issues);
       const first = fieldOrder.find(field => issues[field]);
-      event.currentTarget.querySelector<HTMLInputElement>(`input[name="${first}"]`)?.focus();
+      event.currentTarget.querySelector<HTMLElement>(`input:not([type=hidden])[name="${first}"], [data-date-name="${first}"] [data-date-segment]`)?.focus();
       return;
     }
     setErrors({});

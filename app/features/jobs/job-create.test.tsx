@@ -1,3 +1,4 @@
+import { fieldControl, fillField } from "../../../tests/date-fields";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { createMemoryRouter, Outlet, RouterProvider } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
@@ -30,7 +31,7 @@ function open(role: AccountRole = "management", boundary = false, seed = createV
   const view = render(<main id="contenido"><RouterProvider router={router} /></main>);
   return { router, fetcher, post, mock, store, ...view };
 }
-const fill = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name, { exact: true }), { target: { value } });
+const fill = fillField;
 async function valid() {
   fireEvent.click(await screen.findByRole("button", { name: "Agrícola Los Aromos Demo SpA · 77777777-7" }));
   fireEvent.click(await screen.findByRole("button", { name: "Supervisora Demo Uno" }));
@@ -63,14 +64,18 @@ it("creates with named client/team selections and reloads the saved detail", asy
   expect(post).toHaveBeenCalledOnce();
 });
 
-it("requires both selections, validates dates/code and focuses the first invalid input", async () => {
+it.each(["desktop", "iOS"])("requires both selections, validates dates/code and focuses the first invalid input (%s)", async platform => {
+  if (platform === "iOS") vi.spyOn(navigator, "platform", "get").mockReturnValue("iPhone");
   const { post } = open();
   expect(await screen.findByRole("button", { name: "Crear obra" })).toBeDisabled();
   await valid(); fill("Código de obra", "lowercase"); fill("Término planificado", "2026-12-08"); submit();
   expect(screen.getByLabelText("Código de obra")).toHaveFocus();
-  expect(screen.getByLabelText("Término planificado")).toHaveAttribute("aria-invalid", "true");
+  expect(fieldControl("Término planificado")).toHaveAttribute("aria-invalid", "true");
   expect(post).not.toHaveBeenCalled();
-  fill("Código de obra", "OBR-NEW"); fill("Término planificado", "2026-12-09"); submit(); await created();
+  fill("Código de obra", "OBR-NEW"); submit();
+  expect(fieldControl("Término planificado")).toHaveFocus();
+  expect(post).not.toHaveBeenCalled();
+  fill("Término planificado", "2026-12-09"); submit(); await created();
   expect(JSON.parse(String(post.mock.calls[0][1]?.body)).technicianIds).toEqual([]);
 });
 
@@ -157,8 +162,8 @@ it.each([
   ["Ubicación", "x".repeat(501)], ["Descripción (opcional)", "x".repeat(501)], ["Inicio planificado", ""],
 ])("rejects invalid %s before sending", async (label, value) => {
   const { post } = open(); await valid(); fill(label, value); submit();
-  expect(screen.getByLabelText(label)).toHaveAttribute("aria-invalid", "true");
-  expect(screen.getByLabelText(label)).toHaveFocus(); expect(post).not.toHaveBeenCalled();
+  expect(fieldControl(label)).toHaveAttribute("aria-invalid", "true");
+  expect(fieldControl(label)).toHaveFocus(); expect(post).not.toHaveBeenCalled();
 });
 
 it("locks the original create after an invalid success receipt and safely retries it", async () => {

@@ -46,7 +46,7 @@ export function JobCreate() {
   }, [dirty]);
   useLayoutEffect(() => {
     if (!access?.suspended && feedback) {
-      const invalid = form.current?.querySelector<HTMLElement>("input[aria-invalid=true]");
+      const invalid = form.current?.querySelector<HTMLElement>("input[aria-invalid=true], [data-date-segment][aria-invalid=true]");
       (invalid ?? notice.current)?.focus();
     }
   }, [feedback, access?.suspended]);
@@ -83,7 +83,7 @@ export function JobCreate() {
       <legend className="mb-3 font-semibold">Datos de la obra</legend>
       {(Object.keys(labels) as (keyof typeof labels)[]).map(name => <LabeledField key={name} name={name} label={labels[name]}
         type={name.endsWith("Date") ? "date" : "text"} value={draft[name]} onChange={value => setDraft(previous => ({ ...previous, [name]: value }))}
-        isRequired={name !== "description"} validationBehavior="aria" error={feedback?.fields[name]}
+        isDisabled={locked} isRequired={name !== "description"} validationBehavior="aria" error={feedback?.fields[name]}
         className="min-w-0 [&_input]:min-w-0 [&_input]:w-full" hint={name === "jobCode" ? "Hasta 40 letras mayúsculas, números, guiones o guiones bajos. No se modifica después de crear." : undefined} />)}
     </fieldset>
     <fieldset disabled={locked} className="grid min-w-0 gap-4">
