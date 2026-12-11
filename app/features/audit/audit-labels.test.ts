@@ -157,10 +157,46 @@ it("describes uploaded, attached and deleted files by type, size, job and reason
   });
   expect(file("file.upload", { jobId: null, sheetId: null, kind: "document", slot: "document", byteSize: 3 * 1024 * 1024 }, []).details)
     .toEqual([["Tipo", "Documento PDF"], ["Tamaño", "3 MB"]]);
-  expect(file("file.attach", { jobId: 31, sheetId: 8, slot: "before" }).details)
-    .toEqual([["Tipo", "Foto antes"], ["Obra", "OBR-001"], ["Hoja de servicio", "N.º 8"]]);
+  expect(file("file.attach", { jobId: 31, sheetId: 501, slot: "before" }).details)
+    .toEqual([["Tipo", "Foto antes"], ["Obra", "OBR-001"], ["ID de versión", "501"]]);
   expect(file("file.delete", { jobId: 31, sheetId: null, reason: "author" }).details)
     .toEqual([["Obra", "OBR-001"], ["Motivo", "Eliminado por quien lo subió"]]);
   expect(file("file.delete", { jobId: null, sheetId: null, reason: "orphan_expired" }, []).details)
     .toEqual([["Motivo", "Vencido sin asociar a una obra (24 horas)"]]);
+});
+
+it("describes service sheet drafts, corrections and automatic approval without the approval event ID", () => {
+  const sheet = (action: string, details: Record<string, unknown>, change: Partial<AuditEvent> = {}) => describeEvent(event({
+    module: "service_sheets", action, entity: "service_sheet", record: { kind: "service_sheet", id: 71, label: null },
+    related: [job], details, ...change,
+  }));
+  // versionId is the record ID, not the sheet's sequence number: the first version of a sheet
+  // can have ID 501, so it must read "ID de versión: 501", never "Versión N.º 501".
+  const firstVersion = sheet("service_sheet.create", { jobId: 31, versionId: 501 });
+  expect(firstVersion).toEqual({
+    operation: "Hoja de servicio creada", variant: undefined, failure: undefined,
+    record: { kind: "Hoja de servicio", text: "N.º 71" }, details: [["Obra", "OBR-001"], ["ID de versión", "501"]],
+  });
+  expect(JSON.stringify(firstVersion)).not.toMatch(/Versión N\.º 501/);
+  expect(sheet("service_sheet.update", { jobId: 31, versionId: 501, versionBefore: 1, versionAfter: 2 })).toMatchObject({
+    operation: "Hoja de servicio actualizada", details: [["Obra", "OBR-001"], ["ID de versión", "501"], ["Revisión", "de 1 a 2"]],
+  });
+  const correction = sheet("service_sheet.correct", { jobId: 31, versionId: 502, replacesVersionId: 501 });
+  expect(correction).toMatchObject({
+    operation: "Corrección de hoja de servicio creada",
+    details: [["Obra", "OBR-001"], ["ID de versión", "502"], ["Reemplaza a", "ID de versión 501"]],
+  });
+  expect(JSON.stringify(correction)).not.toMatch(/Versión N\.º 501/);
+  expect(sheet("service_sheet.submit", { jobId: 31, versionId: 502 })).toMatchObject({
+    operation: "Hoja de servicio enviada", details: [["Obra", "OBR-001"], ["ID de versión", "502"]],
+  });
+  const approval = sheet("service_sheet.approve",
+    { jobId: 31, versionId: 502, submissionEventId: "00000000-0000-4000-8000-000000000009" }, { actor: { kind: "system" } });
+  expect(approval).toMatchObject({
+    operation: "Hoja de servicio aprobada",
+    details: [["Obra", "OBR-001"], ["ID de versión", "502"], ["Origen", "Automática al enviar la hoja"]],
+  });
+  expect(actorName({ kind: "system" })).toBe("Sistema");
+  expect(JSON.stringify(approval)).not.toMatch(/000000000009/);
+  expect(sheet("service_sheet.create", { jobId: 31, versionId: 0 }, { related: [] }).details).toEqual([["Obra", "N.º 31"]]);
 });

@@ -63,6 +63,6 @@ export default function JobRoute() {
   return <WorkspaceLayout session={session} focusKey={readKey} focusHeading={outletVisible} screen={{
     label: "Obra", description: "Consulta la ficha de la obra.",
   }}>
-    <JobDetail key={readKey} id={id} role={role} outletVisible={outletVisible} />
+    <JobDetail key={readKey} id={id} userId={session.user.id} role={role} outletVisible={outletVisible} />
   </WorkspaceLayout>;
 }

@@ -2,11 +2,12 @@ import type { AuditActor, AuditEvent, AuditReference } from "./audit-api";
 
 export const moduleLabels = {
   inventory: "Inventario", items: "Artículos", clients: "Clientes", suppliers: "Proveedores", jobs: "Obras", costing: "Costeo",
-  files: "Archivos",
+  files: "Archivos", service_sheets: "Hojas de servicio", auth: "Accesos",
 } as const;
 export const entityLabels = {
   warehouse: "Bodega", movement: "Movimiento", reversal_request: "Solicitud de reversa", count: "Conteo", item: "Artículo",
   client: "Cliente", supplier: "Proveedor", job: "Obra", labor_rate: "Tarifa de mano de obra", file: "Archivo",
+  service_sheet: "Hoja de servicio", account: "Cuenta",
 } as const;
 export const actionLabels = {
   "warehouse.create": "Creación de bodega",
@@ -34,6 +35,19 @@ export const actionLabels = {
   "file.upload": "Archivo subido",
   "file.attach": "Archivo asociado a una obra",
   "file.delete": "Archivo eliminado",
+  "service_sheet.create": "Hoja de servicio creada",
+  "service_sheet.update": "Hoja de servicio actualizada",
+  "service_sheet.correct": "Corrección de hoja de servicio creada",
+  "service_sheet.submit": "Hoja de servicio enviada",
+  "service_sheet.approve": "Hoja de servicio aprobada",
+  "auth.login_succeeded": "Inicio de sesión",
+  "auth.login_failed": "Inicio de sesión rechazado",
+  "auth.logout": "Cierre de sesión",
+  "auth.account_locked": "Cuenta bloqueada temporalmente",
+  "auth.session_expired": "Sesión vencida",
+  "auth.account_deactivate": "Cuenta desactivada",
+  "auth.account_reactivate": "Cuenta reactivada",
+  "auth.account_change_denied": "Cambio de cuenta rechazado",
 } as const;
 export const movementTypeLabels = {
   ingreso_compra: "Ingreso por compra",
@@ -84,6 +98,10 @@ const itemFieldLabels = {
   isActive: "Estado",
 } as const;
 const failureReasons = { validation_failed: "Datos no válidos", permission_denied: "Sin permiso" } as const;
+const expiryReasons = { idle: "Inactividad", absolute: "Duración máxima de la sesión" } as const;
+const accountOperations = { deactivate: "Desactivación", reactivate: "Reactivación" } as const;
+const accountDenialReasons = { FORBIDDEN: "Sin permiso", NOT_FOUND: "Cuenta no disponible",
+  LAST_ACTIVE_MANAGER: "Última cuenta activa de Gerencia" } as const;
 
 export function labelOf(labels: Readonly<Record<string, string>>, value: unknown) {
   return typeof value === "string" && Object.hasOwn(labels, value) ? labels[value] : undefined;
@@ -156,9 +174,16 @@ export function describeEvent(event: AuditEvent): EventDescription {
     add("Campos modificados", [...names].join(", "));
     add("Versión", versions);
   };
+  // Files store the service sheet version ID in sheetId, never the sheet's sequence number.
   const fileContext = () => {
     add("Obra", reference("job", data.jobId));
-    add("Hoja de servicio", positive(data.sheetId) ? `N.º ${data.sheetId}` : undefined);
+    add("ID de versión", positive(data.sheetId) ? String(data.sheetId) : undefined);
+  };
+  // The event only carries versionId (the stored version's record ID), never its sequence
+  // number within the sheet, so it must not be rendered as "N.º" to avoid reading as that number.
+  const sheetVersion = () => {
+    add("Obra", reference("job", data.jobId));
+    add("ID de versión", positive(data.versionId) ? String(data.versionId) : undefined);
   };
 
   switch (event.action) {
@@ -247,6 +272,32 @@ export function describeEvent(event: AuditEvent): EventDescription {
     case "file.delete":
       fileContext();
       add("Motivo", labelOf(fileDeleteReasons, data.reason));
+      break;
+    case "service_sheet.create":
+    case "service_sheet.submit":
+      sheetVersion();
+      break;
+    case "service_sheet.update":
+      sheetVersion();
+      add("Revisión", versions);
+      break;
+    case "service_sheet.correct":
+      sheetVersion();
+      add("Reemplaza a", positive(data.replacesVersionId) ? `ID de versión ${data.replacesVersionId}` : undefined);
+      break;
+    case "service_sheet.approve":
+      sheetVersion();
+      add("Origen", "Automática al enviar la hoja");
+      break;
+    case "auth.login_failed":
+      if (data.reason === "invalid_credentials") add("Motivo", "Credenciales no aceptadas");
+      break;
+    case "auth.session_expired":
+      add("Motivo", labelOf(expiryReasons, data.reason));
+      break;
+    case "auth.account_change_denied":
+      add("Acción solicitada", labelOf(accountOperations, data.operation));
+      add("Motivo", labelOf(accountDenialReasons, data.reason));
       break;
   }
 

@@ -1,6 +1,7 @@
 import { canReadSheets } from "../sheets/sheet";
 import { Button } from "@heroui/react";
-import { useLayoutEffect, useMemo, useRef, type ReactNode } from "react";
+import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { JobFiles } from "../files/job-files";
 import { createPortal } from "react-dom";
 import { Link, useLocation, useNavigate } from "react-router";
 import { CollectionFeedback } from "../../components/collection-feedback";
@@ -73,7 +74,9 @@ function describeError(error: unknown) {
 
 const offlineFeedback = describeError(new AppError("NETWORK", "cargar la obra", "")).feedback;
 
-export function JobDetail({ id, role, outletVisible }: { id: number; role: JobReadRole; outletVisible: boolean }) {
+export function JobDetail({ id, userId, role, outletVisible }: { id: number; userId: number; role: JobReadRole; outletVisible: boolean }) {
+  const [showFiles, setShowFiles] = useState(false);
+  const [filesClosed, setFilesClosed] = useState(false);
   const { state } = useLocation();
   const navigate = useNavigate();
   const fromAgenda = typeof state?.agendaSearch === "string";
@@ -85,6 +88,12 @@ export function JobDetail({ id, role, outletVisible }: { id: number; role: JobRe
   };
   const request = useMemo(() => (signal: AbortSignal) => jobsApi.getJob(id, role, signal), [id, role]);
   const { read, pending, offline, interrupted, retry } = useJobRead(request, describeError, true);
+  // Keep the upload mounted while the parent read is suspended/revalidating.
+  // SessionBoundary and the route key still destroy it on session/job departure.
+  useLayoutEffect(() => {
+    if (read.state === "ready") setFilesClosed(read.result.status === "finalizada");
+    else if (read.state === "error" && ["none", "return-to-list", "sign-in"].includes(read.feedback.recovery)) setShowFiles(false);
+  }, [read]);
   const region = useRef<HTMLElement>(null);
   const feedback = pending ? undefined : interrupted ? offlineFeedback : read.state === "error" ? read.feedback : undefined;
   const showOffline = offline && interrupted && !pending;
@@ -101,6 +110,8 @@ export function JobDetail({ id, role, outletVisible }: { id: number; role: JobRe
         } : undefined} />
         : read.state === "ready" ? <>
           <DetailRecord job={read.result} />
+          {(["management", "supervisor", "technician"] as JobReadRole[]).includes(role) && !showFiles &&
+            <Button variant="secondary" className="min-h-11 w-fit" onPress={() => setShowFiles(true)}>Ver fotos y archivos</Button>}
           {canReadSheets(role) &&
             <Link className={`${registerLinkStyle} w-fit`} to={`/jobs/${id}/sheets`}>Hojas de servicio</Link>}
           {role === "management" && read.result.status === "en_proceso" && <div className="flex flex-wrap gap-3">
@@ -118,6 +129,9 @@ export function JobDetail({ id, role, outletVisible }: { id: number; role: JobRe
     <div className={detailStyle}>
       <Link className={`${registerLinkStyle} w-fit max-w-full`} to={register}>{fromAgenda ? "Volver a la agenda" : "Volver al registro"}</Link>
       {!showOffline && results}
+      <div hidden={!outletVisible || read.state !== "ready" || Boolean(feedback)}>
+        {showFiles && <JobFiles jobId={id} userId={userId} role={role} closed={filesClosed} />}
+      </div>
     </div>
     {showOffline && createPortal(results, document.getElementById("contenido")!)}
   </>;

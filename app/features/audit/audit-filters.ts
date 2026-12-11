@@ -14,6 +14,7 @@ export type AuditFilters = {
 export type FilterErrors = Partial<Record<"from" | "to" | "recordId", string>>;
 
 export const anyValue = "all";
+export const accountLockFilter = { module: "auth", action: "auth.account_locked" } as const;
 export const emptyFilters: AuditFilters = {
   from: "", to: "", actor: anyValue, module: anyValue, action: anyValue, movementType: anyValue, entity: anyValue, recordId: "",
 };
@@ -29,6 +30,11 @@ const actionsByModule = {
   jobs: ["job.create", "job.update", "job.assign"],
   costing: ["job.close", "labor_rate.create"],
   files: ["file.upload", "file.attach", "file.delete"],
+  service_sheets: [
+    "service_sheet.create", "service_sheet.update", "service_sheet.correct", "service_sheet.submit", "service_sheet.approve",
+  ],
+  auth: ["auth.login_succeeded", "auth.login_failed", "auth.logout", "auth.account_locked", "auth.session_expired",
+    "auth.account_deactivate", "auth.account_reactivate", "auth.account_change_denied"],
 } as const;
 // Closing a job is a costing action on a job record, so `job` belongs to both modules.
 const entitiesByModule = {
@@ -39,6 +45,8 @@ const entitiesByModule = {
   jobs: ["job"],
   costing: ["job", "labor_rate"],
   files: ["file"],
+  service_sheets: ["service_sheet"],
+  auth: ["account"],
 } as const;
 export const movementTypes = ["ingreso_compra", "egreso_obra", "devolucion_obra", "merma", "reversa", "ajuste_conteo"] as const;
 

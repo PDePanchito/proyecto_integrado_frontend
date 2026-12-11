@@ -8,6 +8,7 @@ import JobRoute, { loader } from "../jobs/job-route";
 import { createJobsMockFetch, createJobsMockHandler } from "../jobs/testing/job-mock";
 import { createJobMockStore } from "../jobs/testing/job-store";
 import { accountIds, createV1Seed, jobIds, type AccountRole } from "../jobs/testing/job.fixtures";
+import { sheetOptionsFixture } from "./testing/sheet-options-fixture";
 import { sheetFixture, summaryFixture } from "./testing/sheet-fixtures";
 
 const jobId = jobIds["OBR-001"], userId = accountIds["tecnico.demo"];
@@ -21,17 +22,19 @@ function open({ role = "technician", boundary = false, closed = false, empty = f
   const jobs = createJobsMockFetch(createJobsMockHandler({ store, allowedOrigin: window.location.origin,
     resolveActor: () => ({ role, accountId: session.user.id }) }));
   let value = sheetFixture(); value.jobId = jobId; value.author.id = userId;
+  const options = vi.fn(async () => Response.json({ ...sheetOptionsFixture(), serviceTypes: [] }));
   const read = vi.fn(async () => Response.json(value));
   const list = vi.fn(async () => Response.json({ items: empty ? [] : [summaryFixture(value)], total: empty ? 0 : 1, limit: 20, offset: 0 }));
   const create = vi.fn(async () => Response.json(value, { status: 201, headers: { Location: `/api/service-sheets/${value.id}` } }));
   const write = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
-    const { description, hours } = JSON.parse(String(init?.body));
-    value = { ...value, version: value.version + 1, currentVersion: { ...value.currentVersion, description, hours } };
+    const patch = JSON.parse(String(init?.body)); delete patch.expectedVersion;
+    value = { ...value, version: value.version + 1, currentVersion: { ...value.currentVersion, ...patch } };
     return Response.json(value);
   });
   const fetcher = vi.fn<typeof fetch>((input, init) => {
     const path = new URL(String(input)).pathname;
-    if (path === "/api/auth/session") return Promise.resolve(Response.json(session));
+    if (path === "/api/service-sheet-options") return options();
+    if (["/api/auth/session", "/api/auth/session/activity"].includes(path)) return Promise.resolve(Response.json(session));
     if (path.endsWith("/service-sheets")) return init?.method === "POST" ? create() : list();
     if (path === "/api/service-sheets/71") return init?.method === "PATCH" ? write(input, init) : read();
     return jobs(input, init);
@@ -40,7 +43,7 @@ function open({ role = "technician", boundary = false, closed = false, empty = f
     children: [{ path: "jobs/:jobId?/:action?", Component: JobRoute, loader }], HydrateFallback: () => null,
   }], { initialEntries: [`/jobs/${jobId}/sheets`] });
   render(<main id="contenido"><RouterProvider router={router} /></main>);
-  return { fetcher, read, list, create, write, session, store, router, get value() { return value; }, set value(next) { value = next; } };
+  return { fetcher, read, list, create, write, options, session, store, router, get value() { return value; }, set value(next) { value = next; } };
 }
 const fill = (name: string, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } });
 const form = () => screen.findByRole("form", { name: "Editar borrador de servicio" });
@@ -249,4 +252,139 @@ it("refreshes and disables creation when a job closes before POST", async () => 
   await userEvent.click(screen.getByRole("button", { name: "Crear borrador" }));
   await screen.findByText("La obra está finalizada. No admite nuevos borradores.");
   expect(screen.getByRole("button", { name: "Reintentar misma creación" })).toBeDisabled(); expect(context.create).toHaveBeenCalledOnce();
+});
+
+
+async function selectService() {
+  await userEvent.click(await screen.findByRole("button", { name: /Tipo de servicio/ }));
+  expect(screen.queryByRole("option", { name: "Servicio deshabilitado" })).not.toBeInTheDocument();
+  await userEvent.click(await screen.findByRole("option", { name: "Servicio de prueba" }));
+}
+async function addMaterial() { await userEvent.click(await screen.findByRole("button", { name: "Agregar Tubo de prueba" })); }
+it("edits enabled checklist and materials in one save without touching inventory", async () => {
+  const context = open(); context.options.mockImplementation(async () => Response.json(sheetOptionsFixture()));
+  await edit(); await selectService();
+  await userEvent.click(screen.getByRole("checkbox", { name: /Revisé la seguridad/ }));
+  await addMaterial(); fill("Cantidad del material 102", "0002.5"); fill("Descripción del trabajo", "Trabajo con materiales");
+  await save(); await screen.findByText("Borrador guardado.");
+  expect(JSON.parse(String(context.write.mock.calls[0][1]?.body))).toEqual({ expectedVersion: 1, description: "Trabajo con materiales", hours: null,
+    serviceTypeId: "demo-service", checklistVersion: 1, answers: [{ itemId: "safety", checked: true }], materials: [{ itemId: 102, unit: "M", quantity: "2.500" }] });
+  expect(screen.getByLabelText("Cantidad del material 102")).toHaveValue("2.500");
+  expect(context.fetcher.mock.calls.every(([url]) => !String(url).includes("/items"))).toBe(true);
+});
+it("keeps disabled service catalogs out of choices while allowing material drafts", async () => {
+  const context = open(); const options = sheetOptionsFixture(); options.serviceTypes.forEach(type => { type.enabledInProduction = false; });
+  context.options.mockImplementation(async () => Response.json(options)); await edit();
+  await screen.findByText(/Aún no hay tipos de servicio habilitados/);
+  expect(screen.queryByRole("button", { name: /Tipo de servicio/ })).not.toBeInTheDocument();
+  await addMaterial(); await save(); await screen.findByText("Borrador guardado.");
+  expect(JSON.parse(String(context.write.mock.calls[0][1]?.body))).not.toHaveProperty("serviceTypeId");
+});
+it("confirms clearing the checklist and preserves other draft fields", async () => {
+  const context = open(); context.options.mockImplementation(async () => Response.json(sheetOptionsFixture()));
+  await edit(); await selectService(); await userEvent.click(screen.getByRole("checkbox", { name: /Revisé la seguridad/ }));
+  await addMaterial(); fill("Horas trabajadas", "2");
+  await userEvent.click(screen.getByRole("button", { name: "Cambiar tipo de servicio" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Cancelar" })); expect(screen.getByRole("checkbox", { name: /Revisé la seguridad/ })).toBeChecked();
+  await userEvent.click(screen.getByRole("button", { name: "Cambiar tipo de servicio" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Quitar tipo y respuestas" }));
+  expect(screen.queryByRole("checkbox")).not.toBeInTheDocument(); expect(screen.getByLabelText("Horas trabajadas")).toHaveValue("2");
+  expect(screen.getByLabelText("Cantidad del material 102")).toHaveValue("1");
+});
+it.each(["0", "-1", "1,5", "1e3", "1.0001"])("retains an invalid material quantity %s for correction", async quantity => {
+  const { write } = open(); await edit(); await addMaterial(); fill("Cantidad del material 102", quantity); await save();
+  await screen.findByText(/cantidades mayores que cero/); expect(write).not.toHaveBeenCalled();
+  expect(screen.getByLabelText("Cantidad del material 102")).toHaveValue(quantity);
+});
+it("prevents duplicate additions and persists removing the final material", async () => {
+  const context = open(); await edit(); await addMaterial(); expect(screen.getByRole("button", { name: "Agregar Tubo de prueba" })).toBeDisabled();
+  await save(); await screen.findByText("Borrador guardado.");
+  await userEvent.click(screen.getByRole("button", { name: "Quitar material 102" })); await save();
+  await waitFor(() => expect(context.write).toHaveBeenCalledTimes(2));
+  expect(JSON.parse(String(context.write.mock.calls[1][1]?.body))).toMatchObject({ expectedVersion: 2, materials: [] });
+});
+it("keeps selected material lines and exact quantities across empty searches and clearing", async () => {
+  const context = open(); await edit(); await addMaterial(); fill("Cantidad del material 102", "999999999999999.999");
+  context.options.mockImplementation(async () => Response.json({ ...sheetOptionsFixture(), serviceTypes: [], materials: { items: [], total: 0, limit: 20, offset: 0 } }));
+  fill("Buscar materiales", "sin coincidencias"); await userEvent.click(screen.getByRole("button", { name: "Buscar" }));
+  await screen.findByText(/0 materiales encontrados/); expect(screen.getByLabelText("Cantidad del material 102")).toHaveValue("999999999999999.999");
+  await userEvent.click(screen.getByRole("button", { name: "Limpiar búsqueda" })); expect(screen.getByLabelText("Buscar materiales")).toHaveValue("");
+  expect(screen.getByLabelText("Cantidad del material 102")).toHaveValue("999999999999999.999");
+});
+it("reads historical answers and material lines without reinterpreting a newer checklist", async () => {
+  const context = open({ role: "supervisor" });
+  Object.assign(context.value.currentVersion, { serviceTypeId: "demo-service", checklistVersion: 9, answers: [{ itemId: "historical", checked: true }], materials: [{ itemId: 999, unit: "M", quantity: "1.123" }] });
+  context.options.mockImplementation(async () => Response.json(sheetOptionsFixture())); await userEvent.click(await screen.findByRole("button", { name: "Abrir hoja 71" }));
+  await screen.findByText("historical: Marcado"); await screen.findByText("Material #999");
+  expect(screen.getByText("Cantidad: 1.123")).toBeVisible(); expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  expect(screen.queryByLabelText("Buscar materiales")).not.toBeInTheDocument(); expect(context.write).not.toHaveBeenCalled();
+});
+it("preserves checklist/material edits through offline session revalidation", async () => {
+  const context = open({ boundary: true }); context.options.mockImplementation(async () => Response.json(sheetOptionsFixture()));
+  await edit(); await selectService(); await userEvent.click(screen.getByRole("checkbox", { name: /Revisé la seguridad/ }));
+  await addMaterial(); fill("Cantidad del material 102", "3.125"); await offline();
+  expect(screen.queryByLabelText("Cantidad del material 102")).not.toBeVisible(); await online();
+  await screen.findByRole("button", { name: "Guardar borrador" });
+  await waitFor(() => expect(screen.getByLabelText("Cantidad del material 102")).toBeEnabled());
+  expect(screen.getByLabelText("Cantidad del material 102")).toHaveValue("3.125"); expect(screen.getByRole("checkbox", { name: /Revisé la seguridad/ })).toBeChecked(); expect(context.write).not.toHaveBeenCalled();
+});
+it("hides the type-change dialog during session suspension", async () => {
+  const context = open({ boundary: true }); context.options.mockImplementation(async () => Response.json(sheetOptionsFixture())); await edit(); await selectService();
+  await userEvent.click(screen.getByRole("button", { name: "Cambiar tipo de servicio" })); await screen.findByRole("alertdialog"); await offline();
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+});
+it("clears protected work after an options access denial", async () => {
+  const context = open(); await edit(); await addMaterial(); context.options.mockImplementation(async () => error("FORBIDDEN", 403));
+  fill("Buscar materiales", "nuevo"); await userEvent.click(screen.getByRole("button", { name: "Buscar" }));
+  await screen.findByText(/Tu perfil no tiene permiso/); expect(screen.queryByLabelText("Cantidad del material 102")).not.toBeInTheDocument();
+});
+it("requires reload if a lookup returns a changed catalog", async () => {
+  const context = open(); await edit(); await addMaterial(); const next = sheetOptionsFixture(); next.catalogVersion = 2;
+  context.options.mockImplementation(async () => Response.json(next)); await userEvent.click(screen.getByRole("button", { name: "Buscar" }));
+  await screen.findByText(/Las opciones cambiaron/); expect(screen.getByRole("button", { name: "Guardar borrador" })).toBeDisabled();
+  expect(screen.getByLabelText("Cantidad del material 102")).toHaveValue("1"); expect(context.write).not.toHaveBeenCalled();
+});
+
+it("paginates material searches without dropping selected lines", async () => {
+  const context = open(); const first = sheetOptionsFixture(); first.serviceTypes = [];
+  first.materials.items = Array.from({ length: 20 }, (_, index) => ({ id: index + 1, itemCode: `DEMO-${index}`, name: `Material ${index}`, unit: "UN" })); first.materials.total = 21;
+  context.options.mockImplementation(async () => Response.json(first)); await edit();
+  await userEvent.click(await screen.findByRole("button", { name: "Agregar Material 0" }));
+  const next = sheetOptionsFixture(); next.serviceTypes = []; next.materials = { items: [{ id: 21, itemCode: "DEMO-21", name: "Final", unit: "M" }], total: 21, limit: 20, offset: 20 };
+  context.options.mockImplementation(async () => Response.json(next)); await userEvent.click(screen.getByRole("button", { name: "Más materiales" }));
+  await screen.findByRole("button", { name: "Agregar Final" }); expect(screen.getByLabelText("Cantidad del material 1")).toHaveValue("1");
+  expect(screen.getByRole("button", { name: "Más materiales" })).toBeDisabled(); expect(screen.getByRole("button", { name: "Materiales anteriores" })).toBeEnabled();
+  expect(context.fetcher.mock.calls.some(([url]) => String(url).includes("offset=20"))).toBe(true);
+});
+it("ignores a late lookup after a newer search", async () => {
+  const context = open(); await edit(); await addMaterial();
+  let finish!: (response: Response) => void; context.options.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  fill("Buscar materiales", "anterior"); await userEvent.click(screen.getByRole("button", { name: "Buscar" }));
+  const empty = sheetOptionsFixture(); empty.serviceTypes = []; empty.materials.items = []; empty.materials.total = 0;
+  context.options.mockImplementationOnce(async () => Response.json(empty)); fill("Buscar materiales", "nueva");
+  await userEvent.click(screen.getByRole("button", { name: "Buscar" })); await screen.findByText(/0 materiales encontrados/);
+  await act(async () => finish(Response.json(sheetOptionsFixture())));
+  expect(screen.getByText(/0 materiales encontrados/)).toBeVisible(); expect(screen.queryByText(/Las opciones cambiaron/)).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Cantidad del material 102")).toHaveValue("1");
+});
+it("retries failed options without losing basics or writing automatically", async () => {
+  const context = open(); context.options.mockRejectedValueOnce(new TypeError("offline")); await edit(); fill("Descripción del trabajo", "Conservar");
+  await userEvent.click(await screen.findByRole("button", { name: "Reintentar" })); await screen.findByRole("button", { name: "Agregar Tubo de prueba" });
+  expect(screen.getByLabelText("Descripción del trabajo")).toHaveValue("Conservar"); expect(context.write).not.toHaveBeenCalled();
+});
+
+it("searches on Enter without saving edited work", async () => {
+  const context = open(); await edit(); fill("Descripción del trabajo", "Cambios locales sin guardar");
+  await userEvent.type(screen.getByLabelText("Buscar materiales"), "cable{Enter}");
+  await waitFor(() => expect(context.fetcher.mock.calls.some(([url]) => String(url).includes("q=cable"))).toBe(true));
+  expect(context.write).not.toHaveBeenCalled(); expect(screen.getByLabelText("Descripción del trabajo")).toHaveValue("Cambios locales sin guardar");
+});
+it("hides previous search candidates until the applied query settles", async () => {
+  const context = open(); await edit(); fill("Buscar materiales", "primera");
+  await userEvent.click(screen.getByRole("button", { name: "Buscar" })); await screen.findByRole("button", { name: "Agregar Cable de prueba" });
+  let resolve!: (response: Response) => void; context.options.mockImplementationOnce(() => new Promise(done => { resolve = done; }));
+  fill("Buscar materiales", "segunda"); await userEvent.click(screen.getByRole("button", { name: "Buscar" }));
+  expect(screen.queryByRole("button", { name: "Agregar Cable de prueba" })).not.toBeInTheDocument();
+  const empty = sheetOptionsFixture(); empty.serviceTypes = []; empty.materials.items = []; empty.materials.total = 0;
+  await act(async () => resolve(Response.json(empty))); await screen.findByText(/0 materiales encontrados/); expect(context.write).not.toHaveBeenCalled();
 });

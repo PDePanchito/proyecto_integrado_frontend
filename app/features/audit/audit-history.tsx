@@ -9,7 +9,7 @@ import {
   type AuditAccount, type AuditErrorView, type AuditEvent, type AuditFilterQuery, type AuditPage,
 } from "./audit-api";
 import {
-  actionsFor, anyValue, auditModules, emptyFilters, entitiesFor, filterQuery, movementTypes, updateFilters,
+  accountLockFilter, actionsFor, anyValue, auditModules, emptyFilters, entitiesFor, filterQuery, movementTypes, updateFilters,
   type AuditFilters, type FilterErrors,
 } from "./audit-filters";
 import {
@@ -112,10 +112,10 @@ function FilterSelect({ label, value, items, onChange, hint }: {
   );
 }
 
-export function AuditHistory() {
-  const [draft, setDraft] = useState(emptyFilters);
+export function AuditHistory({ lockNotices = false }: { lockNotices?: boolean }) {
+  const [draft, setDraft] = useState(() => lockNotices ? { ...emptyFilters, ...accountLockFilter } : emptyFilters);
   const [errors, setErrors] = useState<FilterErrors>({});
-  const [search, setSearch] = useState<Search>({ query: {}, page: 1 });
+  const [search, setSearch] = useState<Search>(() => ({ query: lockNotices ? accountLockFilter : {}, page: 1 }));
   const [results, setResults] = useState<Results>({ state: "loading" });
   const [accounts, setAccounts] = useState<Accounts>({ state: "loading" });
   const resultsId = useId();
