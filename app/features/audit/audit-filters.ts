@@ -23,7 +23,9 @@ const actionsByModule = {
     "warehouse.create", "movement.create", "reversal.request", "reversal.authorize", "reversal.reject",
     "count.create", "count.authorize", "count.reject",
   ],
+  items: ["item.create", "item.update"],
   clients: ["client.create", "client.update", "client.contact.update", "client.delete"],
+  suppliers: ["supplier.create", "supplier.update", "supplier.contact.update"],
   jobs: ["job.create", "job.update", "job.assign"],
   costing: ["job.close", "labor_rate.create"],
   files: ["file.upload", "file.attach", "file.delete"],
@@ -31,7 +33,9 @@ const actionsByModule = {
 // Closing a job is a costing action on a job record, so `job` belongs to both modules.
 const entitiesByModule = {
   inventory: ["warehouse", "movement", "reversal_request", "count"],
+  items: ["item"],
   clients: ["client"],
+  suppliers: ["supplier"],
   jobs: ["job"],
   costing: ["job", "labor_rate"],
   files: ["file"],
