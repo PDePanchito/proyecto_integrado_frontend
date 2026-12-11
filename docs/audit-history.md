@@ -14,8 +14,8 @@ from other profiles, and other roles receive `403`.
   their past operations stay in the history, plus the fixed option **Sistema (procesos
   automáticos)**, which sends `actor=system`. If the list fails to load, the other filters keep
   working.
-- **Módulo** (Inventario, Clientes, Obras, Costeo or Archivos) narrows **Acción** and **Tipo de
-  registro**. **Tipo de movimiento** appears only for the action **Movimiento de inventario**.
+- **Módulo** (Inventario, Artículos, Clientes, Proveedores, Obras, Costeo or Archivos) narrows
+  **Acción** and **Tipo de registro**. **Tipo de movimiento** appears only for the action **Movimiento de inventario**.
   Closing a job belongs to Costeo, so a job's whole history needs **Todos los módulos** with
   **Tipo de registro** Obra and its number.
 - **N.º de registro** requires a record type. It accepts digits, or `MOV-403` for movements.
@@ -32,6 +32,9 @@ from other profiles, and other roles receive `403`.
 - Job operations name the client by number and the supervisor and technicians by display name.
   File operations show the type, size, job and deletion reason, never the file name or link.
   Labor-rate operations show no amounts.
+- Client, supplier and item edits name only the changed fields, never their values. A supplier
+  bank account change appears as “Cuenta bancaria” without the bank data. Items show their code
+  (for example ART-001); clients and suppliers show their number.
 - **Detalle** shows only the allowlisted fields of each action in `describeEvent`
   (`app/features/audit/audit-labels.ts`). Any other field the API returns stays hidden. Unknown
   actions appear as “Operación no reconocida” without details. Rejected attempts show
@@ -60,7 +63,7 @@ Start the backend with `FRONTEND_ORIGIN=http://localhost:5173`, the exact browse
 `OMEGA_LOGIN_ENABLED=true yarn dev` (see [login](login.md)). Then:
 
 1. Sign in with a Gerencia account, open **Auditoría** and check the filters and paging.
-2. Perform an inventory, client, job or file operation with another account, wait a few seconds and press
+2. Perform an inventory, item, client, supplier, job or file operation with another account, wait a few seconds and press
    **Actualizar**: the new operation appears first.
 3. Delete the `__Host-omega_session` cookie in the browser's developer tools and press
    **Actualizar**: the sign-in form appears with “Tu sesión terminó. Inicia sesión de nuevo para
