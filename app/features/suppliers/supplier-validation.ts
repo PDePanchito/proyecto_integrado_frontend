@@ -9,6 +9,12 @@ export const supplierMessages = {
   accountNumber: "Ingresa el número de cuenta con números, letras o guiones (4 a 30 caracteres).",
 };
 
+export function validateSupplierSearch(raw: string): string | undefined {
+  if (!withoutControls(raw)) return "Revisa el formato del texto de búsqueda.";
+  if (raw.trim().length > 100) return "Usa un texto de búsqueda de hasta 100 caracteres.";
+  return undefined;
+}
+
 // Mirrors the API rules so most mistakes are shown before sending; the API remains authoritative.
 export function validateSupplier(draft: SupplierDraft, mode: SupplierFormMode = "create") {
   const errors: Record<string, string> = {};

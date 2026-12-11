@@ -82,10 +82,15 @@ async function authenticated<T>(operation: Promise<T>, signal: AbortSignal): Pro
     throw error;
   }
 }
-export function listSuppliers(page: number, signal: AbortSignal): Promise<SupplierPage> {
+export type SupplierListQuery = { page: number; q?: string; isActive?: boolean };
+export function listSuppliers({ page, q, isActive }: SupplierListQuery, signal: AbortSignal): Promise<SupplierPage> {
   const offset = (page - 1) * pageSize;
   if (!Number.isInteger(page) || page < 1 || offset > maxInteger) throw new Error("Invalid supplier page");
-  return authenticated(request()(`suppliers?limit=${pageSize}&offset=${offset}`, {
+  const params = new URLSearchParams({ limit: String(pageSize), offset: String(offset) });
+  const search = q?.trim();
+  if (search) params.set("q", search);
+  if (isActive !== undefined) params.set("isActive", String(isActive));
+  return authenticated(request()(`suppliers?${params}`, {
     ...options, signal, action: "cargar el listado de proveedores", decode: body => decodePage(body, offset),
   }, deadline), signal);
 }

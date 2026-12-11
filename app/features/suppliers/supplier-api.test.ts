@@ -9,24 +9,32 @@ const input = (value = supplier, mode: "create" | "edit" | "contact" = "edit") =
 const sent = (fetcher: ReturnType<typeof vi.fn>, index = 0) => JSON.parse(fetcher.mock.calls[index][1].body);
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-it("lists with limit/offset only and rejects pagination overflow before transport", async () => {
+it("lists with limit/offset only by default and rejects pagination overflow before transport", async () => {
   const fetcher = vi.fn().mockResolvedValue(Response.json({ items: [supplierWithoutBankFixture], total: 21, limit: 20, offset: 20 }));
   vi.stubGlobal("fetch", fetcher);
-  expect((await listSuppliers(2, signal())).items[0]).toEqual(supplierWithoutBankFixture);
+  expect((await listSuppliers({ page: 2 }, signal())).items[0]).toEqual(supplierWithoutBankFixture);
   expect(fetcher.mock.calls[0][0].href).toMatch(/\/api\/suppliers\?limit=20&offset=20$/);
   expect(fetcher.mock.calls[0][1]).toMatchObject({ credentials: "same-origin", cache: "no-store" });
-  expect(() => listSuppliers(107374184, signal())).toThrow(); expect(fetcher).toHaveBeenCalledTimes(1);
+  expect(() => listSuppliers({ page: 107374184 }, signal())).toThrow(); expect(fetcher).toHaveBeenCalledTimes(1);
+});
+it("sends a trimmed search and the status filter only when present", async () => {
+  const fetcher = vi.fn().mockImplementation(() => Promise.resolve(Response.json({ items: [], total: 0, limit: 20, offset: 0 })));
+  vi.stubGlobal("fetch", fetcher);
+  await listSuppliers({ page: 1, q: "  66.666.666-6 & 100%_ ", isActive: false }, signal());
+  await listSuppliers({ page: 1, q: "   ", isActive: true }, signal());
+  expect(fetcher.mock.calls.map(([url]) => new URL(url).search)).toEqual([
+    "?limit=20&offset=0&q=66.666.666-6+%26+100%25_&isActive=false", "?limit=20&offset=0&isActive=true"]);
 });
 it("names the supplier list in load failures", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ code: "BAD_REQUEST" }, { status: 422 })));
-  await expect(listSuppliers(1, signal())).rejects.toMatchObject({ message: expect.stringMatching(/^No se pudo cargar el listado de proveedores: /) });
+  await expect(listSuppliers({ page: 1 }, signal())).rejects.toMatchObject({ message: expect.stringMatching(/^No se pudo cargar el listado de proveedores: /) });
 });
 it.each([
   {}, { items: [], total: -1, limit: 20, offset: 0 }, { items: [], total: 0, limit: 1, offset: 0 },
   { items: [], total: 0, limit: 20, offset: 20 }, { items: [{}], total: 1, limit: 20, offset: 0 },
 ])("rejects malformed list envelopes %j", async body => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(body)));
-  await expect(listSuppliers(1, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
+  await expect(listSuppliers({ page: 1 }, signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
 });
 it.each([
   { supplierCode: "prv-01" }, { supplierCode: 1 }, { rut: "66.666.666-6" }, { paymentDays: 366 }, { paymentDays: 1.5 }, { paymentDays: "30" },
@@ -119,7 +127,7 @@ it.each([
   expect(supplierError(failure)).toMatch(message);
 });
 const operations = [
-  ["list", (abort: AbortSignal) => listSuppliers(1, abort)],
+  ["list", (abort: AbortSignal) => listSuppliers({ page: 1 }, abort)],
   ["detail", (abort: AbortSignal) => getSupplier(21, abort)],
   ["create", (abort: AbortSignal) => saveSupplier(input(supplier, "create"), undefined, "create", abort)],
   ["edit", (abort: AbortSignal) => saveSupplier(input(), supplier, "edit", abort)],

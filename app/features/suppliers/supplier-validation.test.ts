@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { newSupplier, supplierDraft } from "./supplier";
 import { supplierFixture, supplierWithoutBankFixture } from "./supplier.fixtures";
-import { validateSupplier } from "./supplier-validation";
+import { validateSupplier, validateSupplierSearch } from "./supplier-validation";
 
 it("normalizes a create draft without mutating it", () => {
   const draft = supplierDraft(supplierFixture);
@@ -54,4 +54,11 @@ it("does not validate the code on edit and limits contact mode to the contact", 
   expect(Object.keys(validateSupplier(draft, "edit").errors)).toEqual(["rut", "paymentDays"]);
   draft.contact = { name: "\tContacto", email: null, phone: null };
   expect(Object.keys(validateSupplier(draft, "contact").errors)).toEqual(["contact.name", "contact.email"]);
+});
+it("accepts searches up to 100 characters and rejects control characters", () => {
+  expect(validateSupplierSearch("")).toBeUndefined();
+  expect(validateSupplierSearch(`  ${"a".repeat(100)}  `)).toBeUndefined();
+  expect(validateSupplierSearch("a".repeat(101))).toMatch(/100/);
+  expect(validateSupplierSearch("🧊".repeat(51))).toMatch(/100/);
+  expect(validateSupplierSearch("a\u0000b")).toMatch(/formato/);
 });

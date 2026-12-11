@@ -142,7 +142,8 @@ it.each(["supervisor", "technician", "reader"])("denies %s every supplier route 
   }
   expect(fetcher).not.toHaveBeenCalled();
 });
-it.each(["/suppliers/0", "/suppliers/021", "/suppliers/2147483648", "/suppliers/new/edit", "/suppliers/21/delete", "/suppliers?page=0", "/suppliers?page=1&page=2"])(
+it.each(["/suppliers/0", "/suppliers/021", "/suppliers/2147483648", "/suppliers/new/edit", "/suppliers/21/delete", "/suppliers?page=0", "/suppliers?page=1&page=2",
+  "/suppliers?isActive=maybe", "/suppliers?isActive=true&isActive=false", "/suppliers?q=a&q=b", `/suppliers?q=${"a".repeat(101)}`, "/suppliers?q=a%00b"])(
   "rejects invalid path or pagination %s before transport", path => {
     const fetcher = vi.fn(); vi.stubGlobal("fetch", fetcher); open(path);
     expect(screen.getByRole("alert")).toHaveTextContent(/no es válida/); expect(fetcher).not.toHaveBeenCalled();
@@ -337,4 +338,67 @@ it("commits the next page and starts its read while a root revalidation is pendi
   expect(router.state.location.search).toBe("?page=2");
   expect(await screen.findByRole("link", { name: otherSupplier.legalName })).toBeVisible();
   expect(rootLoader).toHaveBeenCalledTimes(2); expect(supplierCalls(fetcher)).toHaveLength(2);
+});
+const searchBox = () => screen.getByRole("textbox", { name: "Buscar por razón social, RUT o código" });
+const statusFilter = () => screen.getByRole("combobox", { name: "Estado" });
+const lastSearch = (fetcher: ReturnType<typeof vi.fn>) => Object.fromEntries(new URL(supplierCalls(fetcher).at(-1)![0]).searchParams);
+it("searches and filters by status, keeps both while paging and leaves the root loader alone", async () => {
+  const rootLoader = vi.fn<LoaderFunction>().mockResolvedValue(null);
+  const fetcher = serve((_, path) => {
+    const offset = Number(new URL(path, window.location.origin).searchParams.get("offset"));
+    return listOf([offset ? otherSupplier : supplier], 25, offset);
+  });
+  const router = open("/suppliers", "finance", false, rootLoader);
+  await screen.findByRole("link", { name: supplier.legalName });
+  await userEvent.type(searchBox(), "  66.666.666-6 ");
+  await userEvent.click(screen.getByRole("button", { name: "Buscar" }));
+  await waitFor(() => expect(lastSearch(fetcher)).toEqual({ limit: "20", offset: "0", q: "66.666.666-6" }));
+  expect(router.state.location.search).toBe("?q=66.666.666-6");
+  await userEvent.selectOptions(statusFilter(), "false");
+  await waitFor(() => expect(lastSearch(fetcher)).toEqual({ limit: "20", offset: "0", q: "66.666.666-6", isActive: "false" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Siguiente" }));
+  expect(await screen.findByRole("link", { name: otherSupplier.legalName })).toBeVisible();
+  expect(router.state.location.search).toBe("?q=66.666.666-6&isActive=false&page=2");
+  expect(lastSearch(fetcher)).toEqual({ limit: "20", offset: "20", q: "66.666.666-6", isActive: "false" });
+  expect(searchBox()).toHaveValue("66.666.666-6"); expect(statusFilter()).toHaveValue("false");
+  await userEvent.click(screen.getByRole("button", { name: "Anterior" }));
+  expect(router.state.location.search).toBe("?q=66.666.666-6&isActive=false");
+  await userEvent.selectOptions(statusFilter(), "all");
+  expect(router.state.location.search).toBe("?q=66.666.666-6");
+  expect(rootLoader).toHaveBeenCalledOnce();
+});
+it("applies typed text when the status changes and restores the field on history navigation", async () => {
+  const fetcher = serve(() => listOf([supplier]));
+  const router = open("/suppliers?q=Refri");
+  await screen.findByRole("link", { name: supplier.legalName });
+  expect(searchBox()).toHaveValue("Refri");
+  await userEvent.clear(searchBox()); await userEvent.type(searchBox(), "PRV");
+  await userEvent.selectOptions(statusFilter(), "true");
+  await waitFor(() => expect(lastSearch(fetcher)).toEqual({ limit: "20", offset: "0", q: "PRV", isActive: "true" }));
+  expect(router.state.location.search).toBe("?q=PRV&isActive=true");
+  await act(() => router.navigate(-1));
+  expect(searchBox()).toHaveValue("Refri"); expect(statusFilter()).toHaveValue("all");
+  await waitFor(() => expect(lastSearch(fetcher)).toEqual({ limit: "20", offset: "0", q: "Refri" }));
+});
+it("explains an empty filtered result", async () => {
+  serve(() => listOf([]));
+  open("/suppliers?q=Inexistente&isActive=true");
+  expect(await screen.findByText("Sin proveedores que coincidan")).toBeVisible();
+  expect(screen.getByText("Prueba con otro texto o cambia el estado.")).toBeVisible();
+});
+it("rejects an over-long search beside the field without sending it", async () => {
+  const fetcher = serve(() => listOf([supplier]));
+  const router = open("/suppliers");
+  await screen.findByRole("link", { name: supplier.legalName });
+  await userEvent.click(searchBox()); await userEvent.paste("a".repeat(101));
+  await userEvent.click(screen.getByRole("button", { name: "Buscar" }));
+  expect(screen.getByText("Usa un texto de búsqueda de hasta 100 caracteres.")).toBeVisible();
+  expect(searchBox()).toHaveAttribute("aria-invalid", "true");
+  expect(router.state.location.search).toBe(""); expect(supplierCalls(fetcher)).toHaveLength(1);
+});
+it("shows the search only on the list", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(Response.json(supplier))));
+  open("/suppliers/21");
+  await screen.findByText(supplier.contact.name);
+  expect(screen.queryByRole("search")).toBeNull();
 });
