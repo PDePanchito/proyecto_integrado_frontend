@@ -1,8 +1,8 @@
 # MVP delivery guide
 
-Use this walkthrough to prepare and record a published demonstration for
-[MVP-V5 / frontend #29](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/29).
-Track full acceptance and the remaining dependencies in that issue.
+This is a partial delivery checklist for [MVP-V5 / frontend #29](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/29).
+It does not certify final MVP acceptance. The issue owns the complete dependency
+list and acceptance criteria; use it to track remaining scope without duplicating it here.
 
 ## Published environment
 
@@ -13,30 +13,49 @@ Track full acceptance and the remaining dependencies in that issue.
 | Backend health | https://fyag-omega-backend.onrender.com/api/health |
 | Delivery tracking | [FYAG Inacap board](https://github.com/users/PDePanchito/projects/3) |
 
-At the December 12, 2026 checkpoint, frontend `ceb7aec995757c010873c8444f7de2f136a414c8`
-was active at 100% on Worker `fyag-omega-frontend` version
-`fa47ceb6-66e1-4cce-ba05-05ebfea1575d`. Six published assets matched the build.
-Backend `c51e80b8bb86ddbd0509faf949204860d365310c` was live on Render deployment
-`dep-dcemv18u01pc73df17sg`. Record the deployed revisions and date for each session.
-See [deployment and proxy verification](cloudflare-deployment.md).
+Deployment checkpoint for the service sheet rehearsal, December 12, 2026
 
-## Set up the demonstration
+- Frontend `main` at `ceb7aec` passed 3,762 application tests and 17 Worker tests.
+  The published manifest, job route and warehouse selector matched that build byte for byte.
+  See the [build verification](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/29#issuecomment-7654979266).
+- Render served backend `master` at `e01fbc7` with both trial service types enabled.
+  Their labels, IDs, versions and required checklist items matched the
+  [trial catalog](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/21#issuecomment-7655019461).
+  The trial values are synthetic. FYAG still needs to confirm its business catalog.
 
-Arrange synthetic accounts and records through the private channel with Kesia and Francisco.
-Keep credentials, private account identifiers and evidence contents out of issue comments and
-screenshots. Sign in over HTTPS with the designated role and confirm the authorized workspace
-returns after reload. The mobile PWA and business actions require a connection.
-See [sign-in](login.md) and [mobile installation](mobile-installation.md).
+The [deployment record](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/29#issuecomment-7655145752)
+identifies the Worker version serving that frontend build and the subsequent backend
+revision used for management readback.
 
-## Published walkthrough
+Before a later delivery session, record its actual deployed revisions and date in
+#29; this dated checkpoint is not a promise that deployments remain unchanged.
+See [deployment and API proxy](cloudflare-deployment.md) for publishing and verification.
+The separate prototype is a historical reference, not the delivery environment.
 
-1. **Job and rate.** As Gerencia, open **Obras** (`/jobs`) and **Agenda** (`/agenda`).
+## Private demonstration access
+
+Arrange designated synthetic accounts and a designated job through the agreed
+private channel with Kesia and Francisco. Share no passwords, cookies, tokens,
+stored browser credentials or private account identifiers in this guide, issues or captures.
+Use each account only for its authorized role and the agreed test records.
+See [login and protected navigation](login.md) and [mobile installation](mobile-installation.md).
+Business operations require a connection; the application does not queue offline writes.
+
+## Walkthrough of implemented screens
+
+These are steps to verify, not a record of newly passed acceptance tests.
+Record observed results and safe evidence on the corresponding issue.
+
+1. Open the application over HTTPS and sign in with designated access. Reload the
+   current screen and confirm the authorized workspace returns; follow the login guide.
+2. **Job and rate.** As Gerencia, open **Obras** (`/jobs`) and **Agenda** (`/agenda`).
+   See [creation](jobs-create.md), [assignments](jobs-edit.md) and [agenda](jobs-agenda.md).
    Find job 3, verify its assignment and open state, and inspect
    **Tarifas de mano de obra** → **Historial de tarifas**. Verify the designated CLP 18,000/hour
    demo rate and its **Vigencia desde (hora de Chile)** against the planned approval time.
    Leave **Registrar tarifa** unused. This global rate applies from its effective time.
    [Jobs evidence](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/20#issuecomment-7654687884) · [Rate UI #70](https://github.com/PDePanchito/proyecto_integrado_frontend/pull/70)
-2. **Purchase and dispatch.** As Bodega, use **Movimientos** (`/panel/movements`).
+3. **Purchase and dispatch.** For a separately agreed test, use the Bodega role in **Movimientos** (`/panel/movements`).
    Review **Ingreso por compra** with the designated supplier, document number, warehouse,
    article, quantity and **Costo unitario neto (CLP)**. Review **Salida de materiales a obra**
    with the same warehouse, the agreed article and **Obra en curso**. Before any authorized
@@ -45,63 +64,90 @@ See [sign-in](login.md) and [mobile installation](mobile-installation.md).
    the purchase increased stock and the dispatch reduced it by the expected quantities. After an
    uncertain response, use **Reintentar envío original** or check for the existing movement
    before doing anything else. [Inventory stock](items.md#warehouse-stock-selector-read-only) · [Movements UI #72](https://github.com/PDePanchito/proyecto_integrado_frontend/pull/72)
-3. **Service evidence.** Open job 3 → **Hojas de servicio** as Gerencia. Open sheet 1,
-   then **Historial y correcciones**. Compare the current version and the historical
-   version using **Versión a consultar**. Check the author, automatic approval time, hours,
-   checklist, photos and signature for each version. Leave this completed submission
-   and its correction intact. To demonstrate a new submission, use a separately agreed
-   synthetic record with the assigned Técnico. Save the draft, link at least three stored
-   photos and a synthetic signature via **Guardar selección de evidencias**, then use
-   **Revisar y enviar**. If submission is uncertain, use **Reintentar mismo envío** or
-   **Consultar hoja guardada**.
-   [Service sheets](service-sheet-drafts.md) · [Private files](service-files.md)
-4. **Costs.** As Gerencia, open **Costos de la obra** in the job detail and use **Actualizar costos**.
+4. **Read the protected sheet.** As Gerencia, open job 3 → **Hojas de servicio** → **Abrir hoja 1**.
+   In **Historial y correcciones**, use **Versión a consultar** to compare the author,
+   automatic approval, hours, photos and signature on both versions. Use a separate job
+   for any new submission. See [service sheets](service-sheet-drafts.md) and
+   [private files](service-files.md).
+5. **Costs.** As Gerencia, open **Costos de la obra** in the job detail and use **Actualizar costos**.
    Compare **Materiales**, **Mano de obra** and **Horas aprobadas** with the confirmed dispatch
    and effective approved sheet version, including after a correction. Check that stock and labor
    were each affected only by their intended operation. Record **Costo real** as partial if the
    server marks it partial, and read **Presupuesto aprobado**, **Margen estimado** and **Monto
    cobrado** as separate fields. Leave job 3 open and leave **Cerrar obra** unused.
    [Costs and closure UI #71](https://github.com/PDePanchito/proyecto_integrado_frontend/pull/71)
-5. **Audit.** As Gerencia, open **Auditoría** (`/panel/audit`), choose **Módulo** and
+6. **Audit.** As Gerencia, open **Auditoría** (`/panel/audit`), choose **Módulo** and
    **Tipo de registro**, enter **N.º de registro**, and press **Buscar**. Match **Movimiento de
    inventario** by folio and sheet events by record and version. For automatic approval look
    for **Hoja de servicio aprobada** with **Sistema** as the actor. Use **Actualizar** to allow
-   for delayed events. Record operations that were actually observed, with the role, synthetic
-   record reference, expected and actual results, deployed revisions and evidence link.
+   for delayed events.
    [Audit filters and results](audit-history.md)
+7. For each committed synthetic operation, reload and read the saved record from
+   the API. Record the expected/actual result, role, synthetic record reference,
+   deployed revision, PR and evidence link; do not count in-memory previews as persistence.
 
-## Evidence and scope at the checkpoint
+## Published rehearsal with synthetic data
 
-- The [earlier published deployment](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/21#issuecomment-7643227288)
-  and [file tests](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/21#issuecomment-7643653453)
-  recorded health, authentication and private R2 upload, readback and replay for synthetic files.
-- Job 3 was open with its assigned team and one CLP 18,000/hour demo rate.
-  Both trial service types remained enabled after the deployment above.
-  [D6 prerequisites](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/21#issuecomment-7654803250) · [D6 file revalidation](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/21#issuecomment-7655019461)
-- [Management readback](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/21#issuecomment-7655188694)
-  showed two automatically approved versions of one sheet. The original retained three hours
-  and its evidence. The correction had four hours and separate evidence. After reload,
-  labor was CLP 72,000 for the four current hours, with CLP 0 in materials at that checkpoint.
-  Check the latest totals against subsequent movements before comparing results.
-- Recheck the prerequisites before the next session. The temporary catalog and rate are
-  synthetic demo inputs. Final business rules remain subject to agreement.
-  Backend [#55](https://github.com/PDePanchito/proyecto_integrado_backend/pull/55),
-  [#56](https://github.com/PDePanchito/proyecto_integrado_backend/pull/56) and
-  [#58](https://github.com/PDePanchito/proyecto_integrado_backend/pull/58) are proposals
-  for quotes, collections and payables.
+Use [job 3](https://fyag-omega-frontend.wellness-pilot.workers.dev/jobs/3) and
+[its sheet history](https://fyag-omega-frontend.wellness-pilot.workers.dev/jobs/3/sheets).
+Keep this job open for the presentation. The global demo rate is already registered.
+Do not submit another sheet or change the rate to reproduce these results.
 
-## Isolated previews
+The [initial file checks](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/21#issuecomment-7643653453)
+covered synthetic uploads, download integrity and access restrictions. In the
+[authenticated API rehearsal](https://github.com/PDePanchito/proyecto_integrado_backend/issues/40#issuecomment-7655138482),
+the assigned technician linked those files to the job and completed one sheet.
+Two photos with a signature and three photos without one both failed submission.
+The draft survived both failures. Retrying creation and submission with the same
+respective keys preserved a single sheet and a single labor charge.
 
-- [Service sheets and files](service-sheet-drafts.md#combined-job-files-and-sheet-workflow)
-  cover local evidence, submission and correction. The `seedPhotos` shortcut provides
-  metadata only. Reload resets the fixture.
-- [Quote drafts](quote-drafts.md) from [#69](https://github.com/PDePanchito/proyecto_integrado_frontend/pull/69)
-  demonstrate editing local material and labor lines. Production totals, persistence and
-  approvals still need the D8 contract. Linking an approved quote to a job remains open in D3.
-- [Accounts receivable](receivables.md) from [#73](https://github.com/PDePanchito/proyecto_integrado_frontend/pull/73)
-  demonstrates filtering synthetic documents and reading payment history. The D10 contract
-  is needed for real balances, payment registration and replay behavior.
+| State observed by Gerencia | Approved hours included in costs | Labor at 18,000 CLP/h |
+| --- | ---: | ---: |
+| Original approved automatically | 3 | 54,000 CLP |
+| Correction pending | 0 | 0 CLP |
+| Correction approved automatically | 4 | 72,000 CLP |
 
-Keep local previews out of published acceptance evidence. Track outstanding real persistence
-checks, closure on a separately designated job, finance, exports, critical fixes and final
-review in [#29](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/29).
+The correction required a new signature. Each approved version retains three photos
+and its own signature. In Audit, compare each technician submission with its linked
+system approval. In Costs, check that only the current version contributes labor.
+The [Edge readback as Gerencia](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/21#issuecomment-7655188694)
+confirmed both versions and CLP 72,000 of labor after reload. Check for later dispatches
+before comparing the total job cost with the rehearsal.
+This rehearsal used no declared materials. Inventory movements are a separate workflow.
+
+## Isolated service-sheet demonstration
+
+For a local review of the component states, use the existing
+[combined job-files and sheet workflow](service-sheet-drafts.md#combined-job-files-and-sheet-workflow).
+It documents starting the preview and opening `?workflow`: upload synthetic photos,
+select them, draw/store a synthetic signature, save and submit the sheet, then inspect
+history and create a correction. Use `?workflow&trialCatalog` to enable two trial
+service types and checklists locally. The preview flag has no effect on the API.
+
+Reloading resets the in-memory data. The optional `?workflow&seedPhotos` shortcut
+seeds metadata without photo bytes and does not demonstrate upload or content delivery.
+Neither preview establishes real authentication, R2 storage, persistence, costs or stock.
+Frontend [#67](https://github.com/PDePanchito/proyecto_integrado_frontend/pull/67) and backend
+[#54](https://github.com/PDePanchito/proyecto_integrado_backend/pull/54) deliver examples/tests;
+their integration does not enable the production service catalog.
+
+## Remaining delivery gates
+
+- **D6 / [frontend #21](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/21):**
+  verify the mobile interface and evidence display on a phone, test a sheet with declared materials
+  against stock before and after submission, and confirm the final business checklists.
+  Keep API results and device results separate.
+- **D8 / [frontend #23](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/23):**
+  [Quote drafts](quote-drafts.md) covers local line editing.
+  The production create/decision contract remains outstanding, including roles, backend VAT/rounding,
+  versioning and commercial prices. Coordinate delivery with Francisco; do not invent endpoints.
+- **D10 / [frontend #25](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/25):**
+  [Receivables](receivables.md) covers a local history and filter preview.
+  The production receivables/payment contract remains outstanding and depends on D8.
+  Agree authorized roles, duplicate-payment handling and overpayments before implementation.
+- **Full MVP:** use the dependency list and criteria in #29 to verify materials, costs/closure,
+  budgets, purchases, payments, audit and exports. Existing screens, health responses and
+  merged PRs do not by themselves satisfy those flows. Link real evidence to each story.
+
+Keep #29 open until its full published flows, reload persistence, issue-linked evidence,
+critical-error review and final Francisco review are complete. Record limitations explicitly.
