@@ -2,11 +2,12 @@ import type { AuditActor, AuditEvent, AuditReference } from "./audit-api";
 
 export const moduleLabels = {
   inventory: "Inventario", items: "Artículos", clients: "Clientes", suppliers: "Proveedores", jobs: "Obras", costing: "Costeo",
-  files: "Archivos",
+  files: "Archivos", service_sheets: "Hojas de servicio",
 } as const;
 export const entityLabels = {
   warehouse: "Bodega", movement: "Movimiento", reversal_request: "Solicitud de reversa", count: "Conteo", item: "Artículo",
   client: "Cliente", supplier: "Proveedor", job: "Obra", labor_rate: "Tarifa de mano de obra", file: "Archivo",
+  service_sheet: "Hoja de servicio",
 } as const;
 export const actionLabels = {
   "warehouse.create": "Creación de bodega",
@@ -34,6 +35,11 @@ export const actionLabels = {
   "file.upload": "Archivo subido",
   "file.attach": "Archivo asociado a una obra",
   "file.delete": "Archivo eliminado",
+  "service_sheet.create": "Hoja de servicio creada",
+  "service_sheet.update": "Hoja de servicio actualizada",
+  "service_sheet.correct": "Corrección de hoja de servicio creada",
+  "service_sheet.submit": "Hoja de servicio enviada",
+  "service_sheet.approve": "Hoja de servicio aprobada",
 } as const;
 export const movementTypeLabels = {
   ingreso_compra: "Ingreso por compra",
@@ -156,9 +162,16 @@ export function describeEvent(event: AuditEvent): EventDescription {
     add("Campos modificados", [...names].join(", "));
     add("Versión", versions);
   };
+  // Files store the service sheet version ID in sheetId, never the sheet's sequence number.
   const fileContext = () => {
     add("Obra", reference("job", data.jobId));
-    add("Hoja de servicio", positive(data.sheetId) ? `N.º ${data.sheetId}` : undefined);
+    add("ID de versión", positive(data.sheetId) ? String(data.sheetId) : undefined);
+  };
+  // The event only carries versionId (the stored version's record ID), never its sequence
+  // number within the sheet, so it must not be rendered as "N.º" to avoid reading as that number.
+  const sheetVersion = () => {
+    add("Obra", reference("job", data.jobId));
+    add("ID de versión", positive(data.versionId) ? String(data.versionId) : undefined);
   };
 
   switch (event.action) {
@@ -247,6 +260,22 @@ export function describeEvent(event: AuditEvent): EventDescription {
     case "file.delete":
       fileContext();
       add("Motivo", labelOf(fileDeleteReasons, data.reason));
+      break;
+    case "service_sheet.create":
+    case "service_sheet.submit":
+      sheetVersion();
+      break;
+    case "service_sheet.update":
+      sheetVersion();
+      add("Revisión", versions);
+      break;
+    case "service_sheet.correct":
+      sheetVersion();
+      add("Reemplaza a", positive(data.replacesVersionId) ? `ID de versión ${data.replacesVersionId}` : undefined);
+      break;
+    case "service_sheet.approve":
+      sheetVersion();
+      add("Origen", "Automática al enviar la hoja");
       break;
   }
 

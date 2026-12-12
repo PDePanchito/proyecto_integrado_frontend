@@ -56,18 +56,22 @@ it("keeps actions, record types and movement types consistent with the module", 
 });
 
 it("lists the actions and record types of every module once", () => {
-  expect(auditModules).toEqual(["inventory", "items", "clients", "suppliers", "jobs", "costing", "files"]);
+  expect(auditModules).toEqual(["inventory", "items", "clients", "suppliers", "jobs", "costing", "files", "service_sheets"]);
   expect(actionsFor("items")).toEqual(["item.create", "item.update"]);
   expect(actionsFor("suppliers")).toEqual(["supplier.create", "supplier.update", "supplier.contact.update"]);
   expect(actionsFor("jobs")).toEqual(["job.create", "job.update", "job.assign"]);
   expect(actionsFor("costing")).toEqual(["job.close", "labor_rate.create"]);
   expect(actionsFor("files")).toEqual(["file.upload", "file.attach", "file.delete"]);
-  expect(actionsFor("all")).toHaveLength(25);
+  expect(actionsFor("service_sheets")).toEqual([
+    "service_sheet.create", "service_sheet.update", "service_sheet.correct", "service_sheet.submit", "service_sheet.approve",
+  ]);
+  expect(actionsFor("all")).toHaveLength(30);
   expect(entitiesFor("items")).toEqual(["item"]);
   expect(entitiesFor("suppliers")).toEqual(["supplier"]);
   expect(entitiesFor("costing")).toEqual(["job", "labor_rate"]);
+  expect(entitiesFor("service_sheets")).toEqual(["service_sheet"]);
   expect(entitiesFor("all")).toEqual([
-    "warehouse", "movement", "reversal_request", "count", "item", "client", "supplier", "job", "labor_rate", "file",
+    "warehouse", "movement", "reversal_request", "count", "item", "client", "supplier", "job", "labor_rate", "file", "service_sheet",
   ]);
 });
 
@@ -75,6 +79,14 @@ it("filters a supplier's history by its record number", () => {
   const draft = updateFilters(emptyFilters, { module: "suppliers", action: "supplier.update", entity: "supplier", recordId: "7" });
   expect(filterQuery(draft)).toEqual({ query: { module: "suppliers", action: "supplier.update", entity: "supplier", recordId: "7" } });
   expect(updateFilters(draft, { module: "items" })).toMatchObject({ module: "items", action: "all", entity: "all" });
+});
+
+it("filters a service sheet's history by its record number", () => {
+  const draft = updateFilters(emptyFilters, { module: "service_sheets", action: "service_sheet.correct", entity: "service_sheet", recordId: "71" });
+  expect(filterQuery(draft)).toEqual({
+    query: { module: "service_sheets", action: "service_sheet.correct", entity: "service_sheet", recordId: "71" },
+  });
+  expect(updateFilters(draft, { module: "files" })).toMatchObject({ module: "files", action: "all", entity: "all", recordId: "71" });
 });
 
 it("keeps the job record type when moving between the jobs and costing modules", () => {

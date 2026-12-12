@@ -29,6 +29,9 @@ const actionsByModule = {
   jobs: ["job.create", "job.update", "job.assign"],
   costing: ["job.close", "labor_rate.create"],
   files: ["file.upload", "file.attach", "file.delete"],
+  service_sheets: [
+    "service_sheet.create", "service_sheet.update", "service_sheet.correct", "service_sheet.submit", "service_sheet.approve",
+  ],
 } as const;
 // Closing a job is a costing action on a job record, so `job` belongs to both modules.
 const entitiesByModule = {
@@ -39,6 +42,7 @@ const entitiesByModule = {
   jobs: ["job"],
   costing: ["job", "labor_rate"],
   files: ["file"],
+  service_sheets: ["service_sheet"],
 } as const;
 export const movementTypes = ["ingreso_compra", "egreso_obra", "devolucion_obra", "merma", "reversa", "ajuste_conteo"] as const;
 
