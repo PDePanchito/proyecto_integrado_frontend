@@ -57,9 +57,16 @@ Record observed results and safe evidence on the corresponding issue.
    the API. Record the expected/actual result, role, synthetic record reference,
    deployed revision, PR and evidence link; do not count in-memory previews as persistence.
 
-The existing [D6 precheck evidence](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/21#issuecomment-7642393394)
-confirms management login and access to an empty sheets list only. It does not
-establish viewing stored photos, approval, correction or technician access.
+The earlier [D6 precheck](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/21#issuecomment-7642393394)
+confirmed management login and an empty sheets list. The subsequent
+[real API file verification](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/21#issuecomment-7643653453)
+confirms technician login, no assigned jobs, denial of access/draft creation on an
+unassigned job, and denial of anonymous file access. With R2 configured, three synthetic
+photos and a synthetic signature were uploaded and downloaded through the published API;
+download sizes/SHA-256 matched, signature bytes were preserved, and repeated uploads
+returned the same file IDs. All four files remain unassociated with a job or sheet version.
+This verifies file operations, not sheet submission/approval, hour-charge idempotency,
+management viewing of sheet evidence, corrections or new visual QA.
 
 ## Isolated service-sheet demonstration
 
@@ -81,11 +88,13 @@ their integration does not enable the production service catalog.
 
 - **D6 / [frontend #21](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/21):**
   the observed catalog has only a disabled placeholder and the labor-rate query returned zero records.
-  Designated technician access and an assigned test job remain required. Kesia/FYAG must
-  agree service types/checklists; Francisco's [backend #40](https://github.com/PDePanchito/proyecto_integrado_backend/issues/40)
-  tracks the API delivery. Agree an applicable test rate and test access before real acceptance.
-  Backend #53 is already integrated and deployed; real API/R2 acceptance remains pending.
-  Recheck these prerequisites before running the ticket's six acceptance criteria.
+  Technician access and real file upload/readback are now verified as linked above.
+  The designated, assigned QA job remains outstanding. Kesia/FYAG must agree service
+  types/checklists; Francisco's [backend #40](https://github.com/PDePanchito/proyecto_integrado_backend/issues/40)
+  tracks the API delivery. An enabled catalog and an agreed applicable test rate are still required.
+  Backend #53 is integrated and deployed. Full sheet acceptance, including linked evidence,
+  approval, retry/cost effects, management consultation, immutable correction and visual QA,
+  remains pending. Recheck prerequisites before running the ticket's six acceptance criteria.
 - **D8 / [frontend #23](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/23):**
   the production create/decision contract remains outstanding, including roles, backend VAT/rounding,
   versioning and commercial prices. Coordinate delivery with Francisco; do not invent endpoints.
