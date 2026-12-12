@@ -94,7 +94,7 @@ export function LaborRatesPanel() {
     }, uncertain);
   }
 
-  return <div className="grid min-w-0 justify-items-start gap-3">
+  return <div className="mt-5 grid min-w-0 justify-items-start gap-3">
     <Button variant="secondary" className="min-h-11" aria-expanded={open} aria-controls={open ? sectionId : undefined}
       isDisabled={write.busy} onPress={() => setOpen(value => !value)}>
       {open ? "Ocultar tarifas de mano de obra" : "Tarifas de mano de obra"}

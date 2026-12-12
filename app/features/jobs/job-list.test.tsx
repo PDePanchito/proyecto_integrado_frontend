@@ -142,6 +142,51 @@ it.each([
   expect(lastQuery(fetcher)).toEqual({ limit: "20", offset: "0" });
 });
 
+it("keeps the rate draft and uncertain POST review across register navigation, scoped to the session", async () => {
+  const jobs = mockFetch();
+  const post = deferred();
+  const rates = vi.fn<typeof fetch>(async (_url, init) => init?.method === "POST" ? post.promise : empty());
+  vi.stubGlobal("fetch", (url: URL, init: RequestInit) => new URL(String(url)).pathname === "/api/costing/labor-rates"
+    ? rates(url, init) : jobs(url, init));
+  const { router, changeSession } = open("/jobs");
+  await screen.findByRole("rowheader", { name: "OBR-001" });
+  fireEvent.click(screen.getByRole("button", { name: "Tarifas de mano de obra" }));
+  await screen.findByText("Sin tarifas registradas");
+  fill("Tarifa por hora (CLP)", "18000.00");
+  fill("Motivo", "Tarifa autorizada para verificación");
+  const submit = () => fireEvent.submit(screen.getByRole("form", { name: "Registrar tarifa global" }));
+  const postCalls = () => rates.mock.calls.filter(([, init]) => init?.method === "POST");
+  submit();
+  expect(postCalls()).toHaveLength(1);
+  const postSignal = postCalls()[0][1]?.signal;
+
+  fill(searchLabel, "OBR-001");
+  apply();
+  await waitFor(() => expect(router.state.location.search).toBe("?q=OBR-001"));
+  expect(screen.getByRole("button", { name: "Registrando tarifa…" })).toBeDisabled();
+  expect(field("Tarifa por hora (CLP)")).toHaveValue("18000.00");
+  expect(postSignal?.aborted).toBe(false);
+
+  await act(async () => post.resolve(problem(504, "UPSTREAM_TIMEOUT")));
+  await screen.findByRole("button", { name: "La tarifa no aparece en el historial" });
+  expect(screen.getByText(/No pudimos confirmar el registro/)).toBeVisible();
+  fireEvent.click(screen.getByRole("link", { name: "En proceso" }));
+  await waitFor(() => expect(new URLSearchParams(router.state.location.search).get("status")).toBe("en_proceso"));
+  await act(() => router.navigate("/jobs?status=en_proceso&q=OBR-001&page=2"));
+  await screen.findByRole("button", { name: "La tarifa no aparece en el historial" });
+  expect(field("Motivo")).toHaveValue("Tarifa autorizada para verificación");
+  expect(screen.getByRole("button", { name: "Registrar tarifa" })).toBeDisabled();
+  submit();
+  expect(postCalls()).toHaveLength(1);
+
+  changeSession({ ...sessionFor("management"), expiresAt: "2099-01-01T00:00:00Z" });
+  fireEvent.click(screen.getByRole("button", { name: "Tarifas de mano de obra" }));
+  await screen.findByText("Sin tarifas registradas");
+  expect(field("Tarifa por hora (CLP)")).toHaveValue("");
+  expect(screen.getByRole("button", { name: "Registrar tarifa" })).toBeEnabled();
+  expect(postCalls()).toHaveLength(1);
+});
+
 it("gives a one-character job code a minimum 44 by 44 pixel link target", async () => {
   const seed = createV1Seed();
   seed.jobs[0].jobCode = "A";
