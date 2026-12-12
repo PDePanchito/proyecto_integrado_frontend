@@ -36,6 +36,7 @@ const actionsByModule = {
   auth: ["auth.login_succeeded", "auth.login_failed", "auth.logout", "auth.account_locked", "auth.session_expired",
     "auth.account_deactivate", "auth.account_reactivate", "auth.account_change_denied"],
   budgets: ["budget.create", "budget.revise", "budget.update", "budget.send", "budget.approve", "budget.reject", "budget.link"],
+  receivables: ["receivable.create", "receivable.payment"],
 } as const;
 // Closing a job is a costing action on a job record, so `job` belongs to both modules.
 const entitiesByModule = {
@@ -49,6 +50,7 @@ const entitiesByModule = {
   service_sheets: ["service_sheet"],
   auth: ["account"],
   budgets: ["budget"],
+  receivables: ["receivable"],
 } as const;
 export const movementTypes = ["ingreso_compra", "egreso_obra", "devolucion_obra", "merma", "reversa", "ajuste_conteo"] as const;
 

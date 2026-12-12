@@ -3,11 +3,13 @@ import type { AuditActor, AuditEvent, AuditReference } from "./audit-api";
 export const moduleLabels = {
   inventory: "Inventario", items: "Artículos", clients: "Clientes", suppliers: "Proveedores", jobs: "Obras", costing: "Costeo",
   files: "Archivos", service_sheets: "Hojas de servicio", auth: "Accesos", budgets: "Presupuestos",
+  receivables: "Cobros",
 } as const;
 export const entityLabels = {
   warehouse: "Bodega", movement: "Movimiento", reversal_request: "Solicitud de reversa", count: "Conteo", item: "Artículo",
   client: "Cliente", supplier: "Proveedor", job: "Obra", labor_rate: "Tarifa de mano de obra", file: "Archivo",
   service_sheet: "Hoja de servicio", account: "Cuenta", budget: "Presupuesto",
+  receivable: "Documento por cobrar",
 } as const;
 export const actionLabels = {
   "warehouse.create": "Creación de bodega",
@@ -47,6 +49,8 @@ export const actionLabels = {
   "budget.approve": "Presupuesto aprobado",
   "budget.reject": "Presupuesto rechazado",
   "budget.link": "Presupuesto vinculado a la obra",
+  "receivable.create": "Documento por cobrar registrado",
+  "receivable.payment": "Pago de cliente registrado",
   "auth.login_succeeded": "Inicio de sesión",
   "auth.login_failed": "Inicio de sesión rechazado",
   "auth.logout": "Cierre de sesión",
@@ -121,6 +125,8 @@ const fileSize = (bytes: number) => bytes < 1024 * 1024
 
 // Callers always show the record type next to this text, so the fallback is just the number.
 export function referenceText(reference: AuditReference) {
+  // Receivables are identified by ID in audit history, regardless of any incoming label.
+  if (reference.kind === "receivable") return `N.º ${reference.id}`;
   return reference.label ?? `N.º ${reference.id}`;
 }
 
@@ -301,6 +307,11 @@ export function describeEvent(event: AuditEvent): EventDescription {
     case "service_sheet.approve":
       jobVersion();
       add("Origen", "Automática al enviar la hoja");
+      break;
+    case "receivable.create":
+    case "receivable.payment":
+      add("Obra", reference("job", data.jobId));
+      if (event.action === "receivable.payment" && positive(data.paymentId)) add("ID de pago", String(data.paymentId));
       break;
     case "auth.login_failed":
       if (data.reason === "invalid_credentials") add("Motivo", "Credenciales no aceptadas");

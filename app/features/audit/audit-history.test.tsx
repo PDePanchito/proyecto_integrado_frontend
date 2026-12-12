@@ -403,6 +403,58 @@ it("shows budget audit events without private details and filters by budget reco
   }));
 });
 
+it("shows payments with and without a job, hides private details and filters by receivable document", async () => {
+  const entry = {
+    occurredAt: "2026-12-11T12:10:00.000Z", actor: { kind: "user", id: 16, displayName: "Finanzas Demo" },
+    module: "receivables", entity: "receivable", outcome: "success",
+  };
+  const job = { kind: "job", id: 31, label: "OBR-001" };
+  const record = { kind: "receivable", id: 41, label: null };
+  const linked = {
+    ...entry, id: uuid(32), action: "receivable.payment", record, related: [job],
+    details: { jobId: 31, paymentId: 73, amount: "30000.00", balance: "70000.00", reference: "TR-4012" },
+  };
+  const clientOnly = {
+    ...entry, id: uuid(33), action: "receivable.payment", record: { ...record, id: 42 }, related: [],
+    details: { jobId: null, paymentId: 74 },
+  };
+  const created = {
+    ...entry, id: uuid(34), action: "receivable.create", record: { ...record, label: "FV-1041" }, related: [job],
+    details: { jobId: 31, documentNumber: "FV-1041" },
+  };
+  const fetcher = serve(() => Response.json(page([linked, clientOnly, created])));
+  const user = userEvent.setup();
+  render(<AuditHistory />);
+  const grid = await screen.findByRole("grid", { name: "Historial de auditoría" });
+  const [, linkedRow, clientOnlyRow, createdRow] = within(grid).getAllByRole("row");
+  expect(within(linkedRow).getByText("Cobros")).toBeVisible();
+  expect(within(linkedRow).getByText("Documento por cobrar")).toBeVisible();
+  expect(within(linkedRow).getByText("N.º 41")).toBeVisible();
+  expect(within(linkedRow).getByText("Pago de cliente registrado")).toBeVisible();
+  expect(linkedRow).toHaveTextContent("Obra: OBR-001");
+  expect(linkedRow).toHaveTextContent("ID de pago: 73");
+  expect(clientOnlyRow).toHaveTextContent("ID de pago: 74");
+  expect(clientOnlyRow).not.toHaveTextContent("Obra:");
+  expect(within(createdRow).getByText("Documento por cobrar registrado")).toBeVisible();
+  expect(within(createdRow).getByText("N.º 41")).toBeVisible();
+  expect(createdRow).toHaveTextContent("Obra: OBR-001");
+  expect(createdRow).not.toHaveTextContent("ID de pago:");
+  expect(grid).not.toHaveTextContent(/30000|70000|TR-4012|FV-1041/);
+
+  await choose(user, /Módulo/, "Cobros");
+  await user.click(screen.getByRole("button", { name: /Acción/ }));
+  expect((await screen.findAllByRole("option")).map(option => option.textContent)).toEqual([
+    "Todas las acciones", "Documento por cobrar registrado", "Pago de cliente registrado",
+  ]);
+  await user.click(screen.getByRole("option", { name: "Pago de cliente registrado" }));
+  await choose(user, /Tipo de registro/, "Documento por cobrar");
+  await user.type(screen.getByLabelText("N.º de registro"), "41");
+  await user.click(screen.getByRole("button", { name: "Buscar" }));
+  await waitFor(() => expect(eventQueries(fetcher).at(-1)).toEqual({
+    module: "receivables", action: "receivable.payment", entity: "receivable", recordId: "41", limit: "20", offset: "0",
+  }));
+});
+
 it("distinguishes an empty history from a search without results", async () => {
   const fetcher = serve(() => Response.json(page([], 0)));
   const user = userEvent.setup();
