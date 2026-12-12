@@ -114,6 +114,18 @@ const sameVersion = (saved: BudgetVersion, before: BudgetVersion) =>
   saved.version === before.version + 1;
 const post = (body: object): Write => ({ method: "POST", body });
 
+function readVersion(record: Budget, versionId: number, signal: AbortSignal) {
+  return request(`budgets/${record.id}/versions/${versionId}`, version, signal, "cargar la versión del presupuesto",
+    value => value.budgetId === record.id && value.id === versionId &&
+      ((versionId !== record.approvedVersionId && versionId !== record.linkedVersionId) || value.status === "approved"));
+}
+
+async function readSnapshot(record: Budget, signal: AbortSignal): Promise<BudgetSnapshot> {
+  const ids = new Set([record.latestVersionId, record.approvedVersionId, record.linkedVersionId].filter(id => id !== null));
+  const versions = await Promise.all([...ids].map(id => readVersion(record, id, signal)));
+  return { budget: record, versions: versions.sort((left, right) => right.number - left.number) };
+}
+
 export const budgetsApi = {
   async find(job: Reference, signal: AbortSignal): Promise<BudgetSnapshot | null> {
     let record;
@@ -123,14 +135,10 @@ export const budgetsApi = {
       if (error instanceof AppError && error.code === "NOT_FOUND") return null;
       throw error;
     }
-    const { id: budgetId, versionIds, approvedVersionId, linkedVersionId } = record;
-    const versions = await Promise.all(versionIds.map(versionId => request(
-      `budgets/${budgetId}/versions/${versionId}`, version, signal, "cargar el historial del presupuesto",
-      value => value.budgetId === budgetId && value.id === versionId &&
-        ((value.id !== approvedVersionId && value.id !== linkedVersionId) || value.status === "approved"),
-    )));
-    return { budget: record, versions: versions.sort((left, right) => right.number - left.number) };
+    return readSnapshot(record, signal);
   },
+  readSnapshot,
+  readVersion,
   create(job: Reference, draft: BudgetDraft, signal: AbortSignal) {
     return request("budgets", receipt, signal, "crear el presupuesto", value =>
       matchesJob(value.budget, job) && value.budget.id === value.version.budgetId &&
