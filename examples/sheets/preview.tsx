@@ -14,7 +14,9 @@ import { ThemeSwitch } from "../../components/theme-switch";
 import "../jobs/styles.css";
 
 const jobId = jobIds["OBR-001"], userId = accountIds["tecnico.demo"];
-let sheet = new URLSearchParams(window.location.search).has("missingEvidence") ? readySheetFixture() : approvedSheetFixture(readySheetFixture()); sheet.jobId = jobId; sheet.author.id = userId;
+const workflow = new URLSearchParams(window.location.search).has("workflow");
+const seedPhotos = workflow && new URLSearchParams(window.location.search).has("seedPhotos");
+let sheet = workflow || new URLSearchParams(window.location.search).has("missingEvidence") ? readySheetFixture() : approvedSheetFixture(readySheetFixture()); sheet.jobId = jobId; sheet.author.id = userId;
 const jobs = createJobsMockFetch(createJobsMockHandler({ store: createJobMockStore(createV1Seed()), allowedOrigin: window.location.origin,
   resolveActor: () => ({ role: "technician", accountId: userId }) }));
 const session = { user: { id: userId, role: "technician", displayName: "Técnica demo" },
@@ -30,6 +32,18 @@ const stored: StoredFile[] = [801, 802, 803].map((id, index) => ({ id, jobId, sh
   checksumSha256: "a".repeat(64), createdAt: "2026-12-11T12:01:00Z", immutableAt: sheet.currentVersion.approvedAt }));
 stored.push({ ...stored[0], id: 804, kind: "signature", slot: "signature", contentType: "image/png" });
 const uploads = new Map<string, StoredFile>();
+if (workflow) { stored.length = 0; sheet.currentVersion.photoFileIds = []; sheet.currentVersion.signatureFileId = null; }
+let nextSeedId = 8000;
+function seedWorkflowPhotos() {
+  if (!seedPhotos) return;
+  nextSeedId = Math.max(nextSeedId, 8000 + stored.length);
+  for (const slot of ["before", "during", "after"] as const) stored.push({
+    id: nextSeedId++, jobId, uploadedBy: userId, sheetId: null, immutableAt: null,
+    kind: "photo", slot, contentType: "image/jpeg", byteSize: 1024, checksumSha256: "a".repeat(64),
+    createdAt: new Date(Date.parse(sheet.currentVersion.createdAt) + 60_000).toISOString(),
+  });
+}
+seedWorkflowPhotos();
 if (new URLSearchParams(window.location.search).has("missingEvidence")) {
   sheet.currentVersion.photoFileIds = [801, 802, 803]; sheet.currentVersion.signatureFileId = 900;
   stored.splice(0, 1); stored.forEach(file => { file.sheetId = sheet.currentVersionId; });
@@ -45,6 +59,7 @@ window.fetch = async (input, init) => {
       if (sheet.currentVersion.status !== "approved") return Response.json({ code: "SHEET_NOT_APPROVED" }, { status: 409 });
       history.set(sheet.currentVersionId, structuredClone(sheet.currentVersion));
       sheet = correctedSheetFixture(sheet); corrections.set(key, structuredClone(sheet));
+      seedWorkflowPhotos();
       if (loseCorrection) { loseCorrection = false; throw new TypeError("Synthetic lost correction"); }
     }
     const value = corrections.get(key)!;
@@ -66,7 +81,12 @@ window.fetch = async (input, init) => {
       if (failSignature) { failSignature = false; return Response.json({ code: "STORAGE_UNAVAILABLE" }, { status: 503 }); }
       const data = init.body as FormData, key = String(data.get("uploadId"));
       if (!uploads.has(key)) {
-        const file: StoredFile = { ...stored[0], id: 900 + uploads.size, sheetId: null, immutableAt: null, kind: "signature", slot: "signature", contentType: "image/png" };
+        const slot = data.get("slot") as StoredFile["slot"], bytes = data.get("file") as Blob;
+        const file: StoredFile = { id: 900 + uploads.size, jobId, uploadedBy: userId, sheetId: null, immutableAt: null,
+          kind: slot === "signature" ? "signature" : slot === "document" ? "document" : "photo", slot,
+          contentType: bytes.type as StoredFile["contentType"], byteSize: bytes.size, checksumSha256: "a".repeat(64),
+          // Keep uploads on the same synthetic clock as approvals and corrections.
+          createdAt: new Date(Date.parse(sheet.currentVersion.createdAt) + 60_000).toISOString() };
         uploads.set(key, file); stored.push(file);
       }
       const file = uploads.get(key)!;
@@ -75,7 +95,15 @@ window.fetch = async (input, init) => {
     const offset = Number(url.searchParams.get("offset"));
     return Response.json({ items: stored.slice(offset, offset + 20), total: stored.length, limit: 20, offset }, { headers: { "X-Omega-Preview": "OMEGA_D6_EVIDENCE_PREVIEW_ONLY_V1" } });
   }
-  if (/^\/api\/files\/\d+$/.test(url.pathname)) return Response.json(stored.find(file => file.id === Number(url.pathname.split("/").at(-1))));
+  if (/^\/api\/files\/\d+$/.test(url.pathname)) {
+    const index = stored.findIndex(file => file.id === Number(url.pathname.split("/").at(-1)));
+    if (index < 0) return Response.json({ code: "FILE_NOT_FOUND" }, { status: 404 });
+    if (init?.method === "DELETE") {
+      if (stored[index].immutableAt) return Response.json({ code: "FILE_IMMUTABLE" }, { status: 409 });
+      stored.splice(index, 1); return new Response(null, { status: 204 });
+    }
+    return Response.json(stored[index]);
+  }
   if (["/api/auth/session", "/api/auth/session/activity"].includes(url.pathname)) return Response.json(session);
   if (url.pathname === "/api/service-sheet-options") {
     const options = sheetOptionsFixture(), q = (url.searchParams.get("q") ?? "").toLowerCase();
@@ -109,9 +137,10 @@ window.fetch = async (input, init) => {
 };
 const router = createMemoryRouter([{ path: "/", Component: SessionBoundary, HydrateFallback: () => null,
   children: [{ path: "jobs/:jobId?/:action?", Component: JobRoute, loader }],
-}], { initialEntries: [`/jobs/${jobId}/sheets`] });
+}], { initialEntries: [workflow ? `/jobs/${jobId}` : `/jobs/${jobId}/sheets`] });
 createRoot(document.getElementById("root")!).render(<I18nProvider locale="es-CL"><main id="contenido" className="mx-auto max-w-7xl px-4 py-6 sm:px-8">
   <header className="mb-5 flex flex-wrap items-center justify-between gap-3"><p>Demostración local · datos ficticios · cambios en memoria</p><ThemeSwitch /></header>
+  {seedPhotos && <p className="mb-4" role="note">Fotos ficticias precargadas por versión. Este escenario no prueba el selector ni la carga de archivos.</p>}
   <Button className="mb-4 min-h-11" variant="secondary" onPress={() => { failSignature = true; }}>Simular error en próxima firma</Button>
   <Button className="mb-4 min-h-11" variant="secondary" onPress={() => { submitFailure = "lost"; }}>Simular respuesta perdida al enviar</Button>
   <Button className="mb-4 min-h-11" variant="secondary" onPress={() => { submitFailure = "rate"; }}>Simular tarifa faltante</Button>

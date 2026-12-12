@@ -217,3 +217,55 @@ to be reviewed, integrated and deployed; local fixtures do not establish availab
 Add `?missingEvidence` to the isolated sheets preview to simulate a saved photo
 and signature omitted by the grouped endpoint, then explicitly save the remaining
 selection. These omissions are synthetic, not storage deletions.
+
+## Combined job-files and sheet workflow
+
+The integration branch combines the approved job-file panel (#55) with the sheet
+workflow (#63). Both routes retain their existing HeroUI components, permissions
+and departure guards; the shared Files adapter includes list, upload, metadata and
+delete operations without duplicating either implementation.
+
+Four route-level composition tests exercise actual UI actions across both modules:
+
+- Upload three job photos, capture/store a signature, explicitly bind the evidence,
+  recover a lost approval response with the same key, inspect protected files, and
+  create/read a correction that cannot reuse the original evidence.
+- A stored PDF does not count as a third photo; two bound photos block submission.
+- Cancelling departure retains an unuploaded selection; confirmed departure does
+  not create an upload or sheet write.
+- Deleting a mutable selected photo in the job exposes the missing reference on
+  the sheet; only explicit saving removes that reference.
+
+Run the isolated preview with `yarn vite --config examples/sheets/vite.config.ts`
+and open `?workflow` to start on the job with no stored files. The work/checklist
+fixture is already filled. Upload photos in the job panel, follow its service-sheet
+link, select the photos, draw/store the signature, save and submit. The response-loss
+buttons permit explicit retry checks. Reloading resets all synthetic data. The
+preview does not use R2, and its responses are not backend acceptance tests.
+
+Uploads use the current version’s synthetic clock, keeping file creation before
+approval even when the machine date differs. Three preview HTTP regressions cover
+clocks before/after the fixture date and fresh evidence in a second approved version.
+
+Use `?workflow&seedPhotos` when a native file picker is unavailable. This opt-in
+scenario seeds three photo metadata records per version, without selecting them or
+providing a signature. Corrections receive new IDs and timestamps; replaying the
+same correction does not seed twice. The visible notice explicitly excludes file
+selection and upload. This fixture has no photo bytes or authenticated content
+server and must not be used to claim content delivery or storage acceptance.
+
+Combined visual QA in Edge: select three seeded photos, draw/store a synthetic
+signature, save evidence, recover a lost approval response, inspect four protected
+files without delete actions, and create a linked correction. The new draft starts
+with zero photos/no signature and cannot submit; only fresh photo IDs are offered.
+Escape cancels the correction dialog and restores focus; Enter reopens it.
+Captured layouts: dark 390 × 844 emulation and light 1280 × 900. Physical devices,
+camera/native picker, real uploads/content delivery, screen readers, 200% zoom and
+other viewport sizes were not covered in this combined run. A browser permissions
+policy warning about `unload` was visible; no clean-console claim is made.
+
+Real acceptance still requires backend #53 integration/deployment, designated
+synthetic accounts/job, enabled real service catalog, an applicable labor rate and
+private storage. This in-memory scenario does not validate persistence, actual
+labor accounting, stock or authoritative backend authorization. D6 remains in
+progress.

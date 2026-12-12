@@ -11,8 +11,8 @@ import { sheetOptionsFixture } from "../../app/features/sheets/testing/sheet-opt
 import { readySheetFixture, approvedSheetFixture, correctedSheetFixture, summaryFixture } from "../../app/features/sheets/testing/sheet-fixtures";
 
 export const jobId = jobIds["OBR-001"], userId = accountIds["tecnico.demo"];
-export function setup({ role = "technician", boundary = true, closed = false, empty = false, homeLoader }: {
-  role?: AccountRole; boundary?: boolean; closed?: boolean; empty?: boolean; homeLoader?: () => Promise<null>;
+export function setup({ role = "technician", boundary = true, closed = false, empty = false, withoutEvidence = false, initialPath = "sheets", homeLoader }: {
+  role?: AccountRole; boundary?: boolean; closed?: boolean; empty?: boolean; withoutEvidence?: boolean; initialPath?: "job" | "sheets"; homeLoader?: () => Promise<null>;
 } = {}) {
   const session: SessionView = { user: { id: role === "supervisor" ? accountIds["supervisor.demo"] : userId, role, displayName: "Persona demo" },
     idleExpiresAt: new Date(Date.now() + 1_800_000).toISOString(), expiresAt: new Date(Date.now() + 28_800_000).toISOString() };
@@ -21,6 +21,7 @@ export function setup({ role = "technician", boundary = true, closed = false, em
   const jobs = createJobsMockFetch(createJobsMockHandler({ store, allowedOrigin: window.location.origin,
     resolveActor: () => ({ role, accountId: session.user.id }) }));
   let value = readySheetFixture(); value.jobId = jobId; value.author.id = userId;
+  if (withoutEvidence) { value.currentVersion.photoFileIds = []; value.currentVersion.signatureFileId = null; }
   const options = vi.fn(async () => Response.json(sheetOptionsFixture()));
   const read = vi.fn(async () => Response.json(value));
   const list = vi.fn(async () => Response.json({ items: empty ? [] : [summaryFixture(value)], total: empty ? 0 : 1, limit: 20, offset: 0 }));
@@ -46,7 +47,7 @@ export function setup({ role = "technician", boundary = true, closed = false, em
   }); vi.stubGlobal("fetch", fetcher);
   const router = createMemoryRouter([{ path: "/", element: boundary ? <SessionBoundary /> : <Outlet context={session} />,
     children: [{ path: "jobs/:jobId?/:action?", Component: JobRoute, loader }, { path: "home", element: <h1>Inicio</h1>, loader: homeLoader }], HydrateFallback: () => null,
-  }], { initialEntries: [`/jobs/${jobId}/sheets`] });
+  }], { initialEntries: [initialPath === "job" ? `/jobs/${jobId}` : `/jobs/${jobId}/sheets`] });
   render(<main id="contenido"><RouterProvider router={router} /></main>);
   return { history, correct, submit, fetcher, read, list, create, write, options, session, store, router, get value() { return value; }, set value(next) { value = next; } };
 }
