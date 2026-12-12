@@ -3,7 +3,7 @@ const sections = {
   suppliers: ["Proveedores", "Consulta las fichas de proveedores y sus contactos."],
   summary: ["Resumen", "Revisa el avance operativo y financiero de las obras."],
   jobs: ["Obras", "Consulta las obras correspondientes a tu ámbito de trabajo."],
-  corrections: ["Correcciones", "Revisa solicitudes de corrección sobre movimientos confirmados."],
+  corrections: ["Correcciones", "Revisa reversas de inventario y conteos físicos de bodega."],
   users: ["Usuarios", "Consulta los accesos que puedes administrar."],
   office: ["Oficina", "Consulta documentos de compra y venta."],
   collections: ["Cobros", "Revisa las cuentas por cobrar y sus pagos."],
