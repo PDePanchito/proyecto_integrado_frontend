@@ -217,3 +217,36 @@ to be reviewed, integrated and deployed; local fixtures do not establish availab
 Add `?missingEvidence` to the isolated sheets preview to simulate a saved photo
 and signature omitted by the grouped endpoint, then explicitly save the remaining
 selection. These omissions are synthetic, not storage deletions.
+
+## Combined job-files and sheet workflow
+
+The integration branch combines the approved job-file panel (#55) with the sheet
+workflow (#63). Both routes retain their existing HeroUI components, permissions
+and departure guards; the shared Files adapter includes list, upload, metadata and
+delete operations without duplicating either implementation.
+
+Four route-level composition tests exercise actual UI actions across both modules:
+
+- Upload three job photos, capture/store a signature, explicitly bind the evidence,
+  recover a lost approval response with the same key, inspect protected files, and
+  create/read a correction that cannot reuse the original evidence.
+- A stored PDF does not count as a third photo; two bound photos block submission.
+- Cancelling departure retains an unuploaded selection; confirmed departure does
+  not create an upload or sheet write.
+- Deleting a mutable selected photo in the job exposes the missing reference on
+  the sheet; only explicit saving removes that reference.
+
+Run the isolated preview with `yarn vite --config examples/sheets/vite.config.ts`
+and open `?workflow` to start on the job with no stored files. The work/checklist
+fixture is already filled. Upload photos in the job panel, follow its service-sheet
+link, select the photos, draw/store the signature, save and submit. The response-loss
+buttons permit explicit retry checks. Reloading resets all synthetic data. The
+preview does not use R2, and its responses are not backend acceptance tests.
+
+Local integrated validation: 3,584 tests across 67 files, 15 Worker tests, typecheck,
+lint, build and bundle isolation pass. Browser verification reached the combined
+job/file panel, but its file-chooser interaction was interrupted; a complete visual
+run of this combined scenario remains pending. Earlier per-module screenshots do
+not establish completion of this run. Real acceptance also requires backend #53
+integration/deployment, designated synthetic accounts/job, enabled real service
+catalog, an applicable labor rate and private storage. D6 remains in progress.

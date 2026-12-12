@@ -41,6 +41,13 @@ export function createFilesApi(options: Options = {}) {
           return { items, total: page.total };
         } }, { preserveClientErrors: true });
     }),
+    deleteFile: (id: number, signal: AbortSignal) => execute(signal, () => {
+      if (!isFileId(id)) throw invalidInput();
+      return request()(`files/${id}`, { ...transport, signal, method: "DELETE", body: "{}",
+        headers: { "Content-Type": "application/json", "X-Omega-Request": "1" }, action: "eliminar el archivo",
+        decode: (_body, status) => { if (status !== 204) throw new Error("Unexpected deletion response"); },
+      }, { preserveClientErrors: true });
+    }),
     getFile: (id: number, signal: AbortSignal) => execute(signal, () => {
       if (!isFileId(id)) throw invalidInput();
       return request()(`files/${id}`, { ...transport, signal, action: "consultar el archivo", decode: (body, status) => {

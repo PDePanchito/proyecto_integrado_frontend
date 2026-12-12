@@ -1,3 +1,4 @@
+import { drawSignature as draw, stubSignatureCanvas } from "../../../tests/helpers/signature-canvas";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
@@ -58,20 +59,9 @@ function setup(role: AccountRole = "technician", homeLoader?: () => Promise<null
 async function open() { await userEvent.click(await screen.findByRole("button", { name: "Abrir hoja 71" })); await userEvent.click(await screen.findByRole("button", { name: "Fotos y firma" })); await screen.findByText(/0 fotos seleccionadas/); }
 async function pick(id = 801) { await userEvent.click(await screen.findByRole("checkbox", { name: `Foto ${id} · Antes` })); }
 const save = () => userEvent.click(screen.getByRole("button", { name: "Guardar selección de evidencias" }));
-function draw() {
-  const area = screen.getByLabelText("Área para dibujar la firma");
-  for (const [type, x] of [["pointerdown", 30], ["pointermove", 60], ["pointerup", 90]] as const) {
-    const event = new Event(type, { bubbles: true }); Object.assign(event, { pointerId: 1, clientX: x, clientY: 40, button: 0, isPrimary: true }); fireEvent(area, event);
-  }
-}
 async function offline() { await act(async () => window.dispatchEvent(new Event("offline"))); }
 async function online() { await act(async () => window.dispatchEvent(new Event("online"))); }
-beforeEach(() => {
-  vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue({ fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {} } as unknown as CanvasRenderingContext2D);
-  vi.spyOn(HTMLCanvasElement.prototype, "getBoundingClientRect").mockReturnValue({ left: 10, top: 20, width: 300, height: 100 } as DOMRect);
-  HTMLCanvasElement.prototype.setPointerCapture = vi.fn(); HTMLCanvasElement.prototype.hasPointerCapture = vi.fn(() => true); HTMLCanvasElement.prototype.releasePointerCapture = vi.fn();
-  vi.spyOn(HTMLCanvasElement.prototype, "toBlob").mockImplementation(callback => callback(new Blob(["synthetic signature"], { type: "image/png" })));
-});
+beforeEach(stubSignatureCanvas);
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 
 it("offers only compatible photos and saves incomplete selections with the logical revision", async () => {
