@@ -13,17 +13,20 @@ vi.mock("../../../components/theme-switch", () => ({ ThemeSwitch: () => null }))
 
 const roles = [
   { role: "management", profile: "Gerencia", register: "Obras", agenda: "Agenda", menu: [
-    ["summary", "Resumen", "/panel/summary"], ["clients", "Clientes", "/clients"], ["inventory", "Inventario", "/items"], ["search", "Búsqueda por QR", "/search"], ["jobs", "Obras", "/jobs?status=en_proceso"], ["agenda", "Agenda", "/agenda"],
+    ["summary", "Resumen", "/panel/summary"], ["clients", "Clientes", "/clients"], ["suppliers", "Proveedores", "/suppliers"],
+    ["inventory", "Inventario", "/items"], ["search", "Búsqueda por QR", "/search"], ["jobs", "Obras", "/jobs?status=en_proceso"], ["agenda", "Agenda", "/agenda"],
     ["corrections", "Correcciones", "/panel/corrections"], ["users", "Usuarios", "/panel/users"],
     ["audit", "Auditoría", "/panel/audit"],
   ] },
   { role: "finance", profile: "Administración y finanzas", register: "Obras", agenda: undefined, menu: [
-    ["office", "Oficina", "/panel/office"], ["clients", "Clientes", "/clients"], ["jobs", "Obras", "/jobs?status=en_proceso"],
+    ["office", "Oficina", "/panel/office"], ["clients", "Clientes", "/clients"], ["suppliers", "Proveedores", "/suppliers"],
+    ["jobs", "Obras", "/jobs?status=en_proceso"],
     ["collections", "Cobros", "/panel/collections"], ["users", "Usuarios", "/panel/users"],
   ] },
   { role: "warehouse", profile: "Bodega", register: undefined, agenda: undefined, menu: [
     ["inventory", "Inventario", "/items"], ["movements", "Movimientos", "/panel/movements"],
     ["search", "Búsqueda por QR", "/search"],
+    ["suppliers", "Proveedores", "/suppliers"],
   ] },
   { role: "supervisor", profile: "Supervisión", register: "Obras", agenda: "Agenda", menu: [
     ["team", "Mi equipo", "/panel/team"], ["jobs", "Obras", "/jobs?status=en_proceso"], ["agenda", "Agenda", "/agenda"], ["sheets", "Hojas de servicio", "/panel/sheets"],
