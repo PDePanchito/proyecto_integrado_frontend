@@ -49,6 +49,8 @@ yarn start
 
 Production hosting uses Cloudflare Workers. See [deployment and API proxy](docs/cloudflare-deployment.md) for configuration, validation and publishing.
 
+See the [MVP delivery guide](docs/mvp-delivery-guide.md) for published links, private access arrangements, demonstration steps and pending acceptance gates.
+
 See the [mobile installation guide](docs/mobile-installation.md) for home-screen installation and connection-loss testing. For new screens, see [role navigation](docs/role-navigation.md) and [shared components](docs/shared-components.md). The [audit history](docs/audit-history.md) guide covers the Gerencia history screen.
 
 ### Type checking

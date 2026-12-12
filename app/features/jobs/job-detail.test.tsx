@@ -136,7 +136,8 @@ it.each([
 it("denies warehouse without fetching a valid detail path", async () => {
   const fetcher = mockJobs("warehouse");
   open(jobPath, "warehouse");
-  expect(await screen.findByRole("heading", { name: "Acceso restringido" })).toHaveFocus();
+  const heading = await screen.findByRole("heading", { name: "Acceso restringido" });
+  await waitFor(() => expect(heading).toHaveFocus());
   expect(screen.getByText(new RegExp(denied.replace(".", "\\.")))).toBeVisible();
   expect(screen.queryByText(unavailable)).not.toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Detalle de la obra" })).not.toBeInTheDocument();

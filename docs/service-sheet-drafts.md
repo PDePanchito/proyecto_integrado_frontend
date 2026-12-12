@@ -211,8 +211,8 @@ returning to the draft. Deleted saved files may be omitted by the backend: the U
 identifies missing IDs/signature, keeps available metadata and allows the author to
 explicitly save a corrected incomplete draft. Revalidation removes missing saved
 files while retaining unsaved choices; no automatic PATCH is sent. Unknown or foreign
-files are rejected, not treated as omissions. Real API acceptance requires backend #53
-to be reviewed, integrated and deployed; local fixtures do not establish availability.
+files are rejected, not treated as omissions. Backend #53 is integrated and deployed
+as of December 12, 2026. Real API acceptance remains pending; local fixtures do not establish it.
 
 Add `?missingEvidence` to the isolated sheets preview to simulate a saved photo
 and signature omitted by the grouped endpoint, then explicitly save the remaining
@@ -264,8 +264,8 @@ camera/native picker, real uploads/content delivery, screen readers, 200% zoom a
 other viewport sizes were not covered in this combined run. A browser permissions
 policy warning about `unload` was visible; no clean-console claim is made.
 
-Real acceptance still requires backend #53 integration/deployment, designated
-synthetic accounts/job, enabled real service catalog, an applicable labor rate and
-private storage. This in-memory scenario does not validate persistence, actual
-labor accounting, stock or authoritative backend authorization. D6 remains in
+Backend #53 is integrated and deployed as of December 12, 2026. Real acceptance
+still requires designated synthetic accounts/job, an enabled real service catalog,
+an applicable labor rate and verified private storage. This in-memory scenario does
+not validate persistence, actual labor accounting, stock or authoritative backend authorization. D6 remains in
 progress.
