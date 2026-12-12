@@ -178,7 +178,8 @@ it("signals an expired session and keeps an unauthorized role signed in", async 
   expect(dispatch.mock.calls.filter(([event]) => event.type === "omega:session-required")).toHaveLength(1);
   await expect(postReceivablePayment(paymentInput)).rejects.toSatisfy((error: unknown) => {
     expect(error).toMatchObject({ status: 401, code: "HTTP_401" });
-    return !isUncertainReceivablesWrite(error);
+    expect(isUncertainReceivablesWrite(error)).toBe(false);
+    return isUncertainReceivablesWrite(error, true);
   });
   expect(dispatch.mock.calls.filter(([event]) => event.type === "omega:session-required")).toHaveLength(2);
 });
