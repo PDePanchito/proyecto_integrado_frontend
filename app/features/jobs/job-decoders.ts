@@ -40,7 +40,6 @@ function captureJob(input: unknown, fields: readonly string[], forbidden: readon
   if (Object.hasOwn(captured, "budgetId") && captured.budgetId !== null && !isInt32(captured.budgetId)) {
     throw new Error("Invalid job budget ID");
   }
-  delete captured.budgetId;
   const client = captureProjection(captured.client, ["id", "name"],
     [...privateIdentityFields, "contact", "representative"]);
   if (Object.hasOwn(captured, "clientId") && (!isInt32(captured.clientId) || captured.clientId !== client.id)) {

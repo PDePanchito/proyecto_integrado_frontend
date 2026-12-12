@@ -3,11 +3,11 @@ import userEvent from "@testing-library/user-event";
 import { expect, it, vi } from "vitest";
 import { QuoteVersions, type QuoteVersion } from "./quote-versions";
 
-const prior: QuoteVersion = {
+const prior = {
   id: "v1", label: "Versión 1", status: "approved", actor: "Cliente Demo", date: "03-12-2026",
   lines: [{ id: "material", kind: "material", description: "Filtro de repuesto", quantity: "2,5", unitPrice: "$3.000" }],
   totals: { subtotal: "$7.500", discount: "$500", tax: "$1.330", total: "$8.330" },
-};
+} satisfies QuoteVersion;
 const sent: QuoteVersion = {
   id: "v2", label: "Versión 2", status: "sent", actor: "Administración Demo", date: "10-12-2026",
   lines: [{ id: "labor", kind: "labor", description: "Mantención de cámara", quantity: "1", unitPrice: "$12.000" }],

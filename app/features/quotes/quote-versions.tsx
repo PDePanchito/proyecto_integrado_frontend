@@ -1,30 +1,37 @@
 import { Button, Chip, FieldError, Label, ListBox, Radio, RadioGroup, Select, TextArea, TextField } from "@heroui/react";
 import { useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { isStoredText } from "../../lib/http/response-data";
 import type { QuoteDraftLine } from "./quote-lines-editor";
 
 export type QuoteVersion = {
   readonly id: string;
   readonly label: string;
-  readonly status: "sent" | "approved" | "rejected";
-  readonly actor: string;
-  readonly date: string;
-  readonly lines: readonly Readonly<QuoteDraftLine>[];
-  readonly totals: Readonly<{ subtotal: string; discount: string; tax: string; total: string }>;
+  readonly status: "draft" | "sent" | "approved" | "rejected";
+  readonly actor?: string;
+  readonly date?: string;
+  readonly sentDate?: string;
+  readonly lines: readonly Readonly<QuoteDraftLine & { lineSubtotal?: string }>[];
+  readonly totals: Readonly<{ subtotal: string; discount: string; netSubtotal?: string; tax: string; total: string }>;
   readonly rejectionReason?: string;
+  readonly decisionReason?: string;
+  readonly discountRate?: string;
+  readonly vatRate?: string;
 };
 
 export type QuoteDecision =
-  | { versionId: string; status: "approved" }
+  | { versionId: string; status: "approved"; reason?: string }
   | { versionId: string; status: "rejected"; reason: string };
 
 type Props = {
   versions: readonly QuoteVersion[];
   linkedApprovedVersion: Readonly<Pick<QuoteVersion, "id" | "label">> | null;
   canDecide: boolean;
+  disabled?: boolean;
   onDecision: (decision: QuoteDecision) => void;
 };
 
 const statuses = {
+  draft: { label: "Borrador", color: "default" },
   sent: { label: "Enviada", color: "accent" },
   approved: { label: "Aprobada", color: "success" },
   rejected: { label: "Rechazada", color: "danger" },
@@ -32,35 +39,37 @@ const statuses = {
 const decisions = { approved: "Aprobar", rejected: "Rechazar" } as const;
 const totalFields = [
   { key: "subtotal", label: "Subtotal" }, { key: "discount", label: "Descuento" },
-  { key: "tax", label: "IVA" }, { key: "total", label: "Total" },
+  { key: "netSubtotal", label: "Subtotal neto" }, { key: "tax", label: "IVA" }, { key: "total", label: "Total" },
 ] as const;
 
-function DecisionForm({ versionId, onDecision }: { versionId: string; onDecision: Props["onDecision"] }) {
+function DecisionForm({ versionId, disabled, onDecision }: { versionId: string; disabled?: boolean; onDecision: Props["onDecision"] }) {
   const headingId = useId();
   const reasonInput = useRef<HTMLTextAreaElement>(null);
   const [status, setStatus] = useState<QuoteDecision["status"] | null>(null);
   const [reason, setReason] = useState("");
-  const [invalidReason, setInvalidReason] = useState(false);
+  const [invalidReason, setInvalidReason] = useState<string>();
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (status === "approved") onDecision({ versionId, status });
-    if (status !== "rejected") return;
+    if (!status || disabled) return;
     const text = reason.trim();
-    if (!text) {
-      setInvalidReason(true);
+    const error = status === "rejected" && !text ? "Indica el motivo del rechazo."
+      : text && !isStoredText(text, 1000) ? "Escribe un motivo de hasta 1.000 caracteres sin caracteres de control." : undefined;
+    if (error) {
+      setInvalidReason(error);
       reasonInput.current?.focus();
       return;
     }
-    onDecision({ versionId, status, reason: text });
+    if (status === "rejected") onDecision({ versionId, status, reason: text });
+    else onDecision({ versionId, status, ...(text && { reason: text }) });
   }
 
   return (
     <form aria-labelledby={headingId} noValidate onSubmit={submit} className="grid min-w-0 gap-3 border-t border-separator pt-4">
       <h4 id={headingId} className="font-semibold">Decisión del cliente</h4>
-      <RadioGroup aria-label="Respuesta del cliente" value={status} onChange={value => {
+      <RadioGroup aria-label="Respuesta del cliente" isDisabled={disabled} value={status} onChange={value => {
         if (value === "approved" || value === "rejected") setStatus(value);
-        setInvalidReason(false);
+        setInvalidReason(undefined);
       }}>
         <div className="flex flex-wrap gap-x-6 gap-y-1">
           {(["approved", "rejected"] as const).map(value => (
@@ -73,24 +82,27 @@ function DecisionForm({ versionId, onDecision }: { versionId: string; onDecision
           ))}
         </div>
       </RadioGroup>
-      {status === "rejected" && (
-        <TextField fullWidth isRequired isInvalid={invalidReason} value={reason} validationBehavior="aria"
-          onChange={text => { setReason(text); setInvalidReason(false); }}>
-          <Label>Motivo del rechazo</Label>
+      {status && (
+        <TextField fullWidth isDisabled={disabled} isRequired={status === "rejected"} isInvalid={Boolean(invalidReason)}
+          value={reason} validationBehavior="aria" onChange={text => { setReason(text); setInvalidReason(undefined); }}>
+          <Label>{status === "rejected" ? "Motivo del rechazo" : "Motivo de la aprobación (opcional)"}</Label>
           <TextArea ref={reasonInput} rows={3} className="min-h-24 border border-(--field-border)" />
-          <FieldError>Indica el motivo del rechazo.</FieldError>
+          <FieldError>{invalidReason}</FieldError>
         </TextField>
       )}
-      <Button type="submit" className="min-h-11 @min-[25rem]:w-fit" isDisabled={!status}>Registrar decisión</Button>
+      <Button type="submit" className="min-h-11 @min-[25rem]:w-fit" isDisabled={!status || disabled}>
+        Registrar decisión
+      </Button>
     </form>
   );
 }
 
-export function QuoteVersions({ versions, linkedApprovedVersion, canDecide, onDecision }: Props) {
+export function QuoteVersions({ versions, linkedApprovedVersion, canDecide, disabled, onDecision }: Props) {
   const headingId = useId();
   const versionHeadingId = useId();
   const [selectedId, setSelectedId] = useState<string>();
   const version = versions.find(item => item.id === selectedId) ?? versions[0];
+  const reason = version?.decisionReason ?? version?.rejectionReason;
   const heading = useRef<HTMLHeadingElement>(null);
   const previous = useRef(version);
   useLayoutEffect(() => {
@@ -129,14 +141,17 @@ export function QuoteVersions({ versions, linkedApprovedVersion, canDecide, onDe
             <h3 ref={heading} tabIndex={-1} id={versionHeadingId} className="min-w-0 font-semibold wrap-anywhere">{version.label}</h3>
             <span role="status"><Chip color={statuses[version.status].color} size="sm" variant="soft">{statuses[version.status].label}</Chip></span>
           </div>
-          <dl className="grid min-w-0 gap-2 text-sm @min-[30rem]:grid-cols-2">
-            <div className="min-w-0 wrap-anywhere"><dt className="text-muted">Responsable</dt><dd>{version.actor}</dd></div>
-            <div className="min-w-0 wrap-anywhere"><dt className="text-muted">Fecha</dt><dd>{version.date}</dd></div>
-          </dl>
-          {version.status === "rejected" && version.rejectionReason && (
+          {(version.actor || version.date || version.sentDate) && (
+            <dl className="grid min-w-0 gap-2 text-sm @min-[30rem]:grid-cols-2">
+              {version.sentDate && <div><dt className="text-muted">Fecha de envío</dt><dd>{version.sentDate}</dd></div>}
+              {version.actor && <div><dt className="text-muted">Responsable del registro</dt><dd>{version.actor}</dd></div>}
+              {version.date && <div><dt className="text-muted">Fecha de la decisión</dt><dd>{version.date}</dd></div>}
+            </dl>
+          )}
+          {reason && (
             <dl className="min-w-0 rounded-lg bg-background px-3 py-2 text-sm">
-              <dt className="font-medium">Motivo del rechazo</dt>
-              <dd className="whitespace-pre-wrap wrap-anywhere">{version.rejectionReason}</dd>
+              <dt className="font-medium">{version.status === "rejected" ? "Motivo del rechazo" : "Motivo de la aprobación"}</dt>
+              <dd className="whitespace-pre-wrap wrap-anywhere">{reason}</dd>
             </dl>
           )}
           <div className="grid min-w-0 gap-2">
@@ -152,6 +167,9 @@ export function QuoteVersions({ versions, linkedApprovedVersion, canDecide, onDe
                     <dl className="grid min-w-0 grid-cols-2 gap-2 tabular-nums">
                       <div className="min-w-0 wrap-anywhere"><dt className="text-xs text-muted">Cantidad</dt><dd>{line.quantity}</dd></div>
                       <div className="min-w-0 wrap-anywhere"><dt className="text-xs text-muted">Precio unitario</dt><dd>{line.unitPrice}</dd></div>
+                      {line.lineSubtotal && <div className="min-w-0 wrap-anywhere">
+                        <dt className="text-xs text-muted">Subtotal de línea</dt><dd>{line.lineSubtotal}</dd>
+                      </div>}
                     </dl>
                   </li>
                 ))}
@@ -159,14 +177,17 @@ export function QuoteVersions({ versions, linkedApprovedVersion, canDecide, onDe
             ) : <p className="text-sm text-muted">Sin líneas registradas.</p>}
           </div>
           <dl aria-label="Totales de la versión" className="grid min-w-0 grid-cols-2 gap-3 rounded-lg bg-background px-3 py-2.5 text-sm @min-[35rem]:grid-cols-4">
-            {totalFields.map(({ key, label }) => (
+            {totalFields.map(({ key, label }) => version.totals[key] && (
               <div key={key} className="min-w-0 wrap-anywhere">
-                <dt className="text-xs text-muted">{label}</dt>
+                <dt className="text-xs text-muted">
+                  {label}{key === "discount" && version.discountRate && ` (${version.discountRate} %)`}
+                  {key === "tax" && version.vatRate && ` (${version.vatRate} %)`}
+                </dt>
                 <dd className={key === "total" ? "font-semibold text-accent tabular-nums" : "tabular-nums"}>{version.totals[key]}</dd>
               </div>
             ))}
           </dl>
-          {canDecide && version.status === "sent" && <DecisionForm key={version.id} versionId={version.id} onDecision={onDecision} />}
+          {canDecide && version.status === "sent" && <DecisionForm key={version.id} versionId={version.id} disabled={disabled} onDecision={onDecision} />}
         </article>
       </> : <p className="text-sm text-muted">Aún no hay versiones para consultar.</p>}
     </section>

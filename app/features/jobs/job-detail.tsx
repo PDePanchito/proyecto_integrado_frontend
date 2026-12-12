@@ -53,7 +53,7 @@ function DetailRecord({ job }: { job: JobRecord }) {
         {job.status === "finalizada" && <Field label="Fecha de cierre">{job.closedAt
           ? <time dateTime={job.closedAt}>{closureFormat.format(new Date(job.closedAt))}</time>
           : "Sin fecha de cierre registrada"}</Field>}
-        <Field label="Presupuesto">Pendiente de integración con D8</Field>
+        <Field label="Presupuesto">{job.budgetId ? `Presupuesto n.º ${job.budgetId} vinculado` : "Sin presupuesto vinculado"}</Field>
       </dl>
     </section>
     {job.supervisor && <section aria-labelledby="job-team">
@@ -112,6 +112,9 @@ export function JobDetail({ id, userId, role, outletVisible }: { id: number; use
         } : undefined} />
         : read.state === "ready" ? <>
           <DetailRecord job={read.result} />
+          {role === "finance" && <Link className={`${registerLinkStyle} w-fit`} state={state} to={`/jobs/${id}/budget`}>
+            {read.result.status === "finalizada" ? "Consultar presupuesto" : "Gestionar presupuesto"}
+          </Link>}
           {(["management", "supervisor", "technician"] as JobReadRole[]).includes(role) && !showFiles &&
             <Button variant="secondary" className="min-h-11 w-fit" onPress={() => setShowFiles(true)}>Ver fotos y archivos</Button>}
           {canReadSheets(role) &&
