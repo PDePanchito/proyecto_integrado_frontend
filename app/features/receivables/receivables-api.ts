@@ -106,9 +106,15 @@ export function explainReceivablesApiError(error: unknown): string {
   return "Ocurrió un problema al gestionar los cobros. Actualiza los datos y vuelve a intentar.";
 }
 
-export function isUncertainReceivablesWrite(error: unknown): boolean {
+export function isUncertainReceivablesWrite(error: unknown, replaying = false): boolean {
   if (!(error instanceof AppError)) return true;
-  return error.code !== "INVALID_INPUT" && (error.status === undefined || error.status === 408 || error.status >= 500);
+  if (error.status === 401 || error.code === "INVALID_INPUT") return false;
+  if (error instanceof ReceivablesValidationError) return false;
+  if (Object.hasOwn(failures, error.code)) return error.status !== failures[error.code][0];
+  // Authorization runs before receipt lookup, so a denied replay leaves the original write unknown.
+  if (error.status === 403 && (error.code === "FORBIDDEN" || error.code === "REQUEST_ORIGIN_REJECTED")) return replaying;
+  // Generic HTTP failures cannot confirm the outcome of a write.
+  return true;
 }
 
 function invalidInput(message: string): never {
