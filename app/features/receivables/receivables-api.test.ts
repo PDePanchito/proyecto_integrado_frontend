@@ -83,6 +83,25 @@ it("recognizes a lost document response and reuses the exact payload and key on 
   expect(retry.headers).toEqual(first.headers);
 });
 
+it.each([
+  [429, () => new Response("<h1>Rate limited</h1>", { status: 429 })],
+  [403, () => new Response("<h1>Proxy rejection</h1>", { status: 403 })],
+  [409, () => Response.json({ code: "UNKNOWN_CONFLICT" }, { status: 409 })],
+] as const)("preserves an uncertain write after a generic HTTP %i response on replay", async (status, proxyResponse) => {
+  const fetcher = stubFetch().mockRejectedValueOnce(new TypeError("Response lost after commit"))
+    .mockResolvedValueOnce(proxyResponse())
+    .mockResolvedValueOnce(Response.json(receipt, { status: 201 }));
+
+  await expect(postReceivablePayment(paymentInput)).rejects.toSatisfy(isUncertainReceivablesWrite);
+  await expect(postReceivablePayment(paymentInput)).rejects.toSatisfy((error: unknown) => {
+    expect(error).toMatchObject({ code: `HTTP_${status}`, status });
+    return isUncertainReceivablesWrite(error);
+  });
+  await expect(postReceivablePayment(paymentInput)).resolves.toEqual(receipt);
+  const writes = fetcher.mock.calls.map(([, options]) => ({ body: options?.body, headers: options?.headers }));
+  expect(writes).toEqual([writes[0], writes[0], writes[0]]);
+});
+
 it("treats a mismatched payment receipt as uncertain and verifies the original payment on replay", async () => {
   const fetcher = stubFetch()
     .mockResolvedValueOnce(Response.json({ ...receipt, payment: { ...payment, reference: "Otra referencia" } }, { status: 201 }))
@@ -137,13 +156,29 @@ it("maps validation fields to safe Spanish messages and drops unrecognized field
   });
 });
 
+it("keeps a denied replay uncertain because authorization happens before receipt lookup", async () => {
+  stubFetch().mockResolvedValueOnce(Response.json({ code: "FORBIDDEN" }, { status: 403 }));
+
+  await expect(postReceivablePayment(paymentInput)).rejects.toSatisfy((error: unknown) => {
+    expect(error).toMatchObject({ code: "FORBIDDEN", status: 403 });
+    expect(isUncertainReceivablesWrite(error)).toBe(false);
+    return isUncertainReceivablesWrite(error, true);
+  });
+});
+
 it("signals an expired session and keeps an unauthorized role signed in", async () => {
   const dispatch = vi.spyOn(window, "dispatchEvent");
   stubFetch()
     .mockResolvedValueOnce(Response.json({ code: "FORBIDDEN" }, { status: 403 }))
-    .mockResolvedValueOnce(Response.json({ code: "SESSION_REQUIRED" }, { status: 401 }));
+    .mockResolvedValueOnce(Response.json({ code: "SESSION_REQUIRED" }, { status: 401 }))
+    .mockResolvedValueOnce(new Response("<h1>Session required</h1>", { status: 401 }));
   await expect(listReceivables()).rejects.toMatchObject({ status: 403, code: "FORBIDDEN" });
   expect(dispatch.mock.calls.filter(([event]) => event.type === "omega:session-required")).toHaveLength(0);
   await expect(listReceivablePayments(41)).rejects.toMatchObject({ status: 401, code: "SESSION_REQUIRED" });
   expect(dispatch.mock.calls.filter(([event]) => event.type === "omega:session-required")).toHaveLength(1);
+  await expect(postReceivablePayment(paymentInput)).rejects.toSatisfy((error: unknown) => {
+    expect(error).toMatchObject({ status: 401, code: "HTTP_401" });
+    return !isUncertainReceivablesWrite(error);
+  });
+  expect(dispatch.mock.calls.filter(([event]) => event.type === "omega:session-required")).toHaveLength(2);
 });

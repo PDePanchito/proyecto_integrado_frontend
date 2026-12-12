@@ -51,7 +51,7 @@ export function formatPercent(rate: string) {
 }
 
 export const formatBudgetMoney = (amount: string) => `${localizedDecimal(amount)} CLP`;
-export const versionLabel = (value: BudgetVersion) => `Versión ${value.number}`;
+export const versionLabel = (value: Pick<BudgetVersion, "number">) => `Versión ${value.number}`;
 
 const dateFormat = new Intl.DateTimeFormat("es-CL", {
   timeZone: "America/Santiago", dateStyle: "short", timeStyle: "short", hourCycle: "h23",

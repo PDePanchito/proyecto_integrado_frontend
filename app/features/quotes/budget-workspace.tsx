@@ -7,13 +7,15 @@ import { AppError } from "../../lib/http/errors";
 import type { JobDetail } from "../jobs/job";
 import { useJobRead } from "../jobs/use-job-read";
 import { useSheetWrite } from "../sheets/use-sheet-write";
-import { budgetsApi, type BudgetDraft, type BudgetSnapshot, type BudgetVersion } from "./budget-api";
+import { budgetsApi, type Budget, type BudgetDraft, type BudgetSnapshot, type BudgetVersion } from "./budget-api";
 import { draftFromVersion, formatBudgetMoney, formatPercent, toQuoteVersion, validateDraft, versionLabel } from "./budget-draft";
 import { QuoteLinesEditor, type QuoteDraftLine } from "./quote-lines-editor";
 import { QuoteVersions, type QuoteDecision } from "./quote-versions";
 
 type Job = JobDetail<"finance">;
 type Notice = { kind: "success" | "error" | "refresh" | "restricted"; message: string };
+type EditorFields = { lines: QuoteDraftLine[]; discount: string };
+type PendingDraft = { clientId: number; entry?: BudgetVersion; fields: EditorFields };
 
 const verificationNotice: Notice = {
   kind: "refresh",
@@ -22,28 +24,35 @@ const verificationNotice: Notice = {
 
 function readError(error: unknown) {
   const problem = error instanceof AppError ? error : undefined;
-  return {
-    message: problem?.message ?? "No se pudo cargar el presupuesto. Vuelve a intentarlo.",
-    retryable: problem?.status !== 401 && (problem?.status !== 403 || problem.code === "REQUEST_ORIGIN_REJECTED"),
-  };
+  const accessLost = problem?.status === 401 || (problem?.status === 403 && problem.code !== "REQUEST_ORIGIN_REJECTED");
+  return { message: problem?.message ?? "No se pudo cargar el presupuesto. Vuelve a intentarlo.", accessLost };
 }
 
-function BudgetEditor({ entry, disabled, onSave, onSend }: {
+function BudgetEditor({ entry, changes, disabled, onChange, onSave, onSend }: {
   entry?: BudgetVersion;
+  changes?: EditorFields;
   disabled: boolean;
+  onChange: (fields: EditorFields | undefined) => void;
   onSave: (draft: BudgetDraft) => void;
   onSend: () => void;
 }) {
   const form = useRef<HTMLFormElement>(null);
   const summary = useRef<HTMLDivElement>(null);
   const [attempt, setAttempt] = useState(0);
-  const [lines, setLines] = useState<QuoteDraftLine[]>(() => entry?.lines.map((line, index) => ({
-    id: String(index), kind: line.kind, description: line.description,
-    quantity: line.quantity.replace(".", ","), unitPrice: line.unitPrice.replace(".", ","),
-  })) ?? []);
-  const [discount, setDiscount] = useState(() => entry ? formatPercent(entry.discountRate) : "");
+  const initial = useMemo(() => ({
+    lines: entry?.lines.map((line, index) => ({
+      id: String(index), kind: line.kind, description: line.description,
+      quantity: line.quantity.replace(".", ","), unitPrice: line.unitPrice.replace(".", ","),
+    })) ?? [],
+    discount: entry ? formatPercent(entry.discountRate) : "",
+  }), [entry]);
+  const { lines, discount } = changes ?? initial;
   const { value, errors, discountError } = validateDraft(lines, discount);
   const saved = entry && value && JSON.stringify(value) === JSON.stringify(draftFromVersion(entry));
+
+  function edit(fields: EditorFields) {
+    onChange(JSON.stringify(fields) === JSON.stringify(initial) ? undefined : fields);
+  }
 
   useLayoutEffect(() => {
     if (attempt) (form.current?.querySelector<HTMLElement>('[aria-invalid="true"] input, input[aria-invalid="true"]') ?? summary.current)?.focus();
@@ -63,8 +72,8 @@ function BudgetEditor({ entry, disabled, onSave, onSend }: {
     {attempt > 0 && !value && <div ref={summary} tabIndex={-1}>
       <CollectionFeedback state="error" message={!lines.length ? "Agrega al menos una línea al presupuesto." : "Revisa los campos marcados antes de guardar."} />
     </div>}
-    <QuoteLinesEditor value={lines} onChange={setLines} disabled={disabled} maxLines={100} errors={attempt ? errors : undefined} />
-    <LabeledField label="Descuento (%)" value={discount} onChange={setDiscount} inputMode="decimal"
+    <QuoteLinesEditor value={lines} onChange={lines => edit({ lines, discount })} disabled={disabled} maxLines={100} errors={attempt ? errors : undefined} />
+    <LabeledField label="Descuento (%)" value={discount} onChange={discount => edit({ lines, discount })} inputMode="decimal"
       hint="Opcional. Se aplica al subtotal antes del IVA." isDisabled={disabled}
       error={attempt ? discountError : undefined} className="max-w-xs" />
     <div className="flex flex-wrap gap-3">
@@ -76,13 +85,49 @@ function BudgetEditor({ entry, disabled, onSave, onSend }: {
           description="Confirma que ya enviaste esta versión al cliente. Los precios y líneas quedarán disponibles para consulta."
           confirmLabel="Confirmar envío" onConfirm={onSend} />)}
     </div>
-    {entry && !saved && <p className="text-sm text-muted">Guarda los cambios del borrador antes de marcarlo como enviado.</p>}
+    {entry && !saved && !disabled && <p className="text-sm text-muted">Guarda los cambios del borrador antes de marcarlo como enviado.</p>}
   </form>;
 }
 
-function BudgetContent({ job, initial, onReload, focusHeading }: {
+function BudgetHistory({ record, versions, linked, canDecide, disabled, onDecision }: {
+  record: Budget;
+  versions: BudgetVersion[];
+  linked?: BudgetVersion;
+  canDecide: boolean;
+  disabled: boolean;
+  onDecision: (decision: QuoteDecision) => void;
+}) {
+  const [selection, setSelection] = useState<number>();
+  const selectedId = selection !== undefined && record.versionIds.includes(selection) ? selection : record.latestVersionId;
+  const loaded = versions.find(entry => entry.id === selectedId);
+  const request = useMemo(() => loaded ? undefined
+    : (signal: AbortSignal) => budgetsApi.readVersion(record, selectedId, signal), [record, selectedId, loaded]);
+  const { read, retry } = useJobRead(request, readError);
+  const selected = loaded ?? (read.state === "ready" ? read.result : undefined);
+  const summaries = new Map(versions.map(entry => [entry.id, entry]));
+  if (selected) summaries.set(selected.id, selected);
+  // The budget service returns all IDs in ascending version number order.
+  const options = record.versionIds.map((id, index) => {
+    const entry = summaries.get(id);
+    return { id: String(id), label: versionLabel(entry ?? { number: index + 1 }), status: entry?.status };
+  }).reverse();
+
+  return <QuoteVersions versions={selected ? [toQuoteVersion(selected)] : []}
+    history={{
+      options, selectedId: String(selectedId), onSelect: id => setSelection(Number(id)),
+      feedback: read.state === "error"
+        ? <CollectionFeedback state="error" message={read.message} onRetry={read.accessLost ? undefined : retry} />
+        : <CollectionFeedback state="loading" message="Cargando versión…" />,
+    }}
+    linkedApprovedVersion={linked ? { id: String(linked.id), label: versionLabel(linked) } : null}
+    canDecide={canDecide && selectedId === record.latestVersionId} disabled={disabled} onDecision={onDecision} />;
+}
+
+function BudgetContent({ job, initial, pending, onDraftChange, onReload, focusHeading }: {
   job: Job;
   initial: BudgetSnapshot | null;
+  pending?: PendingDraft;
+  onDraftChange: (draft: PendingDraft | undefined) => void;
   onReload: () => void;
   focusHeading: () => void;
 }) {
@@ -98,7 +143,11 @@ function BudgetContent({ job, initial, onReload, focusHeading }: {
   const linked = versions.find(entry => entry.id === record?.linkedVersionId);
   const draft = latest?.status === "draft" ? latest : undefined;
   const closed = job.status === "finalizada" || closedByServer;
-  const blocked = disabled || notice?.kind === "refresh" || notice?.kind === "restricted";
+  const conflict = pending && (pending.clientId !== reference.clientId || (pending.entry
+    ? !draft || pending.entry.budgetId !== draft.budgetId || pending.entry.id !== draft.id || pending.entry.version !== draft.version
+    : Boolean(record)));
+  const blocked = disabled || Boolean(conflict) || notice?.kind === "refresh" || notice?.kind === "restricted";
+  const editorEntry = pending ? pending.entry : draft;
 
   function write<T>(operation: (signal: AbortSignal) => Promise<T>, success: (result: T) => void, message: string, moveFocus = false) {
     if (blocked || closed) return;
@@ -111,6 +160,7 @@ function BudgetContent({ job, initial, onReload, focusHeading }: {
       const problem = error instanceof AppError ? error : undefined;
       if (problem?.status === 401 || problem?.code === "FORBIDDEN" || problem?.code === "HTTP_403") {
         setSnapshot(null);
+        onDraftChange(undefined);
         setNotice({ kind: "restricted", message: problem.message });
       } else if (problem?.code === "JOB_CLOSED") {
         setClosedByServer(true);
@@ -134,9 +184,14 @@ function BudgetContent({ job, initial, onReload, focusHeading }: {
   }
 
   function save(value: BudgetDraft) {
-    if (draft) write(signal => budgetsApi.save(draft, value, signal), updateVersion, "Borrador guardado.");
-    else if (!record) write(signal => budgetsApi.create(reference, value, signal),
-      result => setSnapshot({ budget: result.budget, versions: [result.version] }), "Presupuesto creado.", true);
+    if (draft) write(signal => budgetsApi.save(draft, value, signal), result => {
+      updateVersion(result);
+      onDraftChange(undefined);
+    }, "Borrador guardado.");
+    else if (!record) write(signal => budgetsApi.create(reference, value, signal), result => {
+      setSnapshot({ budget: result.budget, versions: [result.version] });
+      onDraftChange(undefined);
+    }, "Presupuesto creado.", true);
   }
 
   function recordDecision(choice: QuoteDecision) {
@@ -150,12 +205,7 @@ function BudgetContent({ job, initial, onReload, focusHeading }: {
     if (!record || !approved || approved.id === linked?.id) return;
     write(async signal => {
       const updated = await budgetsApi.link(record, approved, signal);
-      if (updated.versionIds.length === versions.length && updated.latestVersionId === record.latestVersionId) {
-        return { budget: updated, versions };
-      }
-      const fresh = await budgetsApi.find(reference, signal);
-      if (fresh === null) throw new Error("Missing linked budget");
-      return fresh;
+      return budgetsApi.readSnapshot(updated, signal);
     }, setSnapshot, `${versionLabel(approved)} vinculada a la obra.`, true);
   }
 
@@ -170,8 +220,29 @@ function BudgetContent({ job, initial, onReload, focusHeading }: {
     {notice?.kind !== "restricted" && <>
       {closed && <p role="status" className="text-sm text-muted">La obra está finalizada. Puedes consultar el presupuesto y sus versiones.</p>}
       {!snapshot && <p className="text-sm text-muted">La obra aún no tiene un presupuesto registrado.</p>}
-      {!closed && (!snapshot || draft) && <BudgetEditor key={draft?.id ?? "new"} entry={draft} disabled={blocked} onSave={save}
-        onSend={() => { if (draft) write(signal => budgetsApi.send(draft, signal), updateVersion, "Versión marcada como enviada.", true); }} />}
+      {conflict && <>
+        <Alert status="danger" role="alert">
+          <Alert.Indicator />
+          <Alert.Content><Alert.Description>
+            El presupuesto cambió mientras editabas. Tus cambios siguen visibles para que puedas compararlos con la versión vigente.
+            Descártalos para continuar con la versión del servidor.
+          </Alert.Description></Alert.Content>
+        </Alert>
+        <Button variant="secondary" className="min-h-11 justify-self-start" onPress={() => {
+          onDraftChange(undefined);
+          focusHeading();
+        }}>Descartar mis cambios</Button>
+      </>}
+      {((!closed && (!snapshot || draft)) || conflict) && <BudgetEditor
+        key={editorEntry ? `${editorEntry.id}:${editorEntry.version}` : "new"} entry={editorEntry}
+        changes={pending?.fields} disabled={blocked}
+        onChange={fields => onDraftChange(fields && { clientId: reference.clientId, entry: draft, fields })}
+        onSave={save} onSend={() => {
+          if (draft) write(signal => budgetsApi.send(draft, signal), result => {
+            updateVersion(result);
+            onDraftChange(undefined);
+          }, "Versión marcada como enviada.", true);
+        }} />}
       {busy && <CollectionFeedback state="loading" message="Guardando cambios…" />}
       {record && <>
         {!closed && <div className="grid min-w-0 gap-3 justify-items-start">
@@ -192,27 +263,33 @@ function BudgetContent({ job, initial, onReload, focusHeading }: {
                 confirmLabel="Confirmar vínculo" onConfirm={linkVersion} />}
           </div>}
         </div>}
-        <QuoteVersions versions={versions.map(toQuoteVersion)}
-          linkedApprovedVersion={linked ? { id: String(linked.id), label: versionLabel(linked) } : null}
+        <BudgetHistory record={record} versions={versions} linked={linked}
           canDecide={!closed && latest?.status === "sent"} disabled={blocked} onDecision={recordDecision} />
       </>}
     </>}
   </>;
 }
 
-export function BudgetWorkspace({ job }: { job: JobDetail<"finance"> }) {
+export function BudgetWorkspace({ job }: { job?: Job }) {
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
-  const { id, client: { id: clientId } } = job;
-  const request = useMemo(() => (signal: AbortSignal) => budgetsApi.find({ id, clientId }, signal), [id, clientId]);
+  const [pending, setPending] = useState<PendingDraft>();
+  const id = job?.id;
+  const clientId = job?.client.id;
+  const request = useMemo(() => id === undefined || clientId === undefined ? undefined
+    : (signal: AbortSignal) => budgetsApi.find({ id, clientId }, signal), [id, clientId]);
   const { read, retry } = useJobRead(request, readError);
+  useLayoutEffect(() => {
+    if (read.state === "error" && read.accessLost) setPending(undefined);
+  }, [read]);
   function focusHeading() { heading.current?.focus(); }
 
+  if (!job) return null;
   return <section aria-labelledby={headingId} className="grid min-w-0 gap-4">
     <h2 ref={heading} id={headingId} tabIndex={-1} className="text-xl font-semibold">Presupuesto de la obra</h2>
     {read.state === "loading" && <CollectionFeedback state="loading" message="Cargando presupuesto…" />}
-    {read.state === "error" && <CollectionFeedback state="error" message={read.message} onRetry={read.retryable ? retry : undefined} />}
-    {read.state === "ready" && <BudgetContent job={job} initial={read.result} focusHeading={focusHeading}
-      onReload={() => { focusHeading(); retry(); }} />}
+    {read.state === "error" && <CollectionFeedback state="error" message={read.message} onRetry={read.accessLost ? undefined : retry} />}
+    {read.state === "ready" && <BudgetContent job={job} initial={read.result} pending={pending} onDraftChange={setPending}
+      focusHeading={focusHeading} onReload={() => { focusHeading(); retry(); }} />}
   </section>;
 }

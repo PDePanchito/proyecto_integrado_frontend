@@ -123,9 +123,14 @@ it("persists the edit, approval, revision history and explicit link to a previou
   await user.click(button("Crear nueva versión"));
   expect(await screen.findByRole("heading", { name: "Editar versión 2" })).toBeVisible();
   expect(screen.getByText("Sin versión vinculada")).toBeVisible();
+  await user.clear(textbox("Descripción"));
+  await user.type(textbox("Descuento (%)"), ",");
   await user.click(button("Vincular versión aprobada"));
   await user.click(button("Confirmar vínculo"));
   expect(await screen.findByText("Versión 1 vinculada a la obra.")).toBeVisible();
+  expect(textbox("Descripción")).toHaveValue("");
+  expect(textbox("Descuento (%)")).toHaveValue("10,");
+  expect(button("Guardar borrador")).toBeEnabled();
 
   const editedDraft = { lines: [{ ...draftLine, quantity: "3.000" }], discountRate: "0.1000" };
   expect(writes).toEqual([
@@ -161,9 +166,10 @@ it("keeps the prior link effective until the latest approval explicitly replaces
   const record = { ...initialBudget, jobId: job.id, latestVersionId: 102, approvedVersionId: 102, linkedVersionId: 101, versionIds: [101, 102] };
   const fetcher = vi.fn<typeof fetch>()
     .mockResolvedValueOnce(Response.json(record))
-    .mockResolvedValueOnce(Response.json(first))
     .mockResolvedValueOnce(Response.json(second))
-    .mockResolvedValueOnce(Response.json({ ...record, linkedVersionId: 102 }));
+    .mockResolvedValueOnce(Response.json(first))
+    .mockResolvedValueOnce(Response.json({ ...record, linkedVersionId: 102 }))
+    .mockResolvedValueOnce(Response.json(second));
   vi.stubGlobal("fetch", fetcher);
 
   mount();
@@ -172,9 +178,9 @@ it("keeps the prior link effective until the latest approval explicitly replaces
   expect(screen.getByRole("alertdialog")).toHaveTextContent("Versión 2 reemplazará el vínculo con la versión 1.");
   await user.click(button("Confirmar vínculo"));
   expect(await screen.findByText("Versión 2 vinculada a la obra.")).toBeVisible();
-  expect(fetcher).toHaveBeenLastCalledWith(new URL("/api/budgets/51/versions/102/link", window.location.origin),
+  expect(fetcher).toHaveBeenNthCalledWith(4, new URL("/api/budgets/51/versions/102/link", window.location.origin),
     expect.objectContaining({ method: "POST", body: '{"version":7}' }));
-  expect(screen.queryByText("Versión 1")).not.toBeInTheDocument();
+  expect(screen.getByText("Versión aprobada vinculada a la obra").parentElement).toHaveTextContent("Versión 2");
 });
 
 it("requires a rejection reason, blocks stale writes until refresh and clears data on expiry", async () => {
@@ -223,4 +229,69 @@ it("requires a rejection reason, blocks stale writes until refresh and clears da
   } finally {
     window.removeEventListener("omega:session-required", requiresSession);
   }
+});
+
+it("checks the current revision after linking and protects unsaved edits if another session sent it", async () => {
+  const user = userEvent.setup();
+  const first: BudgetVersion = {
+    ...initialVersion, version: 3, status: "approved", sentAt,
+    decision: { actorId: 73, decidedAt, outcome: "approve", reason: null },
+  };
+  const second = { ...initialVersion, id: 102, number: 2 };
+  const record = { ...initialBudget, latestVersionId: 102, approvedVersionId: 101, versionIds: [101, 102] };
+  const sent: BudgetVersion = { ...second, status: "sent", version: 2, sentAt };
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(record))
+    .mockResolvedValueOnce(Response.json(second))
+    .mockResolvedValueOnce(Response.json(first))
+    .mockResolvedValueOnce(Response.json({ ...record, jobId: 31, linkedVersionId: 101 }))
+    .mockResolvedValueOnce(Response.json(sent))
+    .mockResolvedValueOnce(Response.json(first));
+  vi.stubGlobal("fetch", fetcher);
+
+  mount();
+  const description = await screen.findByRole("textbox", { name: "Descripción" });
+  await user.clear(description);
+  await user.type(description, "Edición local");
+  await user.click(button("Vincular versión aprobada"));
+  await user.click(button("Confirmar vínculo"));
+
+  expect(await screen.findByText("Versión 1 vinculada a la obra.")).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent("El presupuesto cambió mientras editabas.");
+  expect(textbox("Descripción")).toHaveValue("Edición local");
+  expect(button("Guardar borrador")).toBeDisabled();
+  const history = within(screen.getByRole("article", { name: "Versión 2" }));
+  expect(history.getByText("Enviada")).toBeVisible();
+  expect(history.getByText(draftLine.description)).toBeVisible();
+  await user.click(button("Descartar mis cambios"));
+  expect(screen.queryByRole("textbox", { name: "Descripción" })).not.toBeInTheDocument();
+  expect(button("Registrar decisión")).toBeDisabled();
+  expect(fetcher.mock.calls.filter(([, init]) => init?.method)).toHaveLength(1);
+});
+
+it("requests historical details on selection and keeps the current draft available if history fails", async () => {
+  const user = userEvent.setup();
+  const current = { ...initialVersion, id: 102, number: 2 };
+  const record = { ...initialBudget, latestVersionId: 102, versionIds: [101, 102] };
+  const historical: BudgetVersion = {
+    ...initialVersion, version: 3, status: "rejected", sentAt,
+    decision: { actorId: 73, decidedAt, outcome: "reject", reason: "Cliente revisa el alcance." },
+  };
+  const fetcher = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(record))
+    .mockResolvedValueOnce(Response.json(current))
+    .mockResolvedValueOnce(problem(404, "NOT_FOUND"))
+    .mockResolvedValueOnce(Response.json(historical));
+  vi.stubGlobal("fetch", fetcher);
+
+  mount();
+  expect(await screen.findByRole("article", { name: "Versión 2" })).toBeVisible();
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  await user.click(button(/Versión a consultar/));
+  await user.click(await screen.findByRole("option", { name: "Versión 1" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("El registro solicitado no está disponible.");
+  expect(textbox("Descripción")).toBeEnabled();
+  await user.click(button("Reintentar"));
+  expect(await screen.findByRole("article", { name: "Versión 1" })).toHaveTextContent("Cliente revisa el alcance.");
+  expect(fetcher).toHaveBeenCalledTimes(4);
 });
