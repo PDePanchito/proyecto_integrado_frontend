@@ -247,10 +247,25 @@ Uploads use the current version’s synthetic clock, keeping file creation befor
 approval even when the machine date differs. Three preview HTTP regressions cover
 clocks before/after the fixture date and fresh evidence in a second approved version.
 
-Local integrated validation: 3,587 tests across 68 files, 15 Worker tests, typecheck,
-lint, build and bundle isolation pass. Browser verification reached the combined
-job/file panel, but its file-chooser interaction was interrupted; a complete visual
-run of this combined scenario remains pending. Earlier per-module screenshots do
-not establish completion of this run. Real acceptance also requires backend #53
-integration/deployment, designated synthetic accounts/job, enabled real service
-catalog, an applicable labor rate and private storage. D6 remains in progress.
+Use `?workflow&seedPhotos` when a native file picker is unavailable. This opt-in
+scenario seeds three photo metadata records per version, without selecting them or
+providing a signature. Corrections receive new IDs and timestamps; replaying the
+same correction does not seed twice. The visible notice explicitly excludes file
+selection and upload. This fixture has no photo bytes or authenticated content
+server and must not be used to claim content delivery or storage acceptance.
+
+Combined visual QA in Edge: select three seeded photos, draw/store a synthetic
+signature, save evidence, recover a lost approval response, inspect four protected
+files without delete actions, and create a linked correction. The new draft starts
+with zero photos/no signature and cannot submit; only fresh photo IDs are offered.
+Escape cancels the correction dialog and restores focus; Enter reopens it.
+Captured layouts: dark 390 × 844 emulation and light 1280 × 900. Physical devices,
+camera/native picker, real uploads/content delivery, screen readers, 200% zoom and
+other viewport sizes were not covered in this combined run. A browser permissions
+policy warning about `unload` was visible; no clean-console claim is made.
+
+Real acceptance still requires backend #53 integration/deployment, designated
+synthetic accounts/job, enabled real service catalog, an applicable labor rate and
+private storage. This in-memory scenario does not validate persistence, actual
+labor accounting, stock or authoritative backend authorization. D6 remains in
+progress.

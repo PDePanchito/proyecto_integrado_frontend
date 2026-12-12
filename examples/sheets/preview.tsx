@@ -15,6 +15,7 @@ import "../jobs/styles.css";
 
 const jobId = jobIds["OBR-001"], userId = accountIds["tecnico.demo"];
 const workflow = new URLSearchParams(window.location.search).has("workflow");
+const seedPhotos = workflow && new URLSearchParams(window.location.search).has("seedPhotos");
 let sheet = workflow || new URLSearchParams(window.location.search).has("missingEvidence") ? readySheetFixture() : approvedSheetFixture(readySheetFixture()); sheet.jobId = jobId; sheet.author.id = userId;
 const jobs = createJobsMockFetch(createJobsMockHandler({ store: createJobMockStore(createV1Seed()), allowedOrigin: window.location.origin,
   resolveActor: () => ({ role: "technician", accountId: userId }) }));
@@ -32,6 +33,17 @@ const stored: StoredFile[] = [801, 802, 803].map((id, index) => ({ id, jobId, sh
 stored.push({ ...stored[0], id: 804, kind: "signature", slot: "signature", contentType: "image/png" });
 const uploads = new Map<string, StoredFile>();
 if (workflow) { stored.length = 0; sheet.currentVersion.photoFileIds = []; sheet.currentVersion.signatureFileId = null; }
+let nextSeedId = 8000;
+function seedWorkflowPhotos() {
+  if (!seedPhotos) return;
+  nextSeedId = Math.max(nextSeedId, 8000 + stored.length);
+  for (const slot of ["before", "during", "after"] as const) stored.push({
+    id: nextSeedId++, jobId, uploadedBy: userId, sheetId: null, immutableAt: null,
+    kind: "photo", slot, contentType: "image/jpeg", byteSize: 1024, checksumSha256: "a".repeat(64),
+    createdAt: new Date(Date.parse(sheet.currentVersion.createdAt) + 60_000).toISOString(),
+  });
+}
+seedWorkflowPhotos();
 if (new URLSearchParams(window.location.search).has("missingEvidence")) {
   sheet.currentVersion.photoFileIds = [801, 802, 803]; sheet.currentVersion.signatureFileId = 900;
   stored.splice(0, 1); stored.forEach(file => { file.sheetId = sheet.currentVersionId; });
@@ -47,6 +59,7 @@ window.fetch = async (input, init) => {
       if (sheet.currentVersion.status !== "approved") return Response.json({ code: "SHEET_NOT_APPROVED" }, { status: 409 });
       history.set(sheet.currentVersionId, structuredClone(sheet.currentVersion));
       sheet = correctedSheetFixture(sheet); corrections.set(key, structuredClone(sheet));
+      seedWorkflowPhotos();
       if (loseCorrection) { loseCorrection = false; throw new TypeError("Synthetic lost correction"); }
     }
     const value = corrections.get(key)!;
@@ -127,6 +140,7 @@ const router = createMemoryRouter([{ path: "/", Component: SessionBoundary, Hydr
 }], { initialEntries: [workflow ? `/jobs/${jobId}` : `/jobs/${jobId}/sheets`] });
 createRoot(document.getElementById("root")!).render(<I18nProvider locale="es-CL"><main id="contenido" className="mx-auto max-w-7xl px-4 py-6 sm:px-8">
   <header className="mb-5 flex flex-wrap items-center justify-between gap-3"><p>Demostración local · datos ficticios · cambios en memoria</p><ThemeSwitch /></header>
+  {seedPhotos && <p className="mb-4" role="note">Fotos ficticias precargadas por versión. Este escenario no prueba el selector ni la carga de archivos.</p>}
   <Button className="mb-4 min-h-11" variant="secondary" onPress={() => { failSignature = true; }}>Simular error en próxima firma</Button>
   <Button className="mb-4 min-h-11" variant="secondary" onPress={() => { submitFailure = "lost"; }}>Simular respuesta perdida al enviar</Button>
   <Button className="mb-4 min-h-11" variant="secondary" onPress={() => { submitFailure = "rate"; }}>Simular tarifa faltante</Button>

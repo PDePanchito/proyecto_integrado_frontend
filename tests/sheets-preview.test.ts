@@ -51,3 +51,40 @@ it.each(["2020-01-01T00:00:00Z", "2026-12-11T12:10:01Z", "2030-06-15T23:59:59Z"]
     }
   },
 );
+
+it("keeps photo seeding opt-in and gives a correction fresh, unselected evidence only once", async () => {
+  await import("../examples/sheets/preview");
+  const get = async (path: string) => (await fetch(`http://localhost/api${path}`)).json();
+  expect((await get("/files?offset=0")).items).toHaveLength(0);
+  vi.resetModules();
+  window.history.replaceState(null, "", "/?workflow&seedPhotos");
+  await import("../examples/sheets/preview");
+  const original = ((await get("/files?offset=0")).items as unknown[]).map(decodeFile);
+  expect(original).toHaveLength(3);
+  expect(new Set(original.map(file => file.slot)).size).toBe(3);
+  let sheet = await get("/service-sheets/71");
+  expect(sheet.currentVersion.photoFileIds).toEqual([]);
+  expect(sheet.currentVersion.signatureFileId).toBeNull();
+  const data = new FormData(); data.set("uploadId", "seeded-signature"); data.set("slot", "signature");
+  data.set("file", new Blob(["synthetic signature"], { type: "image/png" }), "signature.png");
+  const signature = decodeFile(await (await fetch("http://localhost/api/files", { method: "POST", body: data })).json());
+  sheet = await (await fetch("http://localhost/api/service-sheets/71", { method: "PATCH", body: JSON.stringify({
+    expectedVersion: sheet.version, photoFileIds: original.map(file => file.id), signatureFileId: signature.id,
+  }) })).json();
+  await fetch("http://localhost/api/service-sheets/71/submit", { method: "POST",
+    headers: { "Idempotency-Key": "seeded-approval" }, body: JSON.stringify({ expectedVersion: sheet.version }) });
+  sheet = await get("/service-sheets/71");
+  const correction = { method: "POST", headers: { "Idempotency-Key": "seeded-correction" },
+    body: JSON.stringify({ expectedVersion: sheet.version }) };
+  await fetch("http://localhost/api/service-sheets/71/corrections", correction);
+  await fetch("http://localhost/api/service-sheets/71/corrections", correction);
+  sheet = await get("/service-sheets/71");
+  expect(sheet.currentVersion.photoFileIds).toEqual([]);
+  expect(sheet.currentVersion.signatureFileId).toBeNull();
+  const all = ((await get("/files?offset=0")).items as unknown[]).map(decodeFile);
+  expect(all).toHaveLength(7);
+  expect(new Set(all.map(file => file.id)).size).toBe(7);
+  expect(all.slice(0, 4).every(file => file.immutableAt)).toBe(true);
+  expect(all.slice(4).every(file => file.immutableAt === null && file.sheetId === null &&
+    Date.parse(file.createdAt) > Date.parse(sheet.currentVersion.createdAt))).toBe(true);
+});
