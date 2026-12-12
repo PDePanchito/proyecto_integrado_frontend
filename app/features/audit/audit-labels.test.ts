@@ -34,6 +34,14 @@ it("describes a count closed without differences", () => {
   expect(view.details).toEqual([["Bodega", "Bodega Central"], ["Artículo", "N.º 3"], ["Resultado", "Sin diferencias, conteo cerrado"]]);
 });
 
+it("uses the job ID when a budget event has no resolved job code", () => {
+  const view = describeEvent(event({
+    module: "budgets", action: "budget.revise", entity: "budget", record: { kind: "budget", id: 17, label: null },
+    related: [{ kind: "job", id: 32, label: "OBR-002" }], details: { jobId: 31, versionId: 502 },
+  }));
+  expect(view.details).toEqual([["Obra", "N.º 31"], ["ID de versión", "502"]]);
+});
+
 it("shows only allowlisted details and names unknown client fields generically", () => {
   const view = describeEvent(event({
     module: "clients", action: "client.contact.update", entity: "client", record: { kind: "client", id: 41, label: null },

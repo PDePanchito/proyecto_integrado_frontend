@@ -370,6 +370,39 @@ it("shows service sheet corrections and automatic approvals and filters by that 
   }));
 });
 
+it("shows budget audit events without private details and filters by budget record", async () => {
+  const budgetEvent = {
+    id: uuid(31), occurredAt: "2026-12-11T12:10:00.000Z", actor: { kind: "user", id: 16, displayName: "Finanzas Demo" },
+    module: "budgets", action: "budget.reject", entity: "budget", outcome: "success",
+    record: { kind: "budget", id: 17, label: null }, related: [{ kind: "job", id: 31, label: "OBR-001" }],
+    details: { jobId: 31, versionId: 502, total: "599123.00", reason: "motivo privado", description: "detalle privado" },
+  };
+  const fetcher = serve(() => Response.json(page([budgetEvent])));
+  const user = userEvent.setup();
+  render(<AuditHistory />);
+  const grid = await screen.findByRole("grid", { name: "Historial de auditoría" });
+  const [, row] = within(grid).getAllByRole("row");
+  for (const text of ["Presupuesto rechazado", "Presupuestos", "Presupuesto", "N.º 17"]) {
+    expect(within(row).getByText(text)).toBeVisible();
+  }
+  expect(row).toHaveTextContent("Obra: OBR-001");
+  expect(row).toHaveTextContent("ID de versión: 502");
+  expect(row).not.toHaveTextContent(/Intento rechazado|599123|privado/);
+  await choose(user, /Módulo/, "Presupuestos");
+  await user.click(screen.getByRole("button", { name: /Acción/ }));
+  expect((await screen.findAllByRole("option")).map(option => option.textContent)).toEqual([
+    "Todas las acciones", "Presupuesto creado", "Nueva versión de presupuesto creada", "Presupuesto actualizado",
+    "Presupuesto enviado", "Presupuesto aprobado", "Presupuesto rechazado", "Presupuesto vinculado a la obra",
+  ]);
+  await user.click(screen.getByRole("option", { name: "Presupuesto rechazado" }));
+  await choose(user, /Tipo de registro/, "Presupuesto");
+  await user.type(screen.getByLabelText("N.º de registro"), "17");
+  await user.click(screen.getByRole("button", { name: "Buscar" }));
+  await waitFor(() => expect(eventQueries(fetcher).at(-1)).toEqual({
+    module: "budgets", action: "budget.reject", entity: "budget", recordId: "17", limit: "20", offset: "0",
+  }));
+});
+
 it("distinguishes an empty history from a search without results", async () => {
   const fetcher = serve(() => Response.json(page([], 0)));
   const user = userEvent.setup();
