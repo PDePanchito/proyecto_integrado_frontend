@@ -78,7 +78,7 @@ export function JobCreate() {
     }
   }
   return <form ref={form} aria-label="Crear obra" noValidate onSubmit={submit} className="mt-5 grid min-w-0 gap-5">
-    <p>La obra se crea en proceso. El presupuesto se asociará al integrar el módulo de presupuestos.</p>
+    <p>La obra se crea en proceso. Finanzas puede vincular un presupuesto aprobado desde la ficha de la obra.</p>
     <fieldset disabled={locked} className="grid min-w-0 gap-4 @min-[30rem]:grid-cols-2">
       <legend className="mb-3 font-semibold">Datos de la obra</legend>
       {(Object.keys(labels) as (keyof typeof labels)[]).map(name => <LabeledField key={name} name={name} label={labels[name]}

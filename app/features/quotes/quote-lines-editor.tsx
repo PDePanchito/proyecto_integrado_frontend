@@ -10,9 +10,14 @@ export type QuoteDraftLine = {
   unitPrice: string;
 };
 
+export type QuoteLineErrors = Record<string, Partial<Record<"description" | "quantity" | "unitPrice", string>>>;
+
 type Props = {
   value: QuoteDraftLine[];
   onChange: (lines: QuoteDraftLine[]) => void;
+  errors?: QuoteLineErrors;
+  disabled?: boolean;
+  maxLines?: number;
 };
 
 const kindLabels = { material: "Material", labor: "Mano de obra" };
@@ -24,7 +29,8 @@ const fields = [
 const fieldClass = "min-w-0 [&_input]:w-full [&_input]:min-w-0";
 const addButtonClass = "min-h-11 w-full @min-[25rem]:w-auto";
 
-export function QuoteLinesEditor({ value, onChange }: Props) {
+export function QuoteLinesEditor({ value, onChange, errors, disabled, maxLines }: Props) {
+  const atLimit = maxLines !== undefined && value.length >= maxLines;
   const headingId = useId();
   const addMaterial = useRef<HTMLButtonElement>(null);
   const rows = useRef(new Map<string, HTMLLIElement>());
@@ -84,6 +90,8 @@ export function QuoteLinesEditor({ value, onChange }: Props) {
                       label={label}
                       inputMode={inputMode}
                       value={line[name]}
+                      error={errors?.[line.id]?.[name]}
+                      isDisabled={disabled}
                       className={name === "description" ? `${fieldClass} col-span-2 @min-[42rem]:col-span-1` : fieldClass}
                       onChange={text => onChange(value.map(item => item.id === line.id ? { ...item, [name]: text } : item))}
                     />
@@ -91,6 +99,7 @@ export function QuoteLinesEditor({ value, onChange }: Props) {
                   <Button
                     type="button"
                     variant="tertiary"
+                    isDisabled={disabled}
                     className="col-span-2 min-h-11 justify-self-end @min-[42rem]:col-span-1"
                     aria-label={`Quitar ${kindLabels[line.kind].toLowerCase()} de la línea ${index + 1}`}
                     onPress={() => removeLine(index)}
@@ -103,11 +112,12 @@ export function QuoteLinesEditor({ value, onChange }: Props) {
           ))}
         </ul>
       )}
+      {atLimit && <p className="text-sm text-muted">El presupuesto admite hasta {maxLines} líneas.</p>}
       <div className="flex flex-wrap gap-2">
-        <Button type="button" variant="secondary" ref={addMaterial} className={addButtonClass} onPress={() => addLine("material")}>
+        <Button type="button" variant="secondary" isDisabled={disabled || atLimit} ref={addMaterial} className={addButtonClass} onPress={() => addLine("material")}>
           Agregar material
         </Button>
-        <Button type="button" variant="secondary" className={addButtonClass} onPress={() => addLine("labor")}>
+        <Button type="button" variant="secondary" isDisabled={disabled || atLimit} className={addButtonClass} onPress={() => addLine("labor")}>
           Agregar mano de obra
         </Button>
       </div>

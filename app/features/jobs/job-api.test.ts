@@ -1336,10 +1336,10 @@ it("still rejects wrong known types in scheduled responses with additive fields"
   await expect(api.listJobs({}, "reader", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
 });
 
-it.each([null, 12])("ignores the documented additive budgetId %s on summaries and details", async budgetId => {
+it.each([null, 12])("retains the documented budgetId %s on summaries and details", async budgetId => {
   const { api } = setup(Response.json(page([{ ...basicSummary, budgetId }])), Response.json({ ...basicDetail, budgetId }));
-  await expect(api.listJobs({ status: "en_proceso" }, "finance", signal())).resolves.toEqual(page([basicSummary]));
-  await expect(api.getJob(31, "reader", signal())).resolves.toEqual(basicDetail);
+  await expect(api.listJobs({ status: "en_proceso" }, "finance", signal())).resolves.toEqual(page([{ ...basicSummary, budgetId }]));
+  await expect(api.getJob(31, "reader", signal())).resolves.toEqual({ ...basicDetail, budgetId });
 });
 
 it.each([
@@ -1653,7 +1653,7 @@ it("requires the full current detail at the type boundary for assignment PUT", (
 });
 
 for (const method of writeMethods) {
-  it(`ignores changed budget and additive fields on ${method} without weakening receipt checks`, async () => {
+  it(`keeps the budget ID and ignores opaque additive fields on ${method} without weakening receipt checks`, async () => {
     const current = { ...versionSevenDetail, budget: 100 };
     const expected = editedDetail[method];
     const receipt = {
@@ -1664,7 +1664,7 @@ for (const method of writeMethods) {
     };
     const { api } = setup(Response.json(receipt), Response.json({ ...receipt, version: "8" }),
       Response.json({ ...receipt, name: "Not the saved name" }));
-    await expect(edit[method](api, current)).resolves.toStrictEqual(expected);
+    await expect(edit[method](api, current)).resolves.toStrictEqual({ ...expected, budgetId: 2 });
     await expect(edit[method](api, current)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
     await expect(edit[method](api, current)).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
   });
@@ -2306,10 +2306,10 @@ it.each([0, 1.5, -1, 2147483648])("rejects budgetId %s outside the positive int3
   await expect(api.getJob(31, "management", signal())).rejects.toMatchObject({ code: "INVALID_RESPONSE" });
 });
 
-it.each([1, 2147483647])("ignores a valid additive budgetId at boundary %s", async budgetId => {
+it.each([1, 2147483647])("preserves a valid budgetId at boundary %s", async budgetId => {
   const { api } = setup(Response.json(page([{ ...summary, budgetId }])), Response.json({ ...detail, budgetId }));
-  await expect(api.listJobs({ status: "en_proceso" }, "management", signal())).resolves.toEqual(page([summary]));
-  await expect(api.getJob(31, "management", signal())).resolves.toEqual(detail);
+  await expect(api.listJobs({ status: "en_proceso" }, "management", signal())).resolves.toEqual(page([{ ...summary, budgetId }]));
+  await expect(api.getJob(31, "management", signal())).resolves.toEqual({ ...detail, budgetId });
 });
 
 it("rejects a partially consumed create body even if the unread bytes form a valid receipt", async () => {

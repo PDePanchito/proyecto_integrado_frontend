@@ -7,6 +7,7 @@ import { canReadSheets } from "../sheets/sheet";
 import { SheetWorkspace } from "../sheets/sheet-workspace";
 import { WorkspaceLayout } from "../navigation/workspace-layout";
 import { jobsTitle } from "./job-access";
+import { JobBudget } from "./job-budget";
 import { JobCreate } from "./job-create";
 import { JobEdit } from "./job-edit";
 import { registerLinkStyle } from "./job-pagination";
@@ -16,7 +17,7 @@ import { parseJobId } from "./job-query";
 
 export function loader({ params: { jobId, action } }: LoaderFunctionArgs) {
   const notFound = { status: 404, headers: { "Cache-Control": "private, no-store" } };
-  if (action !== undefined && (!["edit", "team", "sheets"].includes(action) || parseJobId(jobId) === undefined)) throw new Response(null, notFound);
+  if (action !== undefined && (!["edit", "team", "sheets", "budget"].includes(action) || parseJobId(jobId) === undefined)) throw new Response(null, notFound);
   // Preserve the uncached document 404 and session shell on direct requests.
   if (jobId !== undefined && jobId !== "new" && parseJobId(jobId) === undefined) return data(null, notFound);
   return null;
@@ -45,6 +46,10 @@ export default function JobRoute() {
     {role === "management" && <JobCreate key={JSON.stringify([session.user.id, role, session.expiresAt])} />}
   </WorkspaceLayout>;
   if (jobId !== undefined && id === undefined) throw new Response(null, { status: 404 });
+  if (action === "budget") return <WorkspaceLayout session={session} focusKey={readKey} focusHeading={outletVisible}
+    screen={role === "finance" ? { label: "Presupuesto", description: "Revisa las versiones y vincula la aprobación que se usará para calcular el margen de la obra." } : undefined}>
+    {role === "finance" && id !== undefined && <JobBudget key={readKey} id={id} />}
+  </WorkspaceLayout>;
   if (action === "sheets") return <WorkspaceLayout session={session} focusKey={readKey} focusHeading={outletVisible}
     screen={canReadSheets(role) ? { label: "Hojas de servicio", description: "Consulta las hojas y conserva el trabajo en borradores." } : undefined}>
     {canReadSheets(role) && <SheetWorkspace key={readKey} scope={sheetScope} />}
