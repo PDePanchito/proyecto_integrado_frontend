@@ -4,6 +4,7 @@ import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { SessionBoundary } from "../auth/session-boundary";
 import { JobBudget } from "../jobs/job-budget";
+import type { BudgetVersion } from "./budget-api";
 
 const job = {
   id: 31, jobCode: "OBR-031", name: "Obra sintética", client: { id: 41, name: "Cliente sintético" },
@@ -15,16 +16,21 @@ const budget = {
   id: 51, referenceJobId: 31, clientId: 41, jobId: null, latestVersionId: 101,
   approvedVersionId: null, linkedVersionId: null, versionIds: [101],
 };
-const draft = {
+const draft: BudgetVersion = {
   id: 101, budgetId: 51, number: 1, version: 1, status: "draft", currency: "CLP",
   lines: [{ kind: "material", description: "Filtro guardado", quantity: "2.000", unitPrice: "50.00", lineSubtotal: "100.00" }],
   subtotal: "100.00", discountRate: "0.1000", discountAmount: "10.00", netSubtotal: "90.00",
   vatRate: "0.1900", vatAmount: "17.10", total: "107.10", sentAt: null, decision: null,
 };
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  localStorage.removeItem("omega.lastActivityRequest");
+});
 
-function setup() {
+function setup(version = draft) {
+  // Model a recent session activity check so this scenario exercises reads only.
+  localStorage.setItem("omega.lastActivityRequest", String(Date.now()));
   const session = {
     user: { id: 73, displayName: "Finanzas de prueba", role: "finance" },
     idleExpiresAt: new Date(Date.now() + 60_000).toISOString(),
@@ -32,7 +38,7 @@ function setup() {
   };
   const api = new Map<string, unknown>([
     ["/api/auth/session", session], ["/api/jobs/31", job], ["/api/budgets?jobId=31", budget],
-    ["/api/budgets/51/versions/101", draft],
+    ["/api/budgets/51/versions/101", version],
   ]);
   const fetcher = vi.fn(async (input: URL, init?: RequestInit) => {
     const path = input.pathname + input.search;
@@ -111,3 +117,39 @@ it.each(["identity change", "expiry"] as const)("discards unsaved edits after se
   else expect(await screen.findByRole("heading", { name: "Iniciar sesión" })).toBeVisible();
   expect(description).not.toBeInTheDocument();
 });
+
+const sent: BudgetVersion = { ...draft, status: "sent", version: 2, sentAt: "2026-12-09T15:00:00Z" };
+
+it.each(["same revision", "new revision", "new identity"] as const)(
+  "scopes a pending rejection to the verified session and sent revision (%s)",
+  async scenario => {
+    const { api, fetcher, session, showPage } = setup(sent);
+    const user = userEvent.setup();
+    const rejection = await screen.findByRole("radio", { name: "Rechazar" });
+    await user.click(rejection);
+    const reason = await textbox("Motivo del rechazo");
+    await user.type(reason, "  Cliente debe revisar el alcance.  ");
+    expect(reason).toHaveFocus();
+
+    showPage(true);
+    expect(rejection).not.toBeVisible();
+    expect(reason).not.toBeVisible();
+    if (scenario === "new revision") api.set("/api/budgets/51/versions/101", { ...sent, version: 3 });
+    if (scenario === "new identity") api.set("/api/auth/session", { ...session, user: { ...session.user, id: 74 } });
+    showPage(false);
+
+    const restoredRejection = await screen.findByRole("radio", { name: "Rechazar" });
+    const register = screen.getByRole("button", { name: "Registrar decisión" });
+    if (scenario === "same revision") {
+      expect(restoredRejection).toBeChecked();
+      expect(await textbox("Motivo del rechazo")).toHaveValue("  Cliente debe revisar el alcance.  ");
+      expect(register).toBeEnabled();
+    } else {
+      expect(restoredRejection).not.toBeChecked();
+      expect(screen.queryByRole("textbox", { name: "Motivo del rechazo" })).not.toBeInTheDocument();
+      expect(register).toBeDisabled();
+    }
+    expect(fetcher.mock.calls.filter(([url]) => url.pathname === "/api/auth/session")).toHaveLength(2);
+    expect(fetcher.mock.calls.every(([, init]) => (init?.method ?? "GET") === "GET")).toBe(true);
+  },
+);

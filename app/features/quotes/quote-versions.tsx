@@ -22,6 +22,12 @@ export type QuoteDecision =
   | { versionId: string; status: "approved"; reason?: string }
   | { versionId: string; status: "rejected"; reason: string };
 
+export type QuoteDecisionDraft = { status: QuoteDecision["status"] | null; reason: string };
+export type QuoteDecisionEditor = {
+  value?: QuoteDecisionDraft;
+  onChange: (draft: QuoteDecisionDraft) => void;
+};
+
 type VersionOption = Pick<QuoteVersion, "id" | "label"> & Partial<Pick<QuoteVersion, "status">>;
 
 type Props = {
@@ -34,6 +40,7 @@ type Props = {
   };
   linkedApprovedVersion: Readonly<Pick<QuoteVersion, "id" | "label">> | null;
   canDecide: boolean;
+  decisionEditor?: QuoteDecisionEditor;
   disabled?: boolean;
   onDecision: (decision: QuoteDecision) => void;
 };
@@ -50,11 +57,16 @@ const totalFields = [
   { key: "netSubtotal", label: "Subtotal neto" }, { key: "tax", label: "IVA" }, { key: "total", label: "Total" },
 ] as const;
 
-function DecisionForm({ versionId, disabled, onDecision }: { versionId: string; disabled?: boolean; onDecision: Props["onDecision"] }) {
+const emptyDecision: QuoteDecisionDraft = { status: null, reason: "" };
+
+function DecisionForm({ versionId, editor, disabled, onDecision }: {
+  versionId: string; editor?: QuoteDecisionEditor; disabled?: boolean; onDecision: Props["onDecision"];
+}) {
   const headingId = useId();
   const reasonInput = useRef<HTMLTextAreaElement>(null);
-  const [status, setStatus] = useState<QuoteDecision["status"] | null>(null);
-  const [reason, setReason] = useState("");
+  const [localDraft, setLocalDraft] = useState(emptyDecision);
+  const { status, reason } = editor ? editor.value ?? emptyDecision : localDraft;
+  const changeDraft = editor?.onChange ?? setLocalDraft;
   const [invalidReason, setInvalidReason] = useState<string>();
 
   function submit(event: FormEvent<HTMLFormElement>) {
@@ -76,7 +88,7 @@ function DecisionForm({ versionId, disabled, onDecision }: { versionId: string; 
     <form aria-labelledby={headingId} noValidate onSubmit={submit} className="grid min-w-0 gap-3 border-t border-separator pt-4">
       <h4 id={headingId} className="font-semibold">Decisión del cliente</h4>
       <RadioGroup aria-label="Respuesta del cliente" isDisabled={disabled} value={status} onChange={value => {
-        if (value === "approved" || value === "rejected") setStatus(value);
+        if (value === "approved" || value === "rejected") changeDraft({ status: value, reason });
         setInvalidReason(undefined);
       }}>
         <div className="flex flex-wrap gap-x-6 gap-y-1">
@@ -92,7 +104,7 @@ function DecisionForm({ versionId, disabled, onDecision }: { versionId: string; 
       </RadioGroup>
       {status && (
         <TextField fullWidth isDisabled={disabled} isRequired={status === "rejected"} isInvalid={Boolean(invalidReason)}
-          value={reason} validationBehavior="aria" onChange={text => { setReason(text); setInvalidReason(undefined); }}>
+          value={reason} validationBehavior="aria" onChange={text => { changeDraft({ status, reason: text }); setInvalidReason(undefined); }}>
           <Label>{status === "rejected" ? "Motivo del rechazo" : "Motivo de la aprobación (opcional)"}</Label>
           <TextArea ref={reasonInput} rows={3} className="min-h-24 border border-(--field-border)" />
           <FieldError>{invalidReason}</FieldError>
@@ -105,7 +117,7 @@ function DecisionForm({ versionId, disabled, onDecision }: { versionId: string; 
   );
 }
 
-export function QuoteVersions({ versions, history, linkedApprovedVersion, canDecide, disabled, onDecision }: Props) {
+export function QuoteVersions({ versions, history, linkedApprovedVersion, canDecide, decisionEditor, disabled, onDecision }: Props) {
   const headingId = useId();
   const versionHeadingId = useId();
   const [localSelection, setLocalSelection] = useState<string>();
@@ -198,7 +210,8 @@ export function QuoteVersions({ versions, history, linkedApprovedVersion, canDec
               </div>
             ))}
           </dl>
-          {canDecide && version.status === "sent" && <DecisionForm key={version.id} versionId={version.id} disabled={disabled} onDecision={onDecision} />}
+          {canDecide && version.status === "sent" && <DecisionForm key={version.id} versionId={version.id}
+            editor={decisionEditor} disabled={disabled} onDecision={onDecision} />}
         </article> : history?.feedback}
       </> : <p className="text-sm text-muted">Aún no hay versiones para consultar.</p>}
     </section>
