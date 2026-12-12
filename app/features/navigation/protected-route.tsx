@@ -2,6 +2,7 @@ import { Navigate, useOutletContext, useParams, useSearchParams } from "react-ro
 import { AccountLockNotice } from "../audit/account-lock-notice";
 import { AuditHistory } from "../audit/audit-history";
 import type { SessionView } from "../auth/session";
+import { MovementForm } from "../movements/movement-form";
 import { destinations } from "./role-navigation";
 import { WorkspaceLayout } from "./workspace-layout";
 
@@ -18,5 +19,6 @@ export default function ProtectedSection() {
   return <WorkspaceLayout session={session} focusKey={section} screen={current?.id === "register" ? undefined : current}>
     {current?.id === "summary" && <AccountLockNotice />}
     {current?.id === "audit" && <AuditHistory key={lockNotices ? "locks" : "all"} lockNotices={lockNotices} />}
+    {current?.id === "movements" && <MovementForm actorId={session.user.id} />}
   </WorkspaceLayout>;
 }
