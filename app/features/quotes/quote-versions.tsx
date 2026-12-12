@@ -1,5 +1,5 @@
 import { Button, Chip, FieldError, Label, ListBox, Radio, RadioGroup, Select, TextArea, TextField } from "@heroui/react";
-import { useId, useLayoutEffect, useRef, useState, type FormEvent } from "react";
+import { useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { isStoredText } from "../../lib/http/response-data";
 import type { QuoteDraftLine } from "./quote-lines-editor";
 
@@ -22,8 +22,16 @@ export type QuoteDecision =
   | { versionId: string; status: "approved"; reason?: string }
   | { versionId: string; status: "rejected"; reason: string };
 
+type VersionOption = Pick<QuoteVersion, "id" | "label"> & Partial<Pick<QuoteVersion, "status">>;
+
 type Props = {
   versions: readonly QuoteVersion[];
+  history?: {
+    options: readonly VersionOption[];
+    selectedId: string;
+    onSelect: (id: string) => void;
+    feedback?: ReactNode;
+  };
   linkedApprovedVersion: Readonly<Pick<QuoteVersion, "id" | "label">> | null;
   canDecide: boolean;
   disabled?: boolean;
@@ -97,11 +105,14 @@ function DecisionForm({ versionId, disabled, onDecision }: { versionId: string; 
   );
 }
 
-export function QuoteVersions({ versions, linkedApprovedVersion, canDecide, disabled, onDecision }: Props) {
+export function QuoteVersions({ versions, history, linkedApprovedVersion, canDecide, disabled, onDecision }: Props) {
   const headingId = useId();
   const versionHeadingId = useId();
-  const [selectedId, setSelectedId] = useState<string>();
-  const version = versions.find(item => item.id === selectedId) ?? versions[0];
+  const [localSelection, setLocalSelection] = useState<string>();
+  const options = history?.options ?? versions;
+  const selectedId = history?.selectedId ?? (options.find(item => item.id === localSelection) ?? options[0])?.id;
+  const version = versions.find(item => item.id === selectedId);
+  const selectVersion = history?.onSelect ?? setLocalSelection;
   const reason = version?.decisionReason ?? version?.rejectionReason;
   const heading = useRef<HTMLHeadingElement>(null);
   const previous = useRef(version);
@@ -119,16 +130,16 @@ export function QuoteVersions({ versions, linkedApprovedVersion, canDecide, disa
         <dt className="text-sm text-muted">Versión aprobada vinculada a la obra</dt>
         <dd className="font-semibold wrap-anywhere">{linkedApprovedVersion?.label ?? "Sin versión vinculada"}</dd>
       </dl>
-      {version ? <>
-        <Select fullWidth value={version.id} onChange={key => { if (typeof key === "string") setSelectedId(key); }}>
+      {selectedId ? <>
+        <Select fullWidth value={selectedId} onChange={key => { if (typeof key === "string") selectVersion(key); }}>
           <Label>Versión a consultar</Label>
           <Select.Trigger className="min-h-11 border border-(--field-border)">
             <Select.Value className="whitespace-normal wrap-anywhere" /><Select.Indicator />
           </Select.Trigger>
           <Select.Popover>
             <ListBox>
-              {versions.map(item => {
-                const label = `${item.label} · ${statuses[item.status].label}`;
+              {options.map(item => {
+                const label = item.status ? `${item.label} · ${statuses[item.status].label}` : item.label;
                 return <ListBox.Item key={item.id} id={item.id} textValue={label}>
                   <span className="wrap-anywhere">{label}</span><ListBox.ItemIndicator />
                 </ListBox.Item>;
@@ -136,7 +147,7 @@ export function QuoteVersions({ versions, linkedApprovedVersion, canDecide, disa
             </ListBox>
           </Select.Popover>
         </Select>
-        <article aria-labelledby={versionHeadingId} className="grid min-w-0 gap-4 rounded-xl border border-separator bg-surface p-4">
+        {version ? <article aria-labelledby={versionHeadingId} className="grid min-w-0 gap-4 rounded-xl border border-separator bg-surface p-4">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             <h3 ref={heading} tabIndex={-1} id={versionHeadingId} className="min-w-0 font-semibold wrap-anywhere">{version.label}</h3>
             <span role="status"><Chip color={statuses[version.status].color} size="sm" variant="soft">{statuses[version.status].label}</Chip></span>
@@ -188,7 +199,7 @@ export function QuoteVersions({ versions, linkedApprovedVersion, canDecide, disa
             ))}
           </dl>
           {canDecide && version.status === "sent" && <DecisionForm key={version.id} versionId={version.id} disabled={disabled} onDecision={onDecision} />}
-        </article>
+        </article> : history?.feedback}
       </> : <p className="text-sm text-muted">Aún no hay versiones para consultar.</p>}
     </section>
   );

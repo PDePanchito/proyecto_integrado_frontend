@@ -12,8 +12,18 @@ Check net 75600.03, VAT 14364.01 and total 89964.04 after reload.
 Mark the saved draft as sent only after delivering it through the normal channel.
 Record the customer decision and give a reason for rejection. Explicitly link the approved
 version, return to the job and verify its budget ID. A new draft or approval preserves
-the earlier link until Finance replaces it. If a write cannot be confirmed, refresh the
+the earlier link until Finance replaces it. Linking also checks the current version again
+before the editor becomes available.
+
+The editor holds unsaved fields in memory for the current verified session and job. The
+fields are hidden during revalidation and restored when the same draft revision returns.
+If the server revision has changed, compare the retained edits with the current version
+before choosing **Descartar mis cambios**. If a write cannot be confirmed, refresh the
 budget and compare the current revision before retrying.
+
+The history initially loads the current version and the approved and linked versions.
+Selecting an earlier version loads its details and status. A historical read failure can
+be retried in the history without interrupting the current version.
 
 ## Standalone preview
 
