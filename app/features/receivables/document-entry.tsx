@@ -6,38 +6,45 @@ import { normalizePositiveClp } from "./payment-amount";
 export type NewReceivable = { clientId: string; jobId?: string; documentNumber: string; amount: string; dueOn: string };
 
 type Choice = { id: string; label: string };
+type ClientChoice = Choice & { jobs?: Choice[] };
 export type DocumentSubmissionResult = string | void
   | { status: "uncertain" }
-  | { status: "rejected"; message: string; fields?: FieldErrors };
+  | { status: "rejected"; message: string; fields?: FieldErrors; resetSelection?: "client" | "job" };
 type Props = {
-  clients: (Choice & { jobs?: Choice[] })[];
+  clients: ClientChoice[];
   onSubmit: (document: NewReceivable) => DocumentSubmissionResult | Promise<DocumentSubmissionResult>;
   onClientChange?: (clientId: string) => void;
   jobs?: Choice[];
   clientFeedback?: ReactNode;
   jobFeedback?: ReactNode;
+  clientPagination?: ReactNode;
+  jobPagination?: ReactNode;
   onRetry?: () => Promise<DocumentSubmissionResult>;
   sending?: boolean;
 };
 
-const emptyDraft = { clientId: "", jobId: "", documentNumber: "", amount: "", dueOn: "" };
-type Field = keyof typeof emptyDraft;
-type FieldErrors = Partial<Record<Field, string>>;
+const emptyDraft = { documentNumber: "", amount: "", dueOn: "" };
+type DraftField = keyof typeof emptyDraft;
+type FieldErrors = Partial<Record<DraftField | "clientId" | "jobId", string>>;
 
-function EntrySelect({ label, options, value, onChange, error, required, placeholder, disabled }: {
-  label: string; options: Choice[]; value: string; onChange: (value: string) => void;
+function EntrySelect<T extends Choice>({ label, options, selected, onChange, error, required, placeholder, disabled }: {
+  label: string; options: T[]; selected?: T; onChange: (value: T) => void;
   error?: string; required?: boolean; placeholder: string; disabled: boolean;
 }) {
-  return <Select fullWidth value={value || null} isRequired={required} validationBehavior="aria"
+  const items = selected && !options.some(option => option.id === selected.id) ? [selected, ...options] : options;
+  return <Select fullWidth value={selected?.id ?? null} isRequired={required} validationBehavior="aria"
     isInvalid={Boolean(error)} isDisabled={disabled || options.length === 0} placeholder={placeholder}
-    onChange={key => { if (typeof key === "string") onChange(key); }}>
+    onChange={key => {
+      const option = options.find(item => item.id === key);
+      if (option && option.id !== selected?.id) onChange(option);
+    }}>
     <Label>{label}</Label>
     <Select.Trigger className="min-h-11 border border-(--field-border)">
       <Select.Value className="wrap-anywhere" /><Select.Indicator />
     </Select.Trigger>
     {error && <FieldError>{error}</FieldError>}
     <Select.Popover>
-      <ListBox items={options}>{option =>
+      <ListBox items={items}>{option =>
         <ListBox.Item id={option.id} textValue={option.label} className="whitespace-normal wrap-anywhere">
           {option.label}<ListBox.ItemIndicator />
         </ListBox.Item>}
@@ -47,29 +54,41 @@ function EntrySelect({ label, options, value, onChange, error, required, placeho
 }
 
 export function DocumentEntry({
-  clients, onSubmit, onClientChange, jobs: loadedJobs, clientFeedback, jobFeedback, onRetry, sending,
+  clients, onSubmit, onClientChange, jobs: loadedJobs, clientFeedback, jobFeedback,
+  clientPagination, jobPagination, onRetry, sending,
 }: Props) {
   const [draft, setDraft] = useState(emptyDraft);
+  const [selection, setSelection] = useState<{ client?: ClientChoice; job?: Choice }>({});
   const [errors, setErrors] = useState<FieldErrors>({});
   const [feedback, setFeedback] = useState("");
   const notice = useRef<HTMLParagraphElement>(null);
-  const client = clients.find(option => option.id === draft.clientId);
+  const client = clients.find(option => option.id === selection.client?.id) ?? selection.client;
   const jobs = loadedJobs ?? client?.jobs ?? [];
   const uncertain = Boolean(onRetry);
   const locked = Boolean(sending || uncertain);
-  const job = jobs.find(option => option.id === draft.jobId);
+  const job = jobs.find(option => option.id === selection.job?.id) ?? selection.job;
 
   useLayoutEffect(() => {
     if (feedback || uncertain) notice.current?.focus();
   }, [feedback, uncertain]);
 
-  function update(field: Field, value: string) {
-    setDraft(current => field === "clientId"
-      ? { ...current, clientId: value, jobId: "" }
-      : { ...current, [field]: value });
-    setErrors(current => ({ ...current, [field]: undefined, ...(field === "clientId" && { jobId: undefined }) }));
+  function changeClient(value: ClientChoice) {
+    setSelection({ client: value });
+    setErrors(current => ({ ...current, clientId: undefined, jobId: undefined }));
     setFeedback("");
-    if (field === "clientId") onClientChange?.(value);
+    onClientChange?.(value.id);
+  }
+
+  function changeJob(value?: Choice) {
+    setSelection(current => ({ ...current, job: value }));
+    setErrors(current => ({ ...current, jobId: undefined }));
+    setFeedback("");
+  }
+
+  function update(field: DraftField, value: string) {
+    setDraft(current => ({ ...current, [field]: value }));
+    setErrors(current => ({ ...current, [field]: undefined }));
+    setFeedback("");
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -83,7 +102,6 @@ export function DocumentEntry({
     const documentNumber = draft.documentNumber.trim();
     const nextErrors: FieldErrors = {};
     if (!client) nextErrors.clientId = "Selecciona un cliente.";
-    if (draft.jobId && !job) nextErrors.jobId = "Selecciona una obra del cliente o quita la asociación.";
     if (!documentNumber) nextErrors.documentNumber = "Ingresa el número del documento.";
     else if (Array.from(documentNumber).length > 200) nextErrors.documentNumber = "Ingresa hasta 200 caracteres.";
     if (!amount) nextErrors.amount = "Ingresa un monto mayor que cero, sin separador de miles y con hasta dos decimales.";
@@ -102,6 +120,12 @@ export function DocumentEntry({
       return;
     }
     if (result?.status === "rejected") {
+      if (result.resetSelection === "client") {
+        setSelection({});
+        onClientChange?.("");
+      } else if (result.resetSelection === "job") {
+        setSelection(current => ({ ...current, job: undefined }));
+      }
       setErrors(result.fields ?? {});
       setFeedback(result.message);
       return;
@@ -109,6 +133,7 @@ export function DocumentEntry({
     setFeedback("");
     if (result?.status === "uncertain") return;
     setDraft(emptyDraft);
+    setSelection({});
     onClientChange?.("");
   }
 
@@ -116,19 +141,21 @@ export function DocumentEntry({
     <form aria-label="Registrar documento de cobro" noValidate onSubmit={submit}
       className="grid min-w-0 gap-4 rounded-xl border border-separator bg-surface p-4 sm:grid-cols-2">
       <div className="grid min-w-0 gap-2">
-        <EntrySelect label="Cliente" options={clients} value={client?.id ?? ""} required
+        <EntrySelect label="Cliente" options={clients} selected={client} required
           error={errors.clientId} disabled={locked}
-          placeholder={clients.length ? "Selecciona un cliente" : "Sin clientes disponibles"}
-          onChange={value => update("clientId", value)} />
+          placeholder={clients.length || clientFeedback ? "Selecciona un cliente" : "Sin clientes disponibles"}
+          onChange={changeClient} />
         {clientFeedback}
+        {clientPagination}
       </div>
       <div className="grid min-w-0 gap-2">
-        <EntrySelect label="Obra (opcional)" options={jobs} value={job?.id ?? ""} error={errors.jobId} disabled={locked}
+        <EntrySelect label="Obra (opcional)" options={jobs} selected={job} error={errors.jobId} disabled={locked}
           placeholder={!client ? "Selecciona primero un cliente" : jobs.length || jobFeedback ? "Sin obra asociada" : "Este cliente no tiene obras"}
-          onChange={value => update("jobId", value)} />
+          onChange={changeJob} />
         {jobFeedback}
-        {draft.jobId && <Button variant="secondary" className="min-h-11 justify-self-start" isDisabled={locked}
-          onPress={() => update("jobId", "")}>Quitar obra</Button>}
+        {jobPagination}
+        {job && <Button type="button" variant="secondary" className="min-h-11 justify-self-start" isDisabled={locked}
+          onPress={() => changeJob()}>Quitar obra</Button>}
       </div>
       <LabeledField label="Número de documento" name="documentNumber" value={draft.documentNumber}
         onChange={value => update("documentNumber", value)} isRequired isDisabled={locked} error={errors.documentNumber}
@@ -140,7 +167,7 @@ export function DocumentEntry({
         onChange={value => update("dueOn", value)} isRequired isDisabled={locked} error={errors.dueOn} />
       {feedback && !uncertain && <p ref={notice} tabIndex={-1} role="alert" className="text-sm text-danger sm:col-span-2">{feedback}</p>}
       <Button type="submit" className="min-h-11 justify-self-start sm:col-span-2"
-        isDisabled={sending || (!onRetry && clients.length === 0)}>
+        isDisabled={sending || (!onRetry && !client && clients.length === 0)}>
         {sending ? "Registrando…" : onRetry ? "Reintentar el mismo envío" : "Registrar documento"}
       </Button>
       {sending && <p className="sr-only" role="status">Registrando documento…</p>}

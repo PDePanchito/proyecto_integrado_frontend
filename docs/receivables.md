@@ -17,6 +17,16 @@ payload and UUID in memory for an identical retry. If the tab closes, reconcile 
 document list and payment history before submitting anything again. After confirmation
 the view reads current data because a replayed receipt can predate later payments.
 
+A proxy rejection (for example, HTTP 429 or an HTML 403) does not tell us whether
+a previous request reached the server. Keep the original key and payload locked
+across those responses. For both operations, simulate losing the first successful
+response, then a proxy rejection, then a successful replay. Check all three requests
+use the same key and body. Expect one document or one payment, respectively.
+A confirmed balance conflict instead refreshes the outstanding amount for correction.
+
+Client and job choices load one page at a time. If a later page of documents or
+payments fails, use **Anterior** to return to the previous page or retry in place.
+
 ## Standalone preview
 
 Run `yarn preview:components` and open `/receivables.html` on the local Vite server.

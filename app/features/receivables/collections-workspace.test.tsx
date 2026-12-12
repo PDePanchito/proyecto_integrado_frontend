@@ -38,11 +38,18 @@ const postCalls = (fetcher: ReturnType<typeof vi.fn<typeof fetch>>) =>
     ? [{ body: JSON.parse(String(init.body)), key: new Headers(init.headers).get("Idempotency-Key") }]
     : []);
 
+const replayFailures = [
+  { label: "proxy HTTP 429", response: () => new Response("<h1>Rate limited</h1>", { status: 429 }) },
+  { label: "proxy HTTP 403", response: () => new Response("<h1>Proxy rejection</h1>", { status: 403 }) },
+  { label: "authorization HTTP 403", response: () => Response.json({ code: "FORBIDDEN" }, { status: 403 }) },
+];
+
 afterEach(() => vi.unstubAllGlobals());
 
-it("replays a lost payment response once and reads the persisted balance and history after reload", async () => {
+it.each(replayFailures)("replays a lost payment after $label and reads one payment after reload", async ({ response }) => {
   let current = document;
-  let storedKey: string | null = null;
+  let postCount = 0;
+  const receipts = new Map<string, { payment: ReceivablePaymentDto; balance: string }>();
   const payments: ReceivablePaymentDto[] = [];
   const fetcher = vi.fn<typeof fetch>(async (input, init) => {
     const url = new URL(String(input));
@@ -51,11 +58,19 @@ it("replays a lost payment response once and reads the persisted balance and his
     if (url.pathname === "/api/receivables/41/payments") {
       if (init?.method !== "POST") return page(payments, url);
       const key = new Headers(init.headers).get("Idempotency-Key");
-      if (storedKey === key) return Response.json({ payment, balance: "70000.00" }, { status: 201 });
-      storedKey = key;
-      payments.unshift(payment);
-      current = { ...current, paidAmount: "30000.00", balance: "70000.00", paymentCount: payments.length };
-      throw new TypeError("Response lost after commit");
+      if (!key) throw new Error("Missing idempotency key");
+      postCount++;
+      if (postCount === 2) return response();
+      const existing = receipts.get(key);
+      if (existing) return Response.json(existing, { status: 201 });
+      const storedPayment = { ...payment, id: payment.id + payments.length };
+      payments.unshift(storedPayment);
+      const paid = payments.length * 30_000;
+      current = { ...current, paidAmount: `${paid}.00`, balance: `${100_000 - paid}.00`, paymentCount: payments.length };
+      const receipt = { payment: storedPayment, balance: current.balance };
+      receipts.set(key, receipt);
+      if (postCount === 1) throw new TypeError("Response lost after commit");
+      return Response.json(receipt, { status: 201 });
     }
     return Response.json({}, { status: 404 });
   });
@@ -83,13 +98,18 @@ it("replays a lost payment response once and reads the persisted balance and his
   expect(router.state.location.pathname).toBe("/panel/collections");
 
   await user.click(replay);
+  const confirmReplay = await screen.findByRole("button", { name: "Reintentar el mismo envío" });
+  expect(screen.getByLabelText("Referencia")).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Volver a documentos" })).toBeDisabled();
+  await user.click(confirmReplay);
   expect(await screen.findByText("Abono registrado.")).toBeVisible();
   expect(await screen.findByText(/Saldo \$70\.000/)).toBeVisible();
   expect(await screen.findByText("Finanzas Demo")).toBeVisible();
   expect(screen.getByText("TR-4012")).toBeVisible();
   expect(payments).toHaveLength(1);
   const payload = { paidOn: payment.paidOn, amount: "30000.00", reference: "TR-4012" };
-  expect(postCalls(fetcher)).toEqual([{ body: payload, key: storedKey }, { body: payload, key: storedKey }]);
+  const [storedKey] = receipts.keys();
+  expect(postCalls(fetcher)).toEqual(Array(3).fill({ body: payload, key: storedKey }));
   expect(storedKey).toMatch(/^[a-f\d-]{36}$/i);
 
   unmount();
@@ -103,8 +123,10 @@ it("replays a lost payment response once and reads the persisted balance and his
   expect(screen.getByText("04-12-2026")).toBeVisible();
 });
 
-it("loads the active client and finalized job, then retries document creation with the original key", async () => {
+it.each(replayFailures)("replays document creation with the original key after $label", async ({ response }) => {
   let created: ReceivableDto | undefined;
+  let storedKey: string | null = null;
+  let postCount = 0;
   const job = {
     id: 31, jobCode: "OBR-031", name: "Instalación", location: "Chillán", status: "finalizada", version: 2,
     client: { id: clientFixture.id, name: clientFixture.legalName }, startDate: "2026-11-20", endDate: "2026-12-03",
@@ -117,8 +139,15 @@ it("loads the active client and finalized job, then retries document creation wi
     }
     if (url.pathname === "/api/receivables") {
       if (init?.method !== "POST") return page(created ? [created] : [], url);
-      if (created) return Response.json(created, { status: 201 });
+      const key = new Headers(init.headers).get("Idempotency-Key");
+      if (!key) throw new Error("Missing idempotency key");
+      postCount++;
+      if (postCount === 2) return response();
+      if (created) return storedKey === key
+        ? Response.json(created, { status: 201 })
+        : Response.json({ code: "DOCUMENT_NUMBER_DUPLICATE" }, { status: 409 });
       created = document;
+      storedKey = key;
       throw new TypeError("Response lost after commit");
     }
     return Response.json({}, { status: 404 });
@@ -145,11 +174,16 @@ it("loads the active client and finalized job, then retries document creation wi
   expect(screen.getByLabelText("Número de documento")).toHaveValue(" FV-1041 ");
   expect(screen.getByRole("button", { name: "Volver a documentos" })).toBeDisabled();
   await user.click(replay);
+  const confirmReplay = await screen.findByRole("button", { name: "Reintentar el mismo envío" });
+  expect(screen.getByLabelText("Número de documento")).toBeDisabled();
+  expect(screen.getByRole("button", { name: "Volver a documentos" })).toBeDisabled();
+  await user.click(confirmReplay);
   expect(await screen.findByText("Documento FV-1041 registrado.")).toBeVisible();
   expect(await screen.findByRole("article", { name: "Documento FV-1041" })).toHaveTextContent("Instalación");
   const writes = postCalls(fetcher);
-  expect(writes).toHaveLength(2);
-  expect(writes[0]).toEqual(writes[1]);
+  expect(writes).toHaveLength(3);
+  expect(writes[1]).toEqual(writes[0]);
+  expect(writes[2]).toEqual(writes[0]);
   expect(writes[0].body).toEqual({
     clientId: clientFixture.id, jobId: 31, documentNumber: "FV-1041", amount: "100000.00", dueOn: "2026-12-05",
   });

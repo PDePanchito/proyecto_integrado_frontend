@@ -4,6 +4,7 @@ import { useBlocker } from "react-router";
 import { CollectionFeedback } from "../../components/collection-feedback";
 import { AppError } from "../../lib/http/errors";
 import { clientSelectorError, listClientsForSelector } from "../clients/client-api";
+import { pageSize as clientPageSize } from "../clients/client";
 import { createJobsApi } from "../jobs/job-api";
 import { jobError } from "../jobs/job-errors";
 import { useJobRead } from "../jobs/use-job-read";
@@ -46,37 +47,33 @@ function paymentView(payment: ReceivablePaymentDto) {
   };
 }
 
-async function loadClients(signal: AbortSignal) {
-  const choices = new Map<number, { id: string; label: string }>();
-  for (let page = 1; !signal.aborted; page++) {
-    const result = await listClientsForSelector(page, signal);
-    for (const client of result.items) choices.set(client.id, { id: String(client.id), label: `${client.legalName} · ${client.rut}` });
-    if (result.offset + result.limit >= result.total || !result.items.length) break;
-  }
-  return Array.from(choices.values());
+async function loadClients(offset: number, signal: AbortSignal) {
+  const result = await listClientsForSelector(offset / clientPageSize + 1, signal);
+  return {
+    ...result,
+    items: result.items.map(client => ({ id: String(client.id), label: `${client.legalName} · ${client.rut}` })),
+  };
 }
 
-async function loadJobs(clientId: number, signal: AbortSignal) {
-  const choices = new Map<number, { id: string; label: string }>();
-  for (let offset = 0; !signal.aborted; offset += pageSize) {
-    const result = await jobsApi.listJobs({ clientId, limit: pageSize, offset }, "finance", signal);
-    for (const job of result.items) choices.set(job.id, { id: String(job.id), label: `${job.jobCode} · ${job.name}` });
-    if (result.offset + result.limit >= result.total || !result.items.length) break;
-  }
-  return Array.from(choices.values());
+async function loadJobs(clientId: number, offset: number, signal: AbortSignal) {
+  const result = await jobsApi.listJobs({ clientId, limit: pageSize, offset }, "finance", signal);
+  return {
+    ...result,
+    items: result.items.map(job => ({ id: String(job.id), label: `${job.jobCode} · ${job.name}` })),
+  };
 }
 
-function PageControls({ label, page, onPage }: {
-  label: string; page: { offset: number; limit: number; total: number }; onPage: (offset: number) => void;
+function PageControls({ label, offset, limit = pageSize, total, disabled, onPage }: {
+  label: string; offset: number; limit?: number; total?: number; disabled?: boolean; onPage: (offset: number) => void;
 }) {
-  const { offset, limit, total } = page;
-  if (offset === 0 && total <= limit) return null;
+  const hasNext = total !== undefined && offset + limit < total;
+  if (offset === 0 && !hasNext) return null;
 
   return <nav aria-label={label} className="flex flex-wrap items-center gap-2">
-    <span className="text-sm text-muted">Página {Math.floor(offset / limit) + 1}</span>
-    <Button variant="secondary" className="min-h-11" isDisabled={offset === 0}
+    <span aria-live="polite" className="text-sm text-muted">Página {Math.floor(offset / limit) + 1}</span>
+    <Button type="button" variant="secondary" className="min-h-11" isDisabled={disabled || offset === 0}
       onPress={() => onPage(Math.max(0, offset - limit))}>Anterior</Button>
-    <Button variant="secondary" className="min-h-11" isDisabled={offset + limit >= total}
+    <Button type="button" variant="secondary" className="min-h-11" isDisabled={disabled || !hasNext}
       onPress={() => onPage(offset + limit)}>Siguiente</Button>
   </nav>;
 }
@@ -85,16 +82,19 @@ function usePaymentHistory(id: number) {
   const [offset, setOffset] = useState(0);
   const request = useMemo(() => (signal: AbortSignal) => listReceivablePayments(id, { limit: pageSize, offset, signal }), [id, offset]);
   const history = useJobRead(request, explainError);
-  return { ...history, setOffset };
+  return { ...history, offset, setOffset };
 }
 
 function HistoryPage({ history }: { history: ReturnType<typeof usePaymentHistory> }) {
-  const { read, retry, setOffset } = history;
-  if (read.state === "loading") return <CollectionFeedback state="loading" message="Cargando historial de abonos…" />;
-  if (read.state === "error") return <CollectionFeedback state="error" message={read.message} onRetry={retry} />;
+  const { read, retry, offset, setOffset } = history;
   return <>
-    <PaymentHistoryItems payments={read.result.items.map(paymentView)} />
-    <div className="px-4"><PageControls label="Páginas de abonos" page={read.result} onPage={setOffset} /></div>
+    {read.state === "loading" && <CollectionFeedback state="loading" message="Cargando historial de abonos…" />}
+    {read.state === "error" && <CollectionFeedback state="error" message={read.message} onRetry={retry} />}
+    {read.state === "ready" && <PaymentHistoryItems payments={read.result.items.map(paymentView)} />}
+    <div className="px-4">
+      <PageControls label="Páginas de abonos" offset={offset}
+        total={read.state === "ready" ? read.result.total : undefined} onPage={setOffset} />
+    </div>
   </>;
 }
 
@@ -107,17 +107,28 @@ type LockAction = { onLockedChange: (locked: boolean) => void };
 
 function DocumentRegistration({ onLockedChange, onCreated }: LockAction & { onCreated: (document: ReceivableDto) => void }) {
   const [clientId, setClientId] = useState("");
+  const [clientOffset, setClientOffset] = useState(0);
+  const [jobOffset, setJobOffset] = useState(0);
   const [phase, setPhase] = useState<"editing" | "sending" | "uncertain">("editing");
   const attempt = useRef<{ document: NewReceivable; key: string } | null>(null);
   const sending = useRef(false);
-  const clients = useJobRead(loadClients, explainClients);
+  const clientRequest = useMemo(() => (signal: AbortSignal) => loadClients(clientOffset, signal), [clientOffset]);
+  const clients = useJobRead(clientRequest, explainClients);
   const jobRequest = useMemo(() => clientId
-    ? (signal: AbortSignal) => loadJobs(Number(clientId), signal)
-    : undefined, [clientId]);
+    ? (signal: AbortSignal) => loadJobs(Number(clientId), jobOffset, signal)
+    : undefined, [clientId, jobOffset]);
   const jobs = useJobRead(jobRequest, explainJobs);
+  const clientPage = clients.read.state === "ready" ? clients.read.result : undefined;
+  const jobPage = jobs.read.state === "ready" ? jobs.read.result : undefined;
+
+  function changeClient(value: string) {
+    setClientId(value);
+    setJobOffset(0);
+  }
 
   async function submit(document?: NewReceivable): Promise<DocumentSubmissionResult> {
     if (sending.current) return { status: "uncertain" };
+    const replaying = attempt.current !== null;
     if (!attempt.current && document) attempt.current = { document, key: crypto.randomUUID() };
     if (!attempt.current) return;
 
@@ -129,7 +140,7 @@ function DocumentRegistration({ onLockedChange, onCreated }: LockAction & { onCr
       attempt.current = null;
       onCreated(created);
     } catch (error) {
-      if (isUncertainReceivablesWrite(error)) {
+      if (isUncertainReceivablesWrite(error, replaying)) {
         setPhase("uncertain");
         return { status: "uncertain" };
       }
@@ -141,6 +152,8 @@ function DocumentRegistration({ onLockedChange, onCreated }: LockAction & { onCr
       return {
         status: "rejected", message: explainReceivablesApiError(error),
         fields: error instanceof ReceivablesValidationError ? error.fields : undefined,
+        resetSelection: hasCode(error, "CLIENT_INACTIVE") ? "client"
+          : hasCode(error, "JOB_CLIENT_MISMATCH") ? "job" : undefined,
       };
     } finally {
       sending.current = false;
@@ -148,19 +161,27 @@ function DocumentRegistration({ onLockedChange, onCreated }: LockAction & { onCr
   }
 
   return <DocumentEntry
-      clients={clients.read.state === "ready" ? clients.read.result : []}
-      onClientChange={setClientId}
-      jobs={jobs.read.state === "ready" ? jobs.read.result : []}
+      clients={clientPage?.items ?? []}
+      onClientChange={changeClient}
+      jobs={jobPage?.items ?? []}
+      clientPagination={<PageControls label="Páginas de clientes" offset={clientOffset} limit={clientPageSize}
+        total={clientPage?.total} onPage={setClientOffset} disabled={phase !== "editing"} />}
+      jobPagination={<PageControls label="Páginas de obras" offset={jobOffset}
+        total={jobPage?.total} onPage={setJobOffset} disabled={phase !== "editing"} />}
       clientFeedback={clients.read.state === "loading"
         ? <CollectionFeedback state="loading" message="Cargando clientes activos…" />
         : clients.read.state === "error"
           ? <CollectionFeedback state="error" message={clients.read.message} onRetry={clients.retry} />
-          : undefined}
+          : clientOffset > 0 && !clientPage?.items.length
+            ? <p role="status">No hay clientes en esta página. Vuelve a la página anterior.</p>
+            : undefined}
       jobFeedback={clientId && (jobs.read.state === "loading"
         ? <CollectionFeedback state="loading" message="Cargando obras…" />
         : jobs.read.state === "error"
           ? <CollectionFeedback state="error" message={jobs.read.message} onRetry={jobs.retry} />
-          : undefined)}
+          : jobOffset > 0 && !jobPage?.items.length
+            ? <p role="status">No hay obras en esta página. Vuelve a la página anterior.</p>
+            : undefined)}
       sending={phase === "sending"}
       onRetry={phase === "uncertain" ? () => submit() : undefined}
       onSubmit={submit}
@@ -169,6 +190,7 @@ function DocumentRegistration({ onLockedChange, onCreated }: LockAction & { onCr
 
 function PaymentRegistration({ id, locked, onLockedChange }: LockAction & { id: number; locked: boolean }) {
   const [confirmed, setConfirmed] = useState(false);
+  const awaitingReceipt = useRef(false);
   const request = useMemo(() => (signal: AbortSignal) => getReceivable(id, signal), [id]);
   const detail = useJobRead(request, explainError);
   const history = usePaymentHistory(id);
@@ -183,11 +205,13 @@ function PaymentRegistration({ id, locked, onLockedChange }: LockAction & { id: 
   async function submit(payment: PaymentSubmission): Promise<PaymentSubmissionResult> {
     try {
       await postReceivablePayment(payment);
+      awaitingReceipt.current = false;
       setConfirmed(true);
       refresh();
       return { status: "confirmed" };
     } catch (error) {
-      if (isUncertainReceivablesWrite(error)) return { status: "uncertain" };
+      awaitingReceipt.current = isUncertainReceivablesWrite(error, awaitingReceipt.current);
+      if (awaitingReceipt.current) return { status: "uncertain" };
       if (hasCode(error, "PAYMENT_EXCEEDS_BALANCE", "NOT_FOUND", "IDEMPOTENCY_KEY_REUSED")) refresh();
       const fields = error instanceof ReceivablesValidationError
         ? { amount: error.fields.amount, date: error.fields.paidOn, reference: error.fields.reference }
@@ -291,6 +315,6 @@ function DocumentCollection({ filter, offset, onFilterChange, onPage, onAddPayme
       server={{ filter, onFilterChange, total: page?.total ?? 0, feedback }}
       renderHistory={id => <DocumentHistory id={Number(id)} />}
       onAddPayment={id => onAddPayment(Number(id))} />
-    {page && <PageControls label="Páginas de documentos de cobro" page={page} onPage={onPage} />}
+    <PageControls label="Páginas de documentos de cobro" offset={offset} total={page?.total} onPage={onPage} />
   </>;
 }
