@@ -1,8 +1,9 @@
-import { Chip, Disclosure, Label, ListBox, Select } from "@heroui/react";
+import { Button, Chip, Disclosure, Label, ListBox, Select } from "@heroui/react";
 import { useId, useState } from "react";
 
 export type ReceivableDocument = {
   id: string;
+  documentNumber?: string;
   client: string;
   job: string;
   amount: string;
@@ -30,7 +31,7 @@ function PaymentHistory({ document }: { document: ReceivableDocument }) {
     <Disclosure className="min-w-0 border-t border-separator">
       <Disclosure.Heading level={4}>
         <Disclosure.Trigger
-          aria-label={`${label} del documento ${document.id}`}
+          aria-label={`${label} del documento ${document.documentNumber ?? document.id}`}
           className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-left text-sm font-semibold text-accent hover:bg-default/50"
         >
           {label} <Disclosure.Indicator />
@@ -66,7 +67,9 @@ function PaymentHistory({ document }: { document: ReceivableDocument }) {
   );
 }
 
-function ReceivableCard({ document }: { document: ReceivableDocument }) {
+type PaymentAction = { onAddPayment?: (id: string) => void };
+
+function ReceivableCard({ document, onAddPayment }: PaymentAction & { document: ReceivableDocument }) {
   const headingId = useId();
   const { label, color } = statusView[document.status];
 
@@ -75,7 +78,7 @@ function ReceivableCard({ document }: { document: ReceivableDocument }) {
       <div className="grid min-w-0 gap-4 p-4 @min-[50rem]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] @min-[50rem]:items-center">
         <div className="grid min-w-0 gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-            <h3 id={headingId} className="min-w-0 font-semibold wrap-anywhere">Documento {document.id}</h3>
+            <h3 id={headingId} className="min-w-0 font-semibold wrap-anywhere">Documento {document.documentNumber ?? document.id}</h3>
             <Chip color={color} variant="soft" size="sm">{label}</Chip>
           </div>
           <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 text-sm">
@@ -100,12 +103,17 @@ function ReceivableCard({ document }: { document: ReceivableDocument }) {
           </div>
         </dl>
       </div>
+      {onAddPayment && document.status !== "paid" && (
+        <Button className="mx-4 mb-4 min-h-11" variant="secondary"
+          aria-label={`Registrar abono · ${document.documentNumber ?? document.id} · ${document.client}`}
+          onPress={() => onAddPayment(document.id)}>Registrar abono</Button>
+      )}
       <PaymentHistory document={document} />
     </article>
   );
 }
 
-export function ReceivableList({ documents }: { documents: ReceivableDocument[] }) {
+export function ReceivableList({ documents, onAddPayment }: PaymentAction & { documents: ReceivableDocument[] }) {
   const headingId = useId();
   const [filter, setFilter] = useState<StatusFilter>("all");
   const visible = filter === "all" ? documents : documents.filter(document => document.status === filter);
@@ -152,7 +160,7 @@ export function ReceivableList({ documents }: { documents: ReceivableDocument[] 
       </p>
       {count > 0 && (
         <ul className="grid min-w-0 gap-3">
-          {visible.map(document => <li key={document.id}><ReceivableCard document={document} /></li>)}
+          {visible.map(document => <li key={document.id}><ReceivableCard document={document} onAddPayment={onAddPayment} /></li>)}
         </ul>
       )}
     </section>
