@@ -10,12 +10,13 @@ import { useSheetWrite } from "../sheets/use-sheet-write";
 import { budgetsApi, type Budget, type BudgetDraft, type BudgetSnapshot, type BudgetVersion } from "./budget-api";
 import { draftFromVersion, formatBudgetMoney, formatPercent, toQuoteVersion, validateDraft, versionLabel } from "./budget-draft";
 import { QuoteLinesEditor, type QuoteDraftLine } from "./quote-lines-editor";
-import { QuoteVersions, type QuoteDecision } from "./quote-versions";
+import { QuoteVersions, type QuoteDecision, type QuoteDecisionDraft, type QuoteDecisionEditor } from "./quote-versions";
 
 type Job = JobDetail<"finance">;
 type Notice = { kind: "success" | "error" | "refresh" | "restricted"; message: string };
 type EditorFields = { lines: QuoteDraftLine[]; discount: string };
 type PendingDraft = { clientId: number; entry?: BudgetVersion; fields: EditorFields };
+type PendingDecision = { key: string; fields: QuoteDecisionDraft };
 
 const verificationNotice: Notice = {
   kind: "refresh",
@@ -89,11 +90,11 @@ function BudgetEditor({ entry, changes, disabled, onChange, onSave, onSend }: {
   </form>;
 }
 
-function BudgetHistory({ record, versions, linked, canDecide, disabled, onDecision }: {
+function BudgetHistory({ record, versions, linked, decisionEditor, disabled, onDecision }: {
   record: Budget;
   versions: BudgetVersion[];
   linked?: BudgetVersion;
-  canDecide: boolean;
+  decisionEditor?: QuoteDecisionEditor;
   disabled: boolean;
   onDecision: (decision: QuoteDecision) => void;
 }) {
@@ -120,14 +121,19 @@ function BudgetHistory({ record, versions, linked, canDecide, disabled, onDecisi
         : <CollectionFeedback state="loading" message="Cargando versión…" />,
     }}
     linkedApprovedVersion={linked ? { id: String(linked.id), label: versionLabel(linked) } : null}
-    canDecide={canDecide && selectedId === record.latestVersionId} disabled={disabled} onDecision={onDecision} />;
+    canDecide={decisionEditor !== undefined && selectedId === record.latestVersionId} decisionEditor={decisionEditor}
+    disabled={disabled} onDecision={onDecision} />;
 }
 
-function BudgetContent({ job, initial, pending, onDraftChange, onReload, focusHeading }: {
+function BudgetContent({
+  job, initial, pending, onDraftChange, pendingDecision, onPendingDecisionChange, onReload, focusHeading,
+}: {
   job: Job;
   initial: BudgetSnapshot | null;
   pending?: PendingDraft;
   onDraftChange: (draft: PendingDraft | undefined) => void;
+  pendingDecision?: PendingDecision;
+  onPendingDecisionChange: (draft: PendingDecision | undefined) => void;
   onReload: () => void;
   focusHeading: () => void;
 }) {
@@ -148,6 +154,12 @@ function BudgetContent({ job, initial, pending, onDraftChange, onReload, focusHe
     : Boolean(record)));
   const blocked = disabled || Boolean(conflict) || notice?.kind === "refresh" || notice?.kind === "restricted";
   const editorEntry = pending ? pending.entry : draft;
+  const decisionKey = !closed && latest?.status === "sent"
+    ? `${job.id}:${latest.budgetId}:${latest.id}:${latest.version}` : undefined;
+
+  useLayoutEffect(() => {
+    if (pendingDecision && pendingDecision.key !== decisionKey) onPendingDecisionChange(undefined);
+  }, [decisionKey, onPendingDecisionChange, pendingDecision]);
 
   function write<T>(operation: (signal: AbortSignal) => Promise<T>, success: (result: T) => void, message: string, moveFocus = false) {
     if (blocked || closed) return;
@@ -263,8 +275,11 @@ function BudgetContent({ job, initial, pending, onDraftChange, onReload, focusHe
                 confirmLabel="Confirmar vínculo" onConfirm={linkVersion} />}
           </div>}
         </div>}
-        <BudgetHistory record={record} versions={versions} linked={linked}
-          canDecide={!closed && latest?.status === "sent"} disabled={blocked} onDecision={recordDecision} />
+        <BudgetHistory record={record} versions={versions} linked={linked} disabled={blocked} onDecision={recordDecision}
+          decisionEditor={decisionKey === undefined ? undefined : {
+            value: pendingDecision?.key === decisionKey ? pendingDecision.fields : undefined,
+            onChange: fields => onPendingDecisionChange({ key: decisionKey, fields }),
+          }} />
       </>}
     </>}
   </>;
@@ -274,13 +289,17 @@ export function BudgetWorkspace({ job }: { job?: Job }) {
   const headingId = useId();
   const heading = useRef<HTMLHeadingElement>(null);
   const [pending, setPending] = useState<PendingDraft>();
+  const [pendingDecision, setPendingDecision] = useState<PendingDecision>();
   const id = job?.id;
   const clientId = job?.client.id;
   const request = useMemo(() => id === undefined || clientId === undefined ? undefined
     : (signal: AbortSignal) => budgetsApi.find({ id, clientId }, signal), [id, clientId]);
   const { read, retry } = useJobRead(request, readError);
   useLayoutEffect(() => {
-    if (read.state === "error" && read.accessLost) setPending(undefined);
+    if (read.state === "error" && read.accessLost) {
+      setPending(undefined);
+      setPendingDecision(undefined);
+    }
   }, [read]);
   function focusHeading() { heading.current?.focus(); }
 
@@ -290,6 +309,6 @@ export function BudgetWorkspace({ job }: { job?: Job }) {
     {read.state === "loading" && <CollectionFeedback state="loading" message="Cargando presupuesto…" />}
     {read.state === "error" && <CollectionFeedback state="error" message={read.message} onRetry={read.accessLost ? undefined : retry} />}
     {read.state === "ready" && <BudgetContent job={job} initial={read.result} pending={pending} onDraftChange={setPending}
-      focusHeading={focusHeading} onReload={() => { focusHeading(); retry(); }} />}
+      pendingDecision={pendingDecision} onPendingDecisionChange={setPendingDecision} focusHeading={focusHeading} onReload={() => { focusHeading(); retry(); }} />}
   </section>;
 }
