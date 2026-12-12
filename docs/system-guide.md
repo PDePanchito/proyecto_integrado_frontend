@@ -1,68 +1,70 @@
 # System guide and mobile review (MVP-V3)
 
-Brief guide to the currently implemented Omega FYAG screens, automatic service-sheet approval flow, and real-device findings from [MVP-V3 / frontend #28](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/28). It describes only active implemented behavior and marks pending modules explicitly without promising unimplemented features.
+Brief guide to the published Omega FYAG frontend up to `bace20c`, the automatic service-sheet approval flow, and real-device findings from [MVP-V3 / frontend #28](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/28). It describes implemented behavior on `main` and explicitly distinguishes unimplemented features from screens outside this mobile pass.
 
 ## Implemented workspaces by role
 
 Routes are registered in `app/routes.ts` and menus are defined in `app/features/navigation/role-navigation.ts`. Business permissions and record ownership are enforced by the backend; routes require an authenticated session and an active network connection.
 
-| Role | Implemented sections and routes | Scope and current limits |
+| Role | Implemented sections and routes | Implemented capabilities |
 | --- | --- | --- |
-| `management` (Gerencia) | `Resumen` (`/panel/summary`), `Clientes` (`/clients`), `Proveedores` (`/suppliers`), `Inventario` (`/items`, `/items/new`, `/items/:id`, `/items/:id/edit`), `Búsqueda por QR` (`/search`), `Obras` (`/jobs`), `Agenda` (`/agenda`), `Auditoría` (`/panel/audit`), `Correcciones` (`/panel/corrections`), `Usuarios` (`/panel/users`) | Manages jobs, assignments, labor rates (**Tarifas de mano de obra**), read-only job costs (**Costos de la obra**), and per-job D12 summary fields. Unconnected budget/payment fields render `No disponible`; quote (`D8`) and receivables (`D10`) write flows are not persisted yet. |
-| `warehouse` (Bodega) | `Inventario` (`/items`, `/items/:id`), `Búsqueda por QR` (`/search`), `Movimientos` (`/panel/movements`), `Correcciones` (`/panel/corrections`), `Proveedores` (`/suppliers`) | Views catalog and per-warehouse stock without prices (`currentListPrice` omitted), scans/searches item QR codes, and records purchase/dispatch movements. |
-| `supervisor` (Supervisión) | `Obras` (`/jobs`, `/jobs/:jobId`), `Agenda` (`/agenda`), `Hojas de servicio` (`/jobs/:jobId/sheets`), `Mi equipo` (`/panel/team`) | Read access within assigned supervisor scope. Cannot approve service sheets or close jobs. |
-| `technician` (Técnico) | `Mis obras` (`/jobs?status=en_proceso`), `Mi jornada` (`/agenda`), `/jobs/:jobId`, `/jobs/:jobId/sheets`, `/panel/day`, `/panel/sheets`, `/panel/service` | Uploads job photos (`Antes`, `Durante`, `Después`) and documents, drafts service sheets, selects photos, captures client signatures, submits for automatic approval, and starts corrections on open assigned jobs. |
-| `finance` (Administración y finanzas) | `Clientes` (`/clients`), `Proveedores` (`/suppliers`), `Obras` (`/jobs`, `/jobs/:jobId`), `Oficina` (`/panel/office`), `Cobros` (`/panel/collections`), `Usuarios` (`/panel/users`) | Reads jobs, clients, and suppliers. Persisted quote creation (`D8`) and receivables collection (`D10`) flows remain pending backend contracts. |
-| `reader` (Solo lectura) | `Registro de obras` (`/jobs?status=en_proceso`, `/jobs/:jobId`), `Registros autorizados` (`/panel/records`) | Read-only access with no mutation controls. |
+| `management` (Gerencia) | `Resumen` (`/panel/summary`), `Clientes` (`/clients`), `Proveedores` (`/suppliers`), `Inventario` (`/items`, `/items/new`, `/items/:id`, `/items/:id/edit`), `Búsqueda por QR` (`/search`), `Obras` (`/jobs`, `/jobs/:jobId`), `Hojas de servicio` (`/jobs/:jobId/sheets`), `Agenda` (`/agenda`), `Correcciones` (`/panel/corrections`), `Auditoría` (`/panel/audit`), `Usuarios` (`/panel/users`) | Manages jobs, assignments, and labor rates (**Tarifas de mano de obra**); reads job costs (**Costos de la obra**) and `/panel/summary`, including the linked net budget (`D8`/`D12`) and collected amount (`D10`/`D12`) per job (rendering `No disponible` when a job has no budget or collection record yet); reviews reversals and physical counts (`/panel/corrections`) and audit logs (`/panel/audit`). `/panel/users` shows role guidance only. |
+| `finance` (Administración y finanzas) | `Oficina` (`/panel/office`), `Clientes` (`/clients`), `Proveedores` (`/suppliers`), `Obras` (`/jobs`, `/jobs/:jobId`, `/jobs/:jobId/budget`), `Cobros` (`/panel/collections`), `Usuarios` (`/panel/users`) | Reads clients, suppliers, and jobs; manages quote/budget versions and links the approved version to an open job from `/jobs/:jobId/budget` (`D8`); registers receivable documents and records payments in `/panel/collections` (`D10`), with quick links from `/panel/office`. Supplier payables (`D11`) and `/panel/users` write workflows are not implemented yet. |
+| `warehouse` (Bodega) | `Inventario` (`/items`, `/items/:id`), `Búsqueda por QR` (`/search`), `Movimientos` (`/panel/movements`), `Correcciones` (`/panel/corrections`), `Proveedores` (`/suppliers`) | Views catalog and per-warehouse stock without prices (`currentListPrice` omitted), scans/searches item QR codes, records purchase/dispatch movements, and inspects inventory reversals/counts. |
+| `supervisor` (Supervisión) | `Obras` (`/jobs`, `/jobs/:jobId`), `Agenda` (`/agenda`), `Hojas de servicio` (`/jobs/:jobId/sheets`), `Mi equipo` (`/panel/team`) | Read access within assigned supervisor scope. Cannot approve service sheets or close jobs. `/panel/team` shows role guidance only. |
+| `technician` (Técnico) | `Mis obras` (`/jobs?status=en_proceso`), `Mi jornada` (`/agenda`), `/jobs/:jobId`, `/jobs/:jobId/sheets`, `/panel/sheets`, `/panel/service` | Uploads job photos (`Antes`, `Durante`, `Después`) and documents, drafts service sheets, selects photos, captures client signatures, submits for automatic approval, and starts corrections on open assigned jobs. |
+| `reader` (Solo lectura) | `Registro de obras` (`/jobs?status=en_proceso`, `/jobs/:jobId`), `Registros autorizados` (`/panel/records`) | Read-only access with no mutation controls. `/panel/records` shows role guidance only. |
 
-`/panel/*` shells outside implemented API modules display Spanish role guidance (`ProtectedSection`) and use the shared loading, error retry, empty, and confirmation patterns.
+Remaining role-guidance shells (`/panel/users`, `/panel/team`, `/panel/records`, `/panel/sheets`, `/panel/service`) render `WorkspaceLayout` descriptions without dedicated API write modules.
 
 ## Service sheet and automatic approval flow
 
-Service sheets do not wait for a supervisor's manual approval button. Once the technician saves the draft and attaches required evidence, the server validates every prerequisite — including an active **Gerencia** labor rate — and approves the version automatically as `Sistema`:
+Service sheets do not wait for a supervisor's manual approval button. Submission separates **client-visible pre-confirmation checks** (which keep `Enviar hoja` disabled until the technician completes fields, **3 stored photos**, and **1 client signature**) from **server validation after confirmation** (including checking an applicable **Gerencia labor rate**):
 
 ```mermaid
 flowchart LR
   Photos["Upload 3+ job photos (/jobs/:id)"] --> Draft["Save sheet draft (/jobs/:id/sheets)"]
   Draft --> Evidence["Select 3 stored photos + draw & store signature"]
-  Evidence --> Review["Revisar y enviar"]
-  Review --> Check{"Checklist, hours, 3 photos, signature & labor rate OK?"}
-  Check -- "No (missing field or rate)" --> Preserved["Draft preserved with specific Spanish guidance"]
-  Check -- "Yes" --> Submit["Confirm: Enviar y aprobar automáticamente"]
-  Submit --> Approved["Aprobada automáticamente by Sistema (immutable version)"]
+  Evidence --> Review["Open Revisar y enviar"]
+  Review --> VisibleCheck{"Client-visible checks OK? (type/checklist, hours, description, 3 photos, signature)"}
+  VisibleCheck -- "No" --> Disabled["Antes de enviar lists missing items; Enviar hoja stays disabled"]
+  VisibleCheck -- "Yes" --> Confirm["Confirm: Enviar hoja -> Enviar y aprobar automáticamente"]
+  Confirm --> ServerCheck{"POST /service-sheets/:id/submit: server checks fields, storage & labor rate"}
+  ServerCheck -- "Rejected (e.g. LABOR_RATE_NOT_CONFIGURED)" --> RateError["Draft preserved; shows Spanish error (request Gerencia rate before retrying)"]
+  ServerCheck -- "HTTP 200 validated response" --> Approved["Hoja aprobada automáticamente by Sistema (immutable version)"]
   Approved --> Costs["Feeds labor hours into /jobs/:id costs (job stays open, stock unchanged)"]
   Approved --> Correction["Historial y correcciones: create new draft (requires fresh photos + signature)"]
 ```
 
 Key operational notes for technicians and reviewers:
-- **Pre-submission clarity:** `Fotos y firma` explains before submission that **3 stored photos and 1 client signature** are mandatory, while incomplete drafts can still be saved.
-- **No labor rate configured:** Submitting without an applicable Gerencia rate displays `"Falta una tarifa aplicable. Solicita a Gerencia que la configure antes de volver a enviar."` and leaves the draft intact so work is not lost.
-- **Immutability and job closure:** Automatic approval locks the approved version and updates job labor hours without closing the job or deducting warehouse stock (`Movimientos` handles inventory consumption separately).
+- **Visible prerequisites before confirmation:** Both `Fotos y firma` and `Revisar antes de enviar` (`Antes de enviar`) list missing requirements — enabled service type/checklist, required answers, work description, hours, **3 stored photos**, and **1 client signature** — and disable `Enviar hoja` while any item is missing. Incomplete drafts can still be saved at any time.
+- **Post-confirmation rate check (`LABOR_RATE_NOT_CONFIGURED`):** Even when all technician inputs and evidence pass local checks, clicking `Enviar y aprobar automáticamente` may still be rejected by the server if Gerencia has not configured an applicable labor rate. The UI displays `"Falta una tarifa aplicable. Solicita a Gerencia que la configure antes de volver a enviar."` and preserves the editable draft until Gerencia configures a rate and the technician submits again.
+- **Immutability and job closure:** Only a validated HTTP 200 server response completes automatic approval by `Sistema`, locking the approved version and updating job labor hours without closing the job or deducting warehouse stock (`Movimientos` handles inventory consumption separately).
 
 ## Prototype-to-real review checklist (V3)
 
-Each integrated screen was checked against the Figma/prototype reference on these points:
+Each integrated screen was checked against the prototype reference on these points:
 1. **Role navigation:** Permitted destinations match the signed-in role; restricted routes deny access without issuing unauthorized writes.
 2. **Forms and buttons:** Inputs retain typed values on validation errors; primary and cancel actions remain reachable and legible on narrow screens.
 3. **Keyboard focus:** `Tab`, `Shift+Tab`, `Enter`, and `Escape` move cleanly without traps; dialogs keep cancel/confirm controls visible.
 4. **Loading, network errors, empty states, and confirmations:** Missing data renders explicit Spanish empty states (`CollectionFeedback`), transient errors offer retry without faking zeros, and destructive/final actions require `ConfirmAction`.
-5. **Technician pre-submission rules:** The 3-photo minimum, client signature requirement, and missing-rate guidance are visible before locking a version.
+5. **Pre-confirmation checklist vs. server validation at submission:** Before confirmation (`Antes de enviar`), `Revisar antes de enviar` disables `Enviar hoja` and lists missing fields, **3 required photos**, or signature; after confirmation (`Enviar y aprobar automáticamente`), server rejections such as `LABOR_RATE_NOT_CONFIGURED` preserve the draft with actionable Spanish feedback, and only a validated HTTP 200 response leads to `Hoja aprobada automáticamente`.
 
 ## Verification record and findings
 
-Tests ran on an isolated local instance (local backend with `FILES_STORAGE=fake` and `SERVICE_SHEET_DEMO_CATALOG=true` exposed to the phone over an HTTPS tunnel) so synthetic remote `job 3` remained untouched for live demonstration.
+Mobile and desktop keyboard checks ran on an isolated local instance (local backend with `FILES_STORAGE=fake` and `SERVICE_SHEET_DEMO_CATALOG=true` exposed to the phone over an HTTPS tunnel) so synthetic remote `job 3` remained untouched for live demonstration.
 
 | Device / browser | Role & route scope | Result |
 | --- | --- | --- |
-| **iPhone 15 · iOS 27.2.1 · Safari** (390 px width) | Technician (`tecnico.demo`) on `/jobs/5` and `/jobs/5/sheets` | Completed after fixes: uploaded 3 gallery photos (`Antes`, `Durante`, `Después`), created `Hoja 1`, stored touch signature (`Firma 6`), verified clear missing-rate message before rate setup, verified readable `Cancelar` button in `ConfirmAction`, and completed automatic approval after local rate setup. |
+| **iPhone 15 · iOS 27.2.1 · Safari** (390 px width) | Technician (`tecnico.demo`) on `/jobs/5` and `/jobs/5/sheets` | Completed after fixes: uploaded 3 gallery photos (`Antes`, `Durante`, `Después`), created `Hoja 1`, stored touch signature (`Firma 6`), confirmed `LABOR_RATE_NOT_CONFIGURED` feedback before rate setup while preserving the draft, verified readable `Cancelar` button in `ConfirmAction`, and completed automatic approval (`Hoja aprobada automáticamente`) after local rate setup. |
 | **Google Chrome · Desktop fullscreen** (keyboard only) | Management (`gerencia.demo`) on `/jobs`, labor rates, `/jobs/5`, `/jobs/5/sheets`, and `/panel/summary` | Passed: `Tab`, `Shift+Tab`, and `Enter` navigated `Obras`, `Tarifas de mano de obra`, `Costos de la obra`, `Hojas de servicio`, and `Resumen` with no keyboard traps or clipped controls. |
 
-### Resolved vs. pending observations
+### Resolved vs. out-of-scope / unimplemented items
 
-| Finding | Status | Details and fix |
+| Finding or scope item | Status | Details |
 | --- | --- | --- |
 | **iOS Safari photo/camera selection silently discarded** (`/jobs/:id`) | **Fixed** | Returning from native iOS Photos/Camera fires `focus`/`visibilitychange`, synchronously setting `SessionRuntime` to `suspended` (`action.disabled = true`) right before `<input type="file">` triggers `onChange`, causing `FileUpload.choose` to drop selected files. Fixed in `app/features/files/file-upload.tsx` by gating selection on `action.busy` while keeping uploads disabled until verification finishes. Regression added in `app/features/jobs/job-files-session.test.tsx`. |
 | **Clipped `Cancelar` button in `ConfirmAction` at 390 px** (`/jobs/:id/sheets`) | **Fixed** | Next to long confirm labels like `Enviar y aprobar automáticamente`, `Cancelar` overflowed the left edge of the modal (`"ancelar"`). Fixed in `app/components/confirm-action.tsx` with `max-w-full` dialog sizing, `flex-wrap gap-2` footer layout, and wrappable button styles (`app/components/shared-components.test.tsx`), verified on iPhone 15 Safari. |
-| **Missing labor rate during local technician test** (`/jobs/:id/sheets`) | **Verified (expected)** | Before Gerencia configured a rate, submission returned `"Falta una tarifa aplicable. Solicita a Gerencia que la configure antes de volver a enviar."` and preserved the draft until Gerencia registered a rate. |
-| **Android, Home Screen offline reload, real R2 latency, 200% zoom, screen reader** | **Pending** | Not covered in this physical-iPhone + desktop-Chrome pass; Android hardware testing and real R2 cellular upload timing remain tracked under V3/V5 notes. |
-| **Quotes (`D8`) and receivables (`D10`) write flows** | **Pending** | Still pending backend persistence contracts; `/panel/summary` continues to display `No disponible` where a D12 source is unavailable. |
+| **Post-confirmation `LABOR_RATE_NOT_CONFIGURED` handling** (`/jobs/:id/sheets`) | **Verified (expected)** | Before Gerencia configured a rate, confirming submission returned `LABOR_RATE_NOT_CONFIGURED` (`"Falta una tarifa aplicable. Solicita a Gerencia que la configure antes de volver a enviar."`) and kept the draft editable until Gerencia registered a rate. |
+| **Implemented screens not covered by this iPhone 15 pass** | **Out of mobile pass scope** | Finance `D8` budget management (`/jobs/:jobId/budget`), `D10` receivables (`/panel/collections`), `Management` D12 linked-net/collected readback, physical Android hardware, Home Screen standalone offline reload, real Cloudflare R2 cellular upload latency, 200% zoom, and screen readers were not exercised in this iPhone 15 session (D8/D10 have dedicated unit/browser suites in `main` `bace20c`). |
+| **Remaining unimplemented features** | **Pending implementation** | Supplier payables (`D11`, documented in `docs/receivables.md`) and dedicated write workflows for the remaining `/panel/*` role-guidance shells (`/panel/users`, `/panel/team`, `/panel/records`, `/panel/sheets`, `/panel/service`) are not implemented yet. |
