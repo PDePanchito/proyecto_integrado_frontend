@@ -71,7 +71,9 @@ window.fetch = async (input, init) => {
         const slot = data.get("slot") as StoredFile["slot"], bytes = data.get("file") as Blob;
         const file: StoredFile = { id: 900 + uploads.size, jobId, uploadedBy: userId, sheetId: null, immutableAt: null,
           kind: slot === "signature" ? "signature" : slot === "document" ? "document" : "photo", slot,
-          contentType: bytes.type as StoredFile["contentType"], byteSize: bytes.size, checksumSha256: "a".repeat(64), createdAt: new Date().toISOString() };
+          contentType: bytes.type as StoredFile["contentType"], byteSize: bytes.size, checksumSha256: "a".repeat(64),
+          // Keep uploads on the same synthetic clock as approvals and corrections.
+          createdAt: new Date(Date.parse(sheet.currentVersion.createdAt) + 60_000).toISOString() };
         uploads.set(key, file); stored.push(file);
       }
       const file = uploads.get(key)!;

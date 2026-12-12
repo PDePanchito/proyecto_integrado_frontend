@@ -243,7 +243,11 @@ link, select the photos, draw/store the signature, save and submit. The response
 buttons permit explicit retry checks. Reloading resets all synthetic data. The
 preview does not use R2, and its responses are not backend acceptance tests.
 
-Local integrated validation: 3,584 tests across 67 files, 15 Worker tests, typecheck,
+Uploads use the current version’s synthetic clock, keeping file creation before
+approval even when the machine date differs. Three preview HTTP regressions cover
+clocks before/after the fixture date and fresh evidence in a second approved version.
+
+Local integrated validation: 3,587 tests across 68 files, 15 Worker tests, typecheck,
 lint, build and bundle isolation pass. Browser verification reached the combined
 job/file panel, but its file-chooser interaction was interrupted; a complete visual
 run of this combined scenario remains pending. Earlier per-module screenshots do
