@@ -10,11 +10,12 @@ const isId = (value: unknown): value is number =>
   typeof value === "number" && Number.isInteger(value) && value > 0 && value <= maxInteger;
 
 type Line = { itemId: number; quantity: string };
-export type MovementKind = "ingreso_compra" | "egreso_obra";
 export type MovementInput = { warehouseId: number; occurredAt: string } & (
   { type: "ingreso_compra"; supplierId: number; documentNumber: string; purchaseOrderReference?: string; lines: (Line & { unitCost: string })[] } |
-  { type: "egreso_obra"; jobId: number; lines: Line[] }
+  { type: "egreso_obra" | "devolucion_obra"; jobId: number; lines: Line[] } |
+  { type: "merma"; reason: string; lines: Line[] }
 );
+export type MovementKind = MovementInput["type"];
 export type MovementReceipt = {
   id: number; folio: string; occurredAt: string;
   lines: (Line & { unit: ItemUnit })[];
@@ -30,17 +31,20 @@ const failures: Record<string, [number, string]> = {
   BAD_REQUEST: [400, "Revisa el formato de la solicitud y vuelve a enviarla."],
   NOT_FOUND: [404, "El registro ya no está disponible. Actualiza las opciones y revisa tu selección."],
   INSUFFICIENT_STOCK: [409, "No hay stock suficiente en esta bodega. Revisa las existencias y ajusta la cantidad."],
-  JOB_CLOSED: [409, "La obra está cerrada y no admite nuevas salidas. Selecciona una obra en curso."],
+  EXCESS_RETURN: [409, "La devolución supera lo entregado a esta obra. Revisa la obra y la cantidad."],
+  JOB_CLOSED: [409, "La obra está cerrada y no admite nuevas salidas ni devoluciones. Selecciona una obra en curso."],
   IDEMPOTENCY_KEY_REUSED: [409, "La clave de envío ya corresponde a otra operación. Verifica el registro antes de volver a enviarlo."],
   PAYLOAD_TOO_LARGE: [413, "La solicitud es demasiado grande. Reduce la cantidad de datos y vuelve a enviarla."],
   UNSUPPORTED_MEDIA_TYPE: [415, "El servidor no pudo leer el formato del movimiento. Actualiza la página y vuelve a intentarlo."],
 };
 
 function validationMessage(field: string, code: unknown) {
+  if (field === "reason")
+    return code === "REQUIRED" ? "Ingresa el motivo de la merma." : "Revisa el motivo. Usa hasta 1000 caracteres sin caracteres de control.";
   if (code === "REQUIRED") return "Completa este campo.";
   if (code === "DUPLICATE") return "Este artículo ya está en el movimiento.";
   if (field.endsWith(".itemId") && code === "OUT_OF_RANGE")
-    return "Revisa que el artículo esté activo. Para una salida, también requiere un precio vigente positivo.";
+    return "Revisa que el artículo esté activo. Las salidas, devoluciones y mermas también requieren un precio vigente positivo.";
   if (field === "occurredAt") return "Ingresa una fecha y hora válidas que no estén en el futuro.";
   if (field.endsWith(".quantity")) return "Revisa la cantidad positiva, su unidad y su precisión decimal.";
   if (field.endsWith(".unitCost")) return "Ingresa un costo neto positivo con hasta dos decimales.";
@@ -57,7 +61,7 @@ function translate(body: unknown, status: number) {
     if ("details" in body && Array.isArray(body.details)) {
       for (const detail of body.details) {
         const field = detail?.field;
-        if (typeof field === "string" && /^(warehouseId|supplierId|jobId|documentNumber|purchaseOrderReference|occurredAt|lines(\.\d{1,2}\.(itemId|quantity|unitCost))?)$/.test(field))
+        if (typeof field === "string" && /^(warehouseId|supplierId|jobId|documentNumber|purchaseOrderReference|occurredAt|reason|lines(\.\d{1,2}\.(itemId|quantity|unitCost))?)$/.test(field))
           fields[field] = validationMessage(field, detail.code);
       }
     }
@@ -138,10 +142,13 @@ function receipt(body: unknown, status: number, input: MovementInput, actorId: n
       "reason", "author", "occurredAt", "createdAt", "reversesId", "countId", "lines"],
   );
   const purchase = input.type === "ingreso_compra";
+  const returning = input.type === "devolucion_obra";
+  const outgoing = input.type === "egreso_obra";
   const author = captureFields(value.author, ["id", "displayName"]);
   if (status !== 201 || !isId(value.id) || value.folio !== `MOV-${value.id}` ||
       value.type !== input.type || value.warehouseId !== input.warehouseId || author.id !== actorId ||
-      value.supplierId !== (purchase ? input.supplierId : null) || value.jobId !== (purchase ? null : input.jobId) ||
+      value.supplierId !== (purchase ? input.supplierId : null) || value.jobId !== ("jobId" in input ? input.jobId : null) ||
+      value.reason !== (input.type === "merma" ? input.reason : null) ||
       value.documentNumber !== (purchase ? input.documentNumber : null) ||
       value.purchaseOrderReference !== ((purchase && input.purchaseOrderReference) || null) ||
       !isUtcTimestamp(value.occurredAt) || Date.parse(value.occurredAt) !== Date.parse(input.occurredAt) ||
@@ -152,10 +159,11 @@ function receipt(body: unknown, status: number, input: MovementInput, actorId: n
     const sent = input.lines[index];
     const [whole, decimals = ""] = sent.quantity.split(".");
     const quantity = `${whole.replace(/^0+(?=\d)/, "")}.${decimals.padEnd(3, "0")}`;
-    const expectedStock = purchase ? quantity : `-${quantity}`;
+    const expectedStock = purchase || returning ? quantity : `-${quantity}`;
+    const expectedDelivered = outgoing ? quantity : returning ? `-${quantity}` : "0.000";
     if (fields.lineNumber !== index + 1 || fields.itemId !== sent.itemId || fields.quantity !== quantity ||
         (fields.unit !== "UN" && fields.unit !== "M") || fields.stockDelta !== expectedStock ||
-        fields.deliveredDelta !== (purchase ? "0.000" : quantity)) throw new Error("Invalid movement receipt line");
+        fields.deliveredDelta !== expectedDelivered) throw new Error("Invalid movement receipt line");
     return { itemId: sent.itemId, quantity, unit: fields.unit as ItemUnit };
   });
   return { id: value.id, folio: value.folio, occurredAt: value.occurredAt, lines };

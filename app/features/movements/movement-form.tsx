@@ -16,20 +16,24 @@ type Choice<K extends string | number> = { id: K; label: string };
 type DraftLine = Choice<number> & { unit: ItemUnit; quantity: string; unitCost: string };
 type Draft = {
   type: MovementKind; warehouseId: number | null; supplierId: number | null; jobId: number | null;
-  documentNumber: string; purchaseOrderReference: string; occurredAt: string; lines: DraftLine[];
+  documentNumber: string; purchaseOrderReference: string; reason: string; occurredAt: string; lines: DraftLine[];
 };
 type Options = Awaited<ReturnType<typeof loadMovementOptions>>;
 type Feedback = { message: string; fields?: Record<string, string>; refresh?: boolean };
 type ReceiptContext = {
-  type: MovementKind; warehouse: string; destination: string; documentNumber?: string;
-  purchaseOrderReference?: string; lines: DraftLine[];
+  type: MovementKind; warehouse: string; destination?: string; documentNumber?: string;
+  purchaseOrderReference?: string; reason?: string; lines: DraftLine[];
 };
-const movementKinds: readonly Choice<MovementKind>[] = [
-  { id: "ingreso_compra", label: "Ingreso por compra" }, { id: "egreso_obra", label: "Salida de materiales a obra" },
-];
+const movementLabels: Record<MovementKind, string> = {
+  ingreso_compra: "Ingreso por compra",
+  egreso_obra: "Salida de materiales a obra",
+  devolucion_obra: "Devolución desde obra",
+  merma: "Merma",
+};
+const movementKinds = (Object.keys(movementLabels) as MovementKind[]).map(id => ({ id, label: movementLabels[id] }));
 const empty: Draft = {
   type: "ingreso_compra", warehouseId: null, supplierId: null, jobId: null,
-  documentNumber: "", purchaseOrderReference: "", occurredAt: "", lines: [],
+  documentNumber: "", purchaseOrderReference: "", reason: "", occurredAt: "", lines: [],
 };
 const dateTime = new Intl.DateTimeFormat("es-CL", { dateStyle: "medium", timeStyle: "short" });
 const unknownOutcome = "No pudimos confirmar el movimiento. Reintenta el envío original para comprobar el resultado sin duplicarlo.";
@@ -52,6 +56,7 @@ function validate(draft: Draft, options: Options): { input: MovementInput; conte
   const date = new Date(draft.occurredAt);
   const documentNumber = draft.documentNumber.trim();
   const purchaseOrderReference = draft.purchaseOrderReference.trim();
+  const reason = draft.reason.trim();
   if (!warehouse) fields.warehouseId = "Selecciona una bodega.";
   if (!Number.isFinite(date.getTime()) || date.getTime() > Date.now() ||
       !new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().startsWith(draft.occurredAt))
@@ -62,6 +67,10 @@ function validate(draft: Draft, options: Options): { input: MovementInput; conte
       fields.documentNumber = "Ingresa el número de documento del proveedor con hasta 200 caracteres.";
     if (purchaseOrderReference.length > 200 || /\p{Cc}/u.test(draft.purchaseOrderReference))
       fields.purchaseOrderReference = "Usa hasta 200 caracteres sin caracteres de control.";
+  } else if (draft.type === "merma") {
+    if (!reason) fields.reason = "Ingresa el motivo de la merma.";
+    else if (reason.length > 1000 || /\p{Cc}/u.test(draft.reason))
+      fields.reason = "Revisa el motivo. Usa hasta 1000 caracteres sin caracteres de control.";
   } else if (!job) fields.jobId = "Selecciona una obra en curso.";
   if (!draft.lines.length) fields.lines = "Agrega al menos un artículo.";
   draft.lines.forEach(({ id, quantity, unitCost }, index) => {
@@ -77,20 +86,24 @@ function validate(draft: Draft, options: Options): { input: MovementInput; conte
   if (Object.keys(fields).length || !warehouse) return { fields };
   const common = { warehouseId: warehouse.id, occurredAt: date.toISOString() };
   const lines = draft.lines.map(({ id, quantity }) => ({ itemId: id, quantity }));
-  if (purchase && supplier) {
+  const context = { type: draft.type, warehouse: warehouse.label, lines: draft.lines };
+  if (draft.type === "ingreso_compra") {
+    if (!supplier) return { fields };
     return {
-      input: { ...common, type: "ingreso_compra", supplierId: supplier.id, documentNumber,
+      input: { ...common, type: draft.type, supplierId: supplier.id, documentNumber,
         ...(purchaseOrderReference && { purchaseOrderReference }),
         lines: lines.map((line, index) => ({ ...line, unitCost: draft.lines[index].unitCost })),
       },
-      context: { type: "ingreso_compra", warehouse: warehouse.label, destination: supplier.label,
-        documentNumber, purchaseOrderReference, lines: draft.lines },
+      context: { ...context, destination: supplier.label, documentNumber, purchaseOrderReference },
     };
+  }
+  if (draft.type === "merma") {
+    return { input: { ...common, type: draft.type, reason, lines }, context: { ...context, reason } };
   }
   if (!job) return { fields };
   return {
-    input: { ...common, type: "egreso_obra", jobId: job.id, lines },
-    context: { type: "egreso_obra", warehouse: warehouse.label, destination: job.label, lines: draft.lines },
+    input: { ...common, type: draft.type, jobId: job.id, lines },
+    context: { ...context, destination: job.label },
   };
 }
 
@@ -144,6 +157,19 @@ export function MovementForm({ actorId }: { actorId: number }) {
     setFeedback(undefined);
   }
 
+  function changeType(type: MovementKind) {
+    if (type === draft.type) return;
+    setDraft(previous => ({
+      ...previous, type, reason: "",
+      ...(type === "ingreso_compra" || type === "merma" ? { jobId: null } : {}),
+      ...(previous.type === "ingreso_compra" && {
+        supplierId: null, documentNumber: "", purchaseOrderReference: "",
+        lines: previous.lines.map(line => ({ ...line, unitCost: "" })),
+      }),
+    }));
+    setFeedback(undefined);
+  }
+
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const session = access?.runtime.snapshot();
@@ -188,13 +214,14 @@ export function MovementForm({ actorId }: { actorId: number }) {
     return <section aria-label="Comprobante de movimiento" className="mt-5 grid gap-4 rounded-xl border border-separator p-4">
       <div role="status" ref={notice} tabIndex={-1}>
         <h2 className="text-xl font-semibold">Movimiento confirmado</h2>
-        <p>{receipt.folio} · {isPurchase ? "Ingreso por compra" : "Salida de materiales a obra"}</p>
+        <p>{receipt.folio} · {movementLabels[context.type]}</p>
       </div>
       <dl className="grid gap-2">
         <div><dt className="font-medium">Bodega</dt><dd>{context.warehouse}</dd></div>
-        <div><dt className="font-medium">{isPurchase ? "Proveedor" : "Obra"}</dt><dd>{context.destination}</dd></div>
+        {context.destination && <div><dt className="font-medium">{isPurchase ? "Proveedor" : "Obra"}</dt><dd>{context.destination}</dd></div>}
         {context.documentNumber && <div><dt className="font-medium">Documento</dt><dd className="break-words">{context.documentNumber}</dd></div>}
         {context.purchaseOrderReference && <div><dt className="font-medium">Orden de compra</dt><dd className="break-words">{context.purchaseOrderReference}</dd></div>}
+        {context.reason && <div><dt className="font-medium">Motivo</dt><dd className="break-words">{context.reason}</dd></div>}
         <div><dt className="font-medium">Fecha del movimiento</dt><dd><time dateTime={receipt.occurredAt}>{dateTime.format(new Date(receipt.occurredAt))}</time></dd></div>
       </dl>
       <ul aria-label="Artículos confirmados" className="grid gap-1">
@@ -213,7 +240,7 @@ export function MovementForm({ actorId }: { actorId: number }) {
     {options && <fieldset disabled={locked} className="grid min-w-0 gap-4 @min-[30rem]:grid-cols-2">
       <legend className="mb-3 font-semibold">Datos del movimiento</legend>
       <MovementSelect label="Tipo de movimiento" options={movementKinds} value={draft.type} disabled={locked}
-        onChange={type => update("type", type)} />
+        onChange={changeType} />
       <MovementSelect label="Bodega" options={[...options.warehouses.values()]} value={draft.warehouseId} disabled={locked}
         error={feedback?.fields?.warehouseId} onChange={id => update("warehouseId", id)} />
       <LabeledField label="Fecha y hora del movimiento" name="occurredAt" type="datetime-local" value={draft.occurredAt}
@@ -228,7 +255,9 @@ export function MovementForm({ actorId }: { actorId: number }) {
         <LabeledField label="Referencia de orden de compra (opcional)" name="purchaseOrderReference" maxLength={200}
           value={draft.purchaseOrderReference} onChange={value => update("purchaseOrderReference", value)} validationBehavior="aria"
           isDisabled={locked} error={feedback?.fields?.purchaseOrderReference} />
-      </> : <MovementSelect label="Obra en curso" options={[...options.jobs.values()]} value={draft.jobId} disabled={locked}
+      </> : draft.type === "merma" ? <LabeledField label="Motivo de la merma" name="reason" maxLength={1000} value={draft.reason}
+        onChange={value => update("reason", value)} validationBehavior="aria" isRequired isDisabled={locked}
+        error={feedback?.fields?.reason} /> : <MovementSelect label="Obra en curso" options={[...options.jobs.values()]} value={draft.jobId} disabled={locked}
         error={feedback?.fields?.jobId} onChange={id => update("jobId", id)} />}
     </fieldset>}
     {options && <fieldset disabled={locked} className="grid min-w-0 gap-3">
