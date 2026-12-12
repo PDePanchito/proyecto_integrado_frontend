@@ -137,6 +137,8 @@ it.each([
   }
   expect(screen.queryByLabelText("ID de supervisor") !== null).toBe(role === "management");
   expect(screen.queryByLabelText("ID de técnico") !== null).toBe(role === "management");
+  expect(Boolean(screen.queryByRole("button", { name: "Tarifas de mano de obra" }))).toBe(role === "management");
+  expect(fetcher.mock.calls.some(([url]) => String(url).includes("/costing/labor-rates"))).toBe(false);
   expect(lastQuery(fetcher)).toEqual({ limit: "20", offset: "0" });
 });
 

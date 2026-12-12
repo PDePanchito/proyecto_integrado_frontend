@@ -6,6 +6,7 @@ import { LabeledField } from "../../components/labeled-field";
 import { RecordTable } from "../../components/record-table";
 import type { RecordTableColumns } from "../../components/record-table.types";
 import { AppError } from "../../lib/http/errors";
+import { LaborRatesPanel } from "../labor-rates/labor-rates-panel";
 import { createJobsApi } from "./job-api";
 import { jobError, jobValidationFailure, type JobFeedback } from "./job-errors";
 import { JobPagination, registerLinkStyle } from "./job-pagination";
@@ -139,6 +140,7 @@ export function JobList({ role }: { role: JobReadRole }) {
   }
 
   return <div className="mt-5 grid min-w-0 gap-4">
+    {role === "management" && <LaborRatesPanel />}
     {!invalidUrl && <nav aria-label="Estado de las obras" className="flex flex-wrap gap-2">
       {tabs.map((status: JobStatus | undefined) => <Link key={status ?? "all"} to={statusHref(params, status)}
         aria-current={active === status ? "page" : undefined}
