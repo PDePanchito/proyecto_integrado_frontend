@@ -2,12 +2,12 @@ import type { AuditActor, AuditEvent, AuditReference } from "./audit-api";
 
 export const moduleLabels = {
   inventory: "Inventario", items: "Artículos", clients: "Clientes", suppliers: "Proveedores", jobs: "Obras", costing: "Costeo",
-  files: "Archivos", service_sheets: "Hojas de servicio", auth: "Accesos",
+  files: "Archivos", service_sheets: "Hojas de servicio", auth: "Accesos", budgets: "Presupuestos",
 } as const;
 export const entityLabels = {
   warehouse: "Bodega", movement: "Movimiento", reversal_request: "Solicitud de reversa", count: "Conteo", item: "Artículo",
   client: "Cliente", supplier: "Proveedor", job: "Obra", labor_rate: "Tarifa de mano de obra", file: "Archivo",
-  service_sheet: "Hoja de servicio", account: "Cuenta",
+  service_sheet: "Hoja de servicio", account: "Cuenta", budget: "Presupuesto",
 } as const;
 export const actionLabels = {
   "warehouse.create": "Creación de bodega",
@@ -40,6 +40,13 @@ export const actionLabels = {
   "service_sheet.correct": "Corrección de hoja de servicio creada",
   "service_sheet.submit": "Hoja de servicio enviada",
   "service_sheet.approve": "Hoja de servicio aprobada",
+  "budget.create": "Presupuesto creado",
+  "budget.revise": "Nueva versión de presupuesto creada",
+  "budget.update": "Presupuesto actualizado",
+  "budget.send": "Presupuesto enviado",
+  "budget.approve": "Presupuesto aprobado",
+  "budget.reject": "Presupuesto rechazado",
+  "budget.link": "Presupuesto vinculado a la obra",
   "auth.login_succeeded": "Inicio de sesión",
   "auth.login_failed": "Inicio de sesión rechazado",
   "auth.logout": "Cierre de sesión",
@@ -179,9 +186,8 @@ export function describeEvent(event: AuditEvent): EventDescription {
     add("Obra", reference("job", data.jobId));
     add("ID de versión", positive(data.sheetId) ? String(data.sheetId) : undefined);
   };
-  // The event only carries versionId (the stored version's record ID), never its sequence
-  // number within the sheet, so it must not be rendered as "N.º" to avoid reading as that number.
-  const sheetVersion = () => {
+  // The event carries the stored version ID, which is distinct from its sequence number.
+  const jobVersion = () => {
     add("Obra", reference("job", data.jobId));
     add("ID de versión", positive(data.versionId) ? String(data.versionId) : undefined);
   };
@@ -275,18 +281,25 @@ export function describeEvent(event: AuditEvent): EventDescription {
       break;
     case "service_sheet.create":
     case "service_sheet.submit":
-      sheetVersion();
+    case "budget.create":
+    case "budget.revise":
+    case "budget.update":
+    case "budget.send":
+    case "budget.approve":
+    case "budget.reject":
+    case "budget.link":
+      jobVersion();
       break;
     case "service_sheet.update":
-      sheetVersion();
+      jobVersion();
       add("Revisión", versions);
       break;
     case "service_sheet.correct":
-      sheetVersion();
+      jobVersion();
       add("Reemplaza a", positive(data.replacesVersionId) ? `ID de versión ${data.replacesVersionId}` : undefined);
       break;
     case "service_sheet.approve":
-      sheetVersion();
+      jobVersion();
       add("Origen", "Automática al enviar la hoja");
       break;
     case "auth.login_failed":
