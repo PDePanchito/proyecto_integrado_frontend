@@ -1,5 +1,5 @@
 import { drawSignature as draw, stubSignatureCanvas } from "../../../tests/helpers/signature-canvas";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -11,7 +11,7 @@ import { createJobMockStore } from "../jobs/testing/job-store";
 import { accountIds, createV1Seed, jobIds, type AccountRole } from "../jobs/testing/job.fixtures";
 import type { StoredFile } from "../files/file";
 import { sheetOptionsFixture } from "./testing/sheet-options-fixture";
-import { sheetFixture, summaryFixture } from "./testing/sheet-fixtures";
+import { approvedSheetFixture, readySheetFixture, sheetFixture, summaryFixture } from "./testing/sheet-fixtures";
 
 const jobId = jobIds["OBR-001"], userId = accountIds["tecnico.demo"];
 const photo = (id: number, patch: Partial<StoredFile> = {}): StoredFile => ({ id, jobId, sheetId: null, uploadedBy: userId,
@@ -124,9 +124,36 @@ it("prevents entering evidence with unsaved work fields and restores the saved f
   await userEvent.click(screen.getByRole("button", { name: "Fotos y firma" })); await screen.findByText(/0 fotos seleccionadas/);
   await userEvent.click(screen.getByRole("button", { name: "Volver al borrador" })); expect(screen.getByLabelText("Horas trabajadas")).toHaveValue("2.000");
 });
-it("supports management read-only evidence without a capture or save control", async () => {
-  setup("management"); await open(); expect(screen.queryByRole("checkbox")).not.toBeInTheDocument(); expect(screen.queryByLabelText("Área para dibujar la firma")).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Guardar selección de evidencias" })).not.toBeInTheDocument();
+it("shows available approved evidence and returns management to the sheet without draft prompts", async () => {
+  const context = setup("management");
+  context.value = approvedSheetFixture({ ...context.value, currentVersion: readySheetFixture().currentVersion });
+  const protectedFile = { sheetId: 501, immutableAt: context.value.currentVersion.approvedAt };
+  context.records = [
+    photo(801, protectedFile),
+    photo(803, protectedFile),
+    photo(804, { ...protectedFile, kind: "signature", slot: "signature", contentType: "image/png" }),
+  ];
+  await userEvent.click(await screen.findByRole("button", { name: "Abrir hoja 71" }));
+  await userEvent.click(await screen.findByRole("button", { name: "Fotos y firma" }));
+
+  const evidence = within(screen.getByRole("region", { name: "Fotos y firma de la hoja" }));
+  expect(await evidence.findByRole("link", { name: /Ver foto 801/ })).toHaveAttribute("href", "/api/files/801/content");
+  expect(evidence.getByRole("link", { name: /Ver firma 804/ })).toHaveAttribute("href", "/api/files/804/content");
+  expect(evidence.getByRole("button", { name: "Volver a la hoja" })).toBeEnabled();
+  expect(evidence.getByText("Versión 1 · Solo lectura")).toBeVisible();
+  expect(evidence.getByRole("status")).toHaveTextContent("2 fotos disponibles · 3 registradas en la hoja");
+  expect(evidence.getByRole("list", { name: "Fotos disponibles" })).toBeVisible();
+  expect(evidence.getByRole("alert")).toHaveTextContent("Fotos faltantes: 802.");
+  expect(evidence.queryByRole("checkbox")).not.toBeInTheDocument();
+  expect(evidence.queryByLabelText("Área para dibujar la firma")).not.toBeInTheDocument();
+  expect(evidence.queryByRole("button", { name: /Quitar|Guardar selección de evidencias/ })).not.toBeInTheDocument();
+  expect(evidence.queryByText(/Para enviar se requieren/)).not.toBeInTheDocument();
+  expect(evidence.queryByText(/Quitar una selección/)).not.toBeInTheDocument();
+
+  await userEvent.click(evidence.getByRole("button", { name: "Volver a la hoja" }));
+  expect(await screen.findByRole("region", { name: "Hoja de servicio 71" })).toBeVisible();
+  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  expect(context.write).not.toHaveBeenCalled();
 });
 it("keeps selections across suspension and hides an open discard dialog until revalidated", async () => {
   setup(); await open(); await pick(); await userEvent.click(screen.getByRole("button", { name: "Volver al borrador" }));

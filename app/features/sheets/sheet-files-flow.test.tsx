@@ -16,11 +16,11 @@ async function upload(document = false) {
   await button("Subir archivo"); await screen.findByText("Archivo almacenado correctamente en la obra.");
 }
 async function files() { await userEvent.click(await screen.findByRole("button", { name: "Ver fotos y archivos" })); await screen.findByRole("heading", { name: "Fotos y archivos" }); }
-async function sheet() {
+async function sheet(photoCount = /fotos seleccionadas/) {
   await userEvent.click(within(screen.getByRole("region", { name: "Detalle de la obra" })).getByRole("link", { name: "Hojas de servicio" }));
   await userEvent.click(await screen.findByRole("button", { name: "Abrir hoja 71" }));
   await userEvent.click(await screen.findByRole("button", { name: "Fotos y firma" }));
-  await screen.findByText(/fotos seleccionadas/);
+  await screen.findByText(photoCount);
 }
 async function pick(id: number) { await userEvent.click(await screen.findByRole("checkbox", { name: `Foto ${id} · Antes` })); }
 async function signAndSave() {
@@ -43,8 +43,8 @@ it("uploads job photos, binds a drawn signature, replays approval and starts a c
   expect(flow.context.submit).toHaveBeenCalledOnce(); expect(flow.context.value.version).toBe(3);
   await button("Ver hoja aprobada"); await userEvent.click(screen.getByRole("link", { name: "Volver a la obra" })); await files();
   await screen.findByText("Antes · Archivo 801"); expect(screen.queryByRole("button", { name: /Eliminar archivo/ })).not.toBeInTheDocument();
-  await sheet(); expect(await screen.findByText("Firma guardada en la hoja.")).toBeVisible(); expect(screen.queryByRole("button", { name: "Guardar selección de evidencias" })).not.toBeInTheDocument();
-  await button("Volver al borrador"); await button("Historial y correcciones"); await button("Crear corrección"); await button("Crear borrador de corrección");
+  await sheet(/3 fotos disponibles · 3 registradas en la hoja/); expect(await screen.findByText("Firma guardada en la hoja.")).toBeVisible(); expect(screen.queryByRole("button", { name: "Guardar selección de evidencias" })).not.toBeInTheDocument();
+  await button("Volver a la hoja"); await button("Historial y correcciones"); await button("Crear corrección"); await button("Crear borrador de corrección");
   await userEvent.click(await screen.findByRole("button", { name: "Consultar borrador actual" }));
   await userEvent.click(await screen.findByRole("button", { name: "Fotos y firma" })); await screen.findByText(/0 fotos seleccionadas · 0 guardadas/);
   expect(screen.queryByRole("checkbox", { name: /Foto/ })).not.toBeInTheDocument(); expect(flow.context.value.currentVersion.signatureFileId).toBeNull();

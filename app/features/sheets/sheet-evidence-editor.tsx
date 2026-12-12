@@ -69,7 +69,7 @@ export function SheetEvidenceEditor({ current: initial, scope, editable, disable
   const request = useCallback((signal: AbortSignal) => sheets.savedEvidence(scope, current, signal), [scope, current]);
   const { read, retry } = useJobRead(request, describe);
   useLayoutEffect(() => {
-    if (read.state === "ready" && read.result.revision === current.version) setSelection(previous => {
+    if (editable && read.state === "ready" && read.result.revision === current.version) setSelection(previous => {
       if (!previous) return read.result;
       // Revalidate saved files while retaining unsaved choices and a newly stored signature.
       const photos = previous.photos.flatMap(file => current.currentVersion.photoFileIds.includes(file.id)
@@ -78,11 +78,14 @@ export function SheetEvidenceEditor({ current: initial, scope, editable, disable
       return { photos, signature };
     });
     if (read.state === "error" && read.recovery === "terminal") onDenied(read.message);
-  }, [read, onDenied, current.version, current.currentVersion]);
+  }, [read, onDenied, editable, current.version, current.currentVersion]);
   useLayoutEffect(() => {
     if (!editable) { cancel(); setUpload(undefined); setDrawing(false); setPadKey(n => n + 1); setSelection(undefined); }
   }, [editable, cancel]);
-  const mustReload = stale || feedback?.recovery === "reload" || (read.state === "error" && read.recovery === "reload");
+  const mustReload = stale || (editable && feedback?.recovery === "reload") || (read.state === "error" && read.recovery === "reload");
+  const evidence = editable ? selection : read.state === "ready" ? read.result : undefined;
+  const registeredPhotos = current.currentVersion.photoFileIds.length;
+  const reloadMessage = editable ? "La hoja cambió. Recarga y revisa antes de guardar evidencias." : "La hoja cambió. Recarga para volver a consultar las evidencias.";
   const locked = disabled || action.disabled || !selection || read.state !== "ready" || read.result.revision !== current.version || mustReload;
   const dirty = Boolean(selection && (JSON.stringify(selection.photos.map(file => file.id).sort((a, b) => a - b)) !== JSON.stringify(current.currentVersion.photoFileIds) ||
     (selection.signature?.id ?? null) !== current.currentVersion.signatureFileId));
@@ -117,47 +120,55 @@ export function SheetEvidenceEditor({ current: initial, scope, editable, disable
   return <section aria-label="Fotos y firma de la hoja" className="grid min-w-0 gap-5">
     <h2 ref={heading} tabIndex={-1} className="text-xl font-semibold">Fotos y firma · Hoja {current.id}</h2>
     <p>Versión {current.currentVersion.number} · {editable ? "Borrador" : "Solo lectura"}</p>
-    <p className="text-sm">Para enviar se requieren al menos tres fotos almacenadas y una firma. Puedes guardar una selección incompleta como borrador.</p>
+    {editable && <p className="text-sm">Para enviar se requieren al menos tres fotos almacenadas y una firma. Puedes guardar una selección incompleta como borrador.</p>}
     {read.state === "loading" && <CollectionFeedback state="loading" message="Comprobando las evidencias guardadas…" />}
-    {read.state === "error" && !stale && <CollectionFeedback state="error" message={read.message} onRetry={read.recovery === "retry" ? retry : undefined} />}
+    {read.state === "error" && !stale && <CollectionFeedback state="error" message={!editable && read.recovery === "reload" ? reloadMessage : read.message}
+      onRetry={read.recovery === "retry" ? retry : undefined} />}
     {read.state === "ready" && (read.result.missingPhotoIds.length > 0 || read.result.missingSignature) && <p role="alert">
       Algunas evidencias guardadas ya no están disponibles.{read.result.missingPhotoIds.length > 0 && ` Fotos faltantes: ${read.result.missingPhotoIds.join(", ")}.`}
-      {read.result.missingSignature && " Falta la firma guardada."} {editable ? "Revisa y guarda la selección disponible; puedes agregar nuevas evidencias." : "La versión permanece de solo lectura."}
+      {read.result.missingSignature && " Falta la firma guardada."}{editable && " Revisa y guarda la selección disponible; puedes agregar nuevas evidencias."}
     </p>}
-    {selection && <>
-      <p role="status">{selection.photos.length} fotos seleccionadas · {current.currentVersion.photoFileIds.length} guardadas en la hoja</p>
-      <ul aria-label="Fotos seleccionadas" className="grid gap-2">{selection.photos.map(file => <li key={file.id} className="flex flex-wrap items-center gap-3">
-        <EvidenceLink file={file} />{editable && <Button className="min-h-11" variant="tertiary" isDisabled={locked || Boolean(upload)} onPress={() => setSelection({ ...selection, photos: selection.photos.filter(photo => photo.id !== file.id) })}>Quitar foto {file.id}</Button>}
+    {evidence && <>
+      <p role="status">
+        {evidence.photos.length} {editable ? "fotos seleccionadas" : evidence.photos.length === 1 ? "foto disponible" : "fotos disponibles"} ·{" "}
+        {registeredPhotos} {editable ? "guardadas" : registeredPhotos === 1 ? "registrada" : "registradas"} en la hoja
+      </p>
+      <ul aria-label={editable ? "Fotos seleccionadas" : "Fotos disponibles"} className="grid gap-2">{evidence.photos.map(file => <li key={file.id} className="flex flex-wrap items-center gap-3">
+        <EvidenceLink file={file} />{editable && <Button className="min-h-11" variant="tertiary" isDisabled={locked || Boolean(upload)} onPress={() => setSelection({ ...evidence, photos: evidence.photos.filter(photo => photo.id !== file.id) })}>Quitar foto {file.id}</Button>}
       </li>)}</ul>
-      {editable && <PhotoPicker current={current} selection={selection} onChange={value => { setSelection(value); setNotice(""); }} locked={locked || Boolean(upload)} onDenied={onDenied} />}
+      {editable && <PhotoPicker current={current} selection={evidence} onChange={value => { setSelection(value); setNotice(""); }} locked={locked || Boolean(upload)} onDenied={onDenied} />}
       <section className="grid min-w-0 gap-3 rounded-xl border border-separator p-4" aria-label="Firma del cliente">
         <h3 className="font-semibold">Firma del cliente</h3>
-        {selection.signature ? <><EvidenceLink file={selection.signature} />
-          <p>{selection.signature.id === current.currentVersion.signatureFileId ? "Firma guardada en la hoja." : "Firma almacenada, pendiente de guardar en la hoja."}</p>
-          {editable && <Button className="min-h-11 w-fit" variant="secondary" isDisabled={locked} onPress={() => setSelection({ ...selection, signature: null })}>Quitar firma de la selección</Button>}
+        {evidence.signature ? <><EvidenceLink file={evidence.signature} />
+          <p>{evidence.signature.id === current.currentVersion.signatureFileId ? "Firma guardada en la hoja." : "Firma almacenada, pendiente de guardar en la hoja."}</p>
+          {editable && <Button className="min-h-11 w-fit" variant="secondary" isDisabled={locked} onPress={() => setSelection({ ...evidence, signature: null })}>Quitar firma de la selección</Button>}
         </> : editable ? <SignaturePad key={padKey} disabled={locked || Boolean(upload)} onDirty={setDrawing} onPrepare={file => {
           if (locked || upload) return;
           try { const operation = files.prepareUpload({ file, slot: "signature", jobId: scope.jobId }); setUpload(operation); sendSignature(operation); }
           catch (error) { failure(error, false); }
-        }} /> : <p>Sin firma guardada.</p>}
-        {upload && !action.busy && <Button className="min-h-11 w-fit" isDisabled={locked} onPress={() => sendSignature(upload)}>Reintentar misma firma</Button>}
-        {action.busy && upload && <p role="status">Almacenando firma…</p>}
-        {upload && !action.busy && !action.suspended && <ConfirmAction trigger="Descartar firma pendiente" title="¿Descartar esta firma pendiente?"
+        }} /> : <p>{current.currentVersion.signatureFileId ? "Firma guardada no disponible." : "Sin firma guardada."}</p>}
+        {editable && upload && !action.busy && <Button className="min-h-11 w-fit" isDisabled={locked} onPress={() => sendSignature(upload)}>Reintentar misma firma</Button>}
+        {editable && action.busy && upload && <p role="status">Almacenando firma…</p>}
+        {editable && upload && !action.busy && !action.suspended && <ConfirmAction trigger="Descartar firma pendiente" title="¿Descartar esta firma pendiente?"
           description="La firma podría estar almacenada en la obra. No se borrará del servidor; reintentar conserva el mismo envío y evita duplicados."
           confirmLabel="Descartar trazo y envío" onConfirm={() => { action.cancel(); setUpload(undefined); setDrawing(false); setPadKey(n => n + 1); setFeedback(undefined); }} />}
       </section>
     </>}
     <div ref={status} tabIndex={-1} className="grid gap-2">
-      {(feedback || stale) && <CollectionFeedback state="error" message={stale ? "La hoja cambió. Recarga y revisa antes de guardar evidencias." : feedback!.message} />}
-      {notice && <p role="status">{notice}</p>}
-      {mustReload && !action.suspended && <ConfirmAction trigger="Recargar y revisar" title="¿Recargar la hoja?" description="Se descartará la selección local. Revisa la hoja guardada antes de repetir una operación."
-        confirmLabel="Descartar cambios y recargar" onConfirm={() => { action.cancel(); onReload(); }} />}
+      {(stale || (editable && feedback)) && <CollectionFeedback state="error" message={stale ? reloadMessage : feedback!.message} />}
+      {editable && notice && <p role="status">{notice}</p>}
+      {mustReload && !action.suspended && (editable
+        ? <ConfirmAction trigger="Recargar y revisar" title="¿Recargar la hoja?" description="Se descartará la selección local. Revisa la hoja guardada antes de repetir una operación."
+          confirmLabel="Descartar cambios y recargar" onConfirm={() => { action.cancel(); onReload(); }} />
+        : <Button className="min-h-11 w-fit" variant="secondary" onPress={onReload}>Recargar y revisar</Button>)}
     </div>
-    {editable && <Button className="min-h-11 w-fit" isDisabled={locked || Boolean(upload) || drawing} onPress={save}>{action.busy && !upload ? "Guardando evidencias…" : "Guardar selección de evidencias"}</Button>}
-    <p className="text-sm text-muted">Quitar una selección no elimina archivos ni libera su asociación con una versión anterior. Guardar aquí no envía ni aprueba la hoja.</p>
-    {guarded ? !action.suspended && <ConfirmAction trigger="Volver al borrador" title="¿Dejar las evidencias?" description={mustReload ? "Se consultará la hoja guardada antes de permitir otra edición. Se descartarán los cambios locales." : "Perderás la selección y el trazo locales. Las subidas confirmadas permanecen en la obra."}
+    {editable && <>
+      <Button className="min-h-11 w-fit" isDisabled={locked || Boolean(upload) || drawing} onPress={save}>{action.busy && !upload ? "Guardando evidencias…" : "Guardar selección de evidencias"}</Button>
+      <p className="text-sm text-muted">Quitar una selección no elimina archivos ni libera su asociación con una versión anterior. Guardar aquí no envía ni aprueba la hoja.</p>
+    </>}
+    {editable && guarded ? !action.suspended && <ConfirmAction trigger="Volver al borrador" title="¿Dejar las evidencias?" description={mustReload ? "Se consultará la hoja guardada antes de permitir otra edición. Se descartarán los cambios locales." : "Perderás la selección y el trazo locales. Las subidas confirmadas permanecen en la obra."}
       confirmLabel="Volver sin conservar selección" onConfirm={() => { action.cancel(); if (mustReload) onReload(); else onBack(); }} />
-      : <Button className="min-h-11 w-fit" variant="secondary" onPress={onBack}>Volver al borrador</Button>}
-    <SheetGuard dirty={guarded} onLeave={leave} />
+      : <Button className="min-h-11 w-fit" variant="secondary" onPress={!editable && mustReload ? onReload : onBack}>{editable ? "Volver al borrador" : "Volver a la hoja"}</Button>}
+    <SheetGuard dirty={editable && guarded} onLeave={leave} />
   </section>;
 }
