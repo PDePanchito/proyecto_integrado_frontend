@@ -19,7 +19,7 @@ export type ReplaceJobAssignmentsInput = { version: number; supervisorId: Accoun
 export type AgendaItem = JobDates & {
   id: JobId; jobCode: string; name: string; client: JobClient; location: string; status: JobStatus;
 };
-type JobRecord = AgendaItem & { version: number };
+type JobRecord = AgendaItem & { version: number; budgetId?: number | null };
 export type BasicJobSummary = JobRecord & { supervisor?: never };
 export type SupervisedJobSummary = JobRecord & { supervisor: AccountIdentity };
 export type JobSummary<R extends JobReadRole = JobReadRole> =

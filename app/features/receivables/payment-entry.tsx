@@ -13,12 +13,13 @@ export type PaymentSubmission = {
 
 export type PaymentSubmissionResult =
   | { status: "confirmed" | "uncertain" }
-  | { status: "rejected"; message: string };
+  | { status: "rejected"; message: string; fields?: FieldErrors };
 
 type Props = {
   documentId: string;
   documentLabel: string;
   remainingBalance: string;
+  isDisabled?: boolean;
   onSubmit: (payment: PaymentSubmission) => Promise<PaymentSubmissionResult>;
   onLockedChange?: (locked: boolean) => void;
 };
@@ -26,7 +27,7 @@ type Props = {
 const emptyDraft = { date: "", amount: "", reference: "" };
 type FieldErrors = Partial<Record<keyof typeof emptyDraft, string>>;
 
-export function PaymentEntry({ documentId, documentLabel, remainingBalance, onSubmit, onLockedChange }: Props) {
+export function PaymentEntry({ documentId, documentLabel, remainingBalance, isDisabled, onSubmit, onLockedChange }: Props) {
   const headingId = useId();
   const [draft, setDraft] = useState(emptyDraft);
   const [errors, setErrors] = useState<FieldErrors>({});
@@ -50,7 +51,7 @@ export function PaymentEntry({ documentId, documentLabel, remainingBalance, onSu
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (sending.current || confirmed.current) return;
+    if (sending.current || confirmed.current || (isDisabled && !attempt.current)) return;
 
     const retry = attempt.current;
     if (!retry) {
@@ -61,6 +62,7 @@ export function PaymentEntry({ documentId, documentLabel, remainingBalance, onSu
       if (!amount) nextErrors.amount = "Ingresa un monto mayor que cero, sin separador de miles y con hasta dos decimales.";
       else if (exceedsClpBalance(amount, remainingBalance)) nextErrors.amount = "El monto debe quedar dentro del saldo pendiente.";
       if (!reference) nextErrors.reference = "Ingresa la referencia del abono.";
+      else if (Array.from(reference).length > 200) nextErrors.reference = "Ingresa hasta 200 caracteres.";
 
       setErrors(nextErrors);
       if (!amount || Object.keys(nextErrors).length) {
@@ -92,7 +94,10 @@ export function PaymentEntry({ documentId, documentLabel, remainingBalance, onSu
     attempt.current = null;
     confirmed.current = result.status === "confirmed";
     setPhase(confirmed.current ? "confirmed" : "editing");
-    if (result.status === "rejected") setFeedback(result.message);
+    if (result.status === "rejected") {
+      setFeedback(result.message);
+      setErrors(result.fields ?? {});
+    }
     onLockedChange?.(false);
   }
 
@@ -111,7 +116,7 @@ export function PaymentEntry({ documentId, documentLabel, remainingBalance, onSu
       {feedback && <p role="alert" ref={notice} tabIndex={-1} className="text-sm text-danger">{feedback}</p>}
       {phase === "confirmed"
         ? <p role="status" ref={notice} tabIndex={-1} className="text-sm text-success">Abono registrado.</p>
-        : <Button type="submit" className="min-h-11 justify-self-start" isDisabled={phase === "sending"}>
+        : <Button type="submit" className="min-h-11 justify-self-start" isDisabled={phase === "sending" || (phase === "editing" && isDisabled)}>
           {phase === "sending" ? "Registrando…" : phase === "uncertain" ? "Reintentar el mismo envío" : "Registrar abono"}
         </Button>}
       {phase === "sending" && <p className="sr-only" role="status">Registrando abono…</p>}

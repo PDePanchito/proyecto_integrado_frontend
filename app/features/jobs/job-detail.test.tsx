@@ -113,9 +113,12 @@ it.each([
 
   const record = within(detail());
   for (const value of ["OBR-001", jobName, "Agrícola Los Aromos Demo SpA", "Camino Demo km 3, Chillán",
-    "Descripción autorizada", "En proceso", "Pendiente de integración con D8"]) {
+    "Descripción autorizada", "En proceso", "Sin presupuesto vinculado"]) {
     expect(record.getByText(value)).toBeVisible();
   }
+  const budgetLink = record.queryByRole("link", { name: "Gestionar presupuesto" });
+  if (role === "finance") expect(budgetLink).toHaveAttribute("href", `${jobPath}/budget`);
+  else expect(budgetLink).toBeNull();
   expect(record.getByText("23-11-2026")).toHaveAttribute("datetime", "2026-11-23");
   expect(record.getByText("04-12-2026")).toHaveAttribute("datetime", "2026-12-04");
   expect(record.queryByText("Fecha de cierre")).not.toBeInTheDocument();
@@ -132,6 +135,24 @@ it.each([
   expect(fetcher).toHaveBeenCalledOnce();
   expect(String(fetcher.mock.lastCall![0])).toBe(window.location.origin + "/api" + jobPath);
   expect(fetcher.mock.lastCall![1]).toMatchObject({ method: "GET", cache: "no-store", credentials: "same-origin" });
+});
+
+it("shows the linked budget ID after a fresh Finance read", async () => {
+  const fetcher = mockJobs("finance");
+  const loadJob = fetcher.getMockImplementation()!;
+  fetcher.mockImplementationOnce(async (input, init) => {
+    const job = await (await loadJob(input, init)).json();
+    return Response.json({ ...job, budgetId: 51 });
+  });
+  open(jobPath, "finance");
+  expect(await screen.findByText("Presupuesto n.º 51 vinculado")).toBeVisible();
+});
+
+it("restricts direct budget navigation before fetching any job or budget", async () => {
+  const fetcher = mockJobs("management");
+  open(`${jobPath}/budget`, "management");
+  expect(await screen.findByRole("heading", { name: "Acceso restringido" })).toBeVisible();
+  expect(fetcher).not.toHaveBeenCalled();
 });
 
 it("denies warehouse without fetching a valid detail path", async () => {
