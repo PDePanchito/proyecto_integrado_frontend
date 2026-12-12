@@ -2,6 +2,7 @@ import { useContext, useMemo } from "react";
 import { Link, data, useLocation, useOutletContext, useParams, type LoaderFunctionArgs, type ShouldRevalidateFunctionArgs } from "react-router";
 import { SessionReadContext } from "../auth/session-boundary";
 import type { SessionView } from "../auth/session";
+import { LaborRatesPanel } from "../labor-rates/labor-rates-panel";
 import { canReadSheets } from "../sheets/sheet";
 import { SheetWorkspace } from "../sheets/sheet-workspace";
 import { WorkspaceLayout } from "../navigation/workspace-layout";
@@ -37,7 +38,8 @@ export default function JobRoute() {
   const sheetScope = useMemo(() => ({ jobId: id ?? 0, userId: session?.user.id ?? 0, role: session?.user.role ?? "reader" }), [id, session?.user.id, session?.user.role]);
   if (!session) throw new Response(null, { status: 404 });
   const role = session.user.role;
-  const readKey = JSON.stringify([session.user.id, role, session.expiresAt, key]);
+  const sessionScope = [session.user.id, role, session.expiresAt];
+  const readKey = JSON.stringify([...sessionScope, key]);
   if (jobId === "new") return <WorkspaceLayout session={session} focusKey={readKey} focusHeading={outletVisible}
     screen={role === "management" ? { label: "Nueva obra", description: "Registra la obra y asigna su equipo inicial." } : undefined}>
     {role === "management" && <JobCreate key={JSON.stringify([session.user.id, role, session.expiresAt])} />}
@@ -56,7 +58,10 @@ export default function JobRoute() {
     return <WorkspaceLayout session={session} focusKey={readKey} focusHeading={outletVisible} screen={{
       label: jobsTitle(role)!, description: "Consulta las obras correspondientes a tu perfil.",
     }}>
-      {role === "management" && <Link className={registerLinkStyle} to="/jobs/new">Nueva obra</Link>}
+      {role === "management" && <>
+        <Link className={registerLinkStyle} to="/jobs/new">Nueva obra</Link>
+        <LaborRatesPanel key={JSON.stringify(sessionScope)} />
+      </>}
       <JobList key={readKey} role={role} />
     </WorkspaceLayout>;
   }
