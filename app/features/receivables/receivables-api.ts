@@ -110,6 +110,8 @@ export function isUncertainReceivablesWrite(error: unknown, replaying = false): 
   if (!(error instanceof AppError)) return true;
   if (error.code === "INVALID_INPUT") return false;
   if (error instanceof ReceivablesValidationError) return false;
+  // The Worker can return this error before forwarding a replay to the receipt lookup.
+  if (error.status === 404 && error.code === "NOT_FOUND") return replaying;
   if (Object.hasOwn(failures, error.code)) return error.status !== failures[error.code][0];
   // Authentication and authorization run before receipt lookup, so a denied replay leaves the original write unknown.
   if (error.status === 401) return replaying;
