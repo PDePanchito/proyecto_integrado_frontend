@@ -1,0 +1,361 @@
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { createMemoryRouter, Outlet, RouterProvider } from "react-router";
+import { afterEach, expect, it, vi } from "vitest";
+import type { SessionView } from "../auth/session";
+import type { NavigationRole } from "../navigation/role-navigation";
+import ProtectedSection from "../navigation/protected-route";
+import { formatClp, formatDecimal, ManagementSummary } from "./management-summary";
+
+const sessionFor = (role: NavigationRole): SessionView => ({
+  user: { id: 10, role, displayName: "Persona Demo" },
+  idleExpiresAt: "2030-01-01T01:00:00Z",
+  expiresAt: "2030-01-01T08:00:00Z",
+});
+
+const job3 = {
+  id: 3,
+  jobCode: "OBR-003",
+  name: "Cámara frigorífica Chillán",
+  client: { id: 1, name: "Agroindustria Demo" },
+  location: "Chillán",
+  startDate: "2026-11-01",
+  endDate: "2026-12-20",
+  status: "en_proceso" as const,
+  version: 1,
+  supervisor: { id: 51, displayName: "Supervisor Demo" },
+};
+
+const job4 = {
+  ...job3,
+  id: 4,
+  jobCode: "OBR-004",
+  name: "Túnel de enfriamiento Sur",
+  status: "finalizada" as const,
+};
+
+const obra3Costs = {
+  jobId: 3,
+  status: "en_proceso" as const,
+  currency: "CLP" as const,
+  materials: {
+    status: "available" as const,
+    amount: "13000.00000",
+    movementCount: 2,
+    items: [],
+  },
+  labor: {
+    status: "available" as const,
+    hours: "4.000",
+    amount: "72000.00000",
+    contributions: [
+      {
+        sheetKey: "11",
+        versionKey: "21",
+        approvedAt: "2026-12-10T15:00:00.000000Z",
+        hours: "4.000",
+        rateId: 1,
+        hourlyRate: "18000.00",
+        amount: "72000.00000",
+      },
+    ],
+  },
+  budget: { status: "unavailable" as const, reason: "NOT_INTEGRATED" as const, amount: null },
+  realCost: { amount: "85000.00000", partial: false as const, knownAmount: "85000.00000" },
+  estimatedMargin: { status: "unavailable" as const, amount: null },
+  collected: { status: "unavailable" as const, reason: "NOT_INTEGRATED" as const, amount: null },
+  closure: null,
+};
+
+function openSummaryRoute(role: NavigationRole = "management") {
+  const router = createMemoryRouter([
+    {
+      path: "/",
+      element: <Outlet context={sessionFor(role)} />,
+      children: [
+        { path: "panel/:section", Component: ProtectedSection },
+        { path: "jobs/:jobId/:action?", element: <p>Ruta obra destino</p> },
+      ],
+    },
+  ], { initialEntries: ["/panel/summary"] });
+  render(<RouterProvider router={router} />);
+  return router;
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it("formats monetary and quantity decimal strings accurately without float precision loss", () => {
+  expect(formatClp(null)).toBe("No disponible");
+  expect(formatClp("13000.00000")).toBe("$13.000 CLP");
+  expect(formatClp("72000.00000")).toBe("$72.000 CLP");
+  expect(formatClp("85000.00000")).toBe("$85.000 CLP");
+  expect(formatClp("-12500.50000")).toBe("-$12.500,5 CLP");
+  expect(formatClp("9999999999999999.99")).toBe("$9.999.999.999.999.999,99 CLP");
+  expect(formatDecimal("4.000")).toBe("4");
+});
+
+it("keeps account lock notice, paginates jobs without N+1 cost requests, and shows exact D12 values on selection", async () => {
+  const lockEvent = {
+    id: "00000000-0000-4000-8000-000000000001",
+    occurredAt: "2026-12-12T15:00:00.000Z",
+    actor: { kind: "system" },
+    module: "auth",
+    action: "auth.account_locked",
+    entity: "account",
+    outcome: "success",
+    record: { kind: "account", id: 12, label: "bodega.demo" },
+    related: [],
+    details: {},
+  };
+
+  const pageOneJobs = [
+    job3,
+    ...Array.from({ length: 19 }, (_, index) => ({
+      ...job3,
+      id: 100 + index,
+      jobCode: `OBR-${100 + index}`,
+      name: `Obra demo ${index + 1}`,
+    })),
+  ];
+
+  const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    void init;
+    const url = new URL(String(input), window.location.origin);
+    if (url.pathname === "/api/audit/events") {
+      return Response.json({ items: [lockEvent], total: 1, limit: 20, offset: 0 });
+    }
+    if (url.pathname === "/api/jobs") {
+      const offset = Number(url.searchParams.get("offset") ?? "0");
+      return Response.json({
+        items: offset === 0 ? pageOneJobs : [job4],
+        total: 21,
+        limit: 20,
+        offset,
+      });
+    }
+    if (url.pathname === "/api/jobs/3/costs") {
+      return Response.json(obra3Costs);
+    }
+    throw new Error(`Unexpected request: ${url.pathname}${url.search}`);
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  openSummaryRoute("management");
+
+  expect(await screen.findByRole("heading", { name: "Resumen", level: 1 })).toBeVisible();
+  expect(await screen.findByRole("region", { name: "Avisos de bloqueo de cuenta" })).toBeVisible();
+  const table = await screen.findByRole("grid", { name: "Obras en resumen de gestión" });
+  expect(within(table).getByText("OBR-003")).toBeVisible();
+  expect(screen.getByText("Sin obra seleccionada")).toBeVisible();
+
+  // No costs endpoint fetched while listing or paginating.
+  await userEvent.click(screen.getByRole("button", { name: "Siguiente" }));
+  expect(await within(await screen.findByRole("grid", { name: "Obras en resumen de gestión" })).findByText("OBR-004")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Anterior" }));
+  await screen.findByText("OBR-003");
+  expect(fetcher.mock.calls.some(([input]) => String(input).includes("/costs"))).toBe(false);
+
+  // Select OBR-003 -> single GET /api/jobs/3/costs call.
+  const costButtons = screen.getAllByRole("button", { name: "Ver costos" });
+  await userEvent.click(costButtons[0]);
+
+  const summary = await screen.findByRole("region", { name: /Resumen financiero · OBR-003/ });
+  expect(await within(summary).findByText("$13.000 CLP")).toBeVisible();
+  expect(within(summary).getByText("$72.000 CLP")).toBeVisible();
+  expect(within(summary).getByText("4 h aprobadas.")).toBeVisible();
+  expect(within(summary).getByText("$85.000 CLP")).toBeVisible();
+  expect(within(summary).getAllByText("No disponible")).toHaveLength(3);
+  expect(within(summary).getByRole("link", { name: "Ver detalle de la obra" })).toHaveAttribute("href", "/jobs/3");
+  expect(within(summary).getByRole("link", { name: "Ver hojas y evidencias" })).toHaveAttribute("href", "/jobs/3/sheets");
+
+  const costCalls = fetcher.mock.calls.filter(([input]) => String(input).includes("/costs"));
+  expect(costCalls).toHaveLength(1);
+  expect(fetcher.mock.calls.every(([, init]) => !init?.method || init.method === "GET")).toBe(true);
+});
+
+it("displays Costo parcial and closure snapshot accurately without inventing totals", async () => {
+  const partialClosedCosts = {
+    jobId: 4,
+    status: "finalizada" as const,
+    currency: "CLP" as const,
+    materials: { status: "available" as const, amount: "20000.00000", movementCount: 1, items: [] },
+    labor: {
+      status: "unavailable" as const,
+      reason: "LABOR_RATE_NOT_CONFIGURED" as const,
+      amount: null,
+      hours: null,
+      contributions: null,
+    },
+    budget: { status: "unavailable" as const, reason: "NOT_INTEGRATED" as const, amount: null },
+    realCost: { amount: null, partial: true as const, knownAmount: "20000.00000" },
+    estimatedMargin: { status: "unavailable" as const, amount: null },
+    collected: { status: "unavailable" as const, reason: "NOT_INTEGRATED" as const, amount: null },
+    closure: {
+      closedAt: "2026-12-11T14:30:00.000000Z",
+      closedBy: { id: 10, displayName: "Gerencia Demo" },
+      snapshot: {
+        schemaVersion: 1 as const,
+        materials: { amount: "20000.00000", movementCount: 1, items: [] },
+        labor: { hours: "2.000", amount: "36000.00000", contributions: [] },
+        budget: { status: "unavailable" as const, reason: "NOT_INTEGRATED" as const, amount: null },
+        realCost: "56000.00000",
+        sheetFacts: { approvedSignedCount: 1, pendingCount: 0, observedCount: 0 },
+      },
+    },
+  };
+
+  const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), window.location.origin);
+    if (url.pathname === "/api/audit/events") return Response.json({ items: [], total: 0, limit: 20, offset: 0 });
+    if (url.pathname === "/api/jobs") return Response.json({ items: [job4], total: 1, limit: 20, offset: 0 });
+    if (url.pathname === "/api/jobs/4/costs") return Response.json(partialClosedCosts);
+    throw new Error(`Unexpected request: ${url.pathname}`);
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  openSummaryRoute("management");
+  await screen.findByText("OBR-004");
+  await userEvent.click(screen.getByRole("button", { name: "Ver costos" }));
+
+  const summary = await screen.findByRole("region", { name: /Resumen financiero · OBR-004/ });
+  expect(await within(summary).findByText("Costo parcial")).toBeVisible();
+  expect(within(summary).getByText("Subtotal conocido: $20.000 CLP")).toBeVisible();
+  expect(within(summary).getByText("Falta tarifa aplicable a las horas aprobadas.")).toBeVisible();
+  expect(within(summary).getByText("Costos registrados al cierre")).toBeVisible();
+  expect(within(summary).getByText("$56.000 CLP")).toBeVisible();
+  expect(within(summary).getByText(/1 aprobadas firmadas · 0 pendientes · 0 observadas/)).toBeVisible();
+});
+
+it("handles empty job lists, retries API failures cleanly, and discards stale costs when switching jobs", async () => {
+  let releaseFirstCost!: (res: Response) => void;
+  const deferredJob3 = new Promise<Response>(resolve => { releaseFirstCost = resolve; });
+  let listCalls = 0;
+
+  const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), window.location.origin);
+    if (url.pathname === "/api/audit/events") return Response.json({ items: [], total: 0, limit: 20, offset: 0 });
+    if (url.pathname === "/api/jobs") {
+      listCalls++;
+      if (listCalls === 1) return Response.json({ code: "INTERNAL_ERROR" }, { status: 500 });
+      if (url.searchParams.get("status") === "finalizada") {
+        return Response.json({ items: [], total: 0, limit: 20, offset: 0 });
+      }
+      return Response.json({ items: [job3, job4], total: 2, limit: 20, offset: 0 });
+    }
+    if (url.pathname === "/api/jobs/3/costs") return deferredJob3;
+    if (url.pathname === "/api/jobs/4/costs") {
+      return Response.json({
+        ...obra3Costs,
+        jobId: 4,
+        materials: { ...obra3Costs.materials, amount: "5000.00000" },
+        realCost: { amount: "77000.00000", partial: false, knownAmount: "77000.00000" },
+      });
+    }
+    throw new Error(`Unexpected request: ${url.pathname}`);
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  openSummaryRoute("management");
+
+  await screen.findByRole("button", { name: "Reintentar" });
+  await userEvent.click(screen.getByRole("button", { name: "Reintentar" }));
+  await screen.findByText("OBR-003");
+
+  // Filter yields clean empty state with no invented values.
+  await userEvent.click(screen.getByRole("button", { name: "Finalizadas" }));
+  expect(await screen.findByText("Sin obras para mostrar")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Todas" }));
+  await screen.findByText("OBR-003");
+
+  const buttons = screen.getAllByRole("button", { name: "Ver costos" });
+  await userEvent.click(buttons[0]);
+  await userEvent.click(buttons[1]);
+
+  expect(await screen.findByText("$77.000 CLP")).toBeVisible();
+
+  await act(async () => {
+    releaseFirstCost(Response.json(obra3Costs));
+  });
+  await waitFor(() => expect(screen.queryByText("$85.000 CLP")).toBeNull());
+});
+
+it.each(["warehouse", "technician", "finance", "supervisor", "reader"] as const)(
+  "denies /panel/summary access to %s without fetching audit, jobs, or costing data",
+  async role => {
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+
+    openSummaryRoute(role);
+
+    expect(await screen.findByRole("heading", { name: "Acceso restringido" })).toBeVisible();
+    expect(screen.queryByRole("link", { name: "Resumen" })).toBeNull();
+    expect(screen.queryByText(/Costo real/)).toBeNull();
+    expect(fetcher).not.toHaveBeenCalled();
+  },
+);
+
+it.each(["warehouse", "technician"] as const)(
+  "blocks direct render of ManagementSummary for %s without issuing requests",
+  role => {
+    const fetcher = vi.fn();
+    vi.stubGlobal("fetch", fetcher);
+
+    render(<ManagementSummary role={role} />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent(/no tiene permiso para consultar el resumen financiero/);
+    expect(fetcher).not.toHaveBeenCalled();
+  },
+);
+
+it("displays available budget, margin, and collected strings (including 0.00) with ID de versión label", async () => {
+  const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    void init;
+    const url = new URL(String(input), window.location.origin);
+    if (url.pathname === "/api/audit/events") return Response.json({ items: [], total: 0, limit: 20, offset: 0 });
+    if (url.pathname === "/api/jobs") return Response.json({ items: [job3, job4], total: 2, limit: 20, offset: 0 });
+    if (url.pathname === "/api/jobs/3/costs") {
+      return Response.json({
+        ...obra3Costs,
+        budget: { status: "available", budgetKey: "42", versionKey: "101", amount: "150000.00" },
+        estimatedMargin: { status: "available", amount: "65000.00000" },
+        collected: { status: "available", amount: "0.00" },
+      });
+    }
+    if (url.pathname === "/api/jobs/4/costs") {
+      return Response.json({
+        ...obra3Costs,
+        jobId: 4,
+        budget: { status: "available", budgetKey: "43", versionKey: "102", amount: "200000.00" },
+        estimatedMargin: { status: "available", amount: "115000.00000" },
+        collected: { status: "available", amount: "95000.00" },
+      });
+    }
+    throw new Error(`Unexpected request: ${url.pathname}`);
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  openSummaryRoute("management");
+  await screen.findByText("OBR-003");
+  expect(screen.queryByText(/hasta integrar D8 y D10/)).toBeNull();
+
+  const buttons = screen.getAllByRole("button", { name: "Ver costos" });
+  await userEvent.click(buttons[0]);
+
+  const summary3 = await screen.findByRole("region", { name: /Resumen financiero · OBR-003/ });
+  expect(await within(summary3).findByText("$150.000 CLP")).toBeVisible();
+  expect(within(summary3).getByText("Presupuesto 42 · ID de versión 101")).toBeVisible();
+  expect(within(summary3).queryByText(/^Versión 101$/)).toBeNull();
+  expect(within(summary3).getByText("$65.000 CLP")).toBeVisible();
+  expect(within(summary3).getByText("$0 CLP")).toBeVisible();
+  expect(within(summary3).queryByText("No disponible")).toBeNull();
+
+  await userEvent.click(buttons[1]);
+  const summary4 = await screen.findByRole("region", { name: /Resumen financiero · OBR-004/ });
+  expect(await within(summary4).findByText("$200.000 CLP")).toBeVisible();
+  expect(within(summary4).getByText("Presupuesto 43 · ID de versión 102")).toBeVisible();
+  expect(within(summary4).getByText("$115.000 CLP")).toBeVisible();
+  expect(within(summary4).getByText("$95.000 CLP")).toBeVisible();
+});
