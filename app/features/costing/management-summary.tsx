@@ -317,27 +317,7 @@ function AuthorizedManagementSummary() {
         </Link>
       ),
     },
-    { id: "name", label: "Obra", cellClassName: "min-w-40", render: row => row.name },
-    { id: "client", label: "Cliente", cellClassName: "min-w-36", render: row => row.client.name },
-    { id: "supervisor", label: "Supervisor", render: row => row.supervisor.displayName },
-    {
-      id: "dates",
-      label: "Fechas",
-      render: row => (
-        <span className="whitespace-nowrap">
-          {formatCivilDate(row.startDate)} – {formatCivilDate(row.endDate)}
-        </span>
-      ),
-    },
-    {
-      id: "status",
-      label: "Estado",
-      render: row => (
-        <Chip size="sm" variant="soft" color={row.status === "finalizada" ? "success" : "accent"}>
-          {row.status === "finalizada" ? "Finalizada" : "En proceso"}
-        </Chip>
-      ),
-    },
+    { id: "name", label: "Obra", cellClassName: "min-w-32", render: row => row.name },
     {
       id: "costs",
       label: "Resumen",
@@ -355,6 +335,26 @@ function AuthorizedManagementSummary() {
           </Button>
         );
       },
+    },
+    {
+      id: "status",
+      label: "Estado",
+      render: row => (
+        <Chip size="sm" variant="soft" color={row.status === "finalizada" ? "success" : "accent"}>
+          {row.status === "finalizada" ? "Finalizada" : "En proceso"}
+        </Chip>
+      ),
+    },
+    { id: "client", label: "Cliente", cellClassName: "min-w-28", render: row => row.client.name },
+    { id: "supervisor", label: "Supervisor", render: row => row.supervisor.displayName },
+    {
+      id: "dates",
+      label: "Fechas",
+      render: row => (
+        <span className="whitespace-nowrap">
+          {formatCivilDate(row.startDate)} – {formatCivilDate(row.endDate)}
+        </span>
+      ),
     },
   ];
 
