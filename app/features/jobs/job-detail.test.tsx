@@ -446,3 +446,20 @@ it.each((["registerSearch", "agendaSearch"] as const).flatMap(key =>
   expect(await screen.findByRole("link", { name: agenda ? "Volver a la agenda" : "Volver al registro" }))
     .toHaveAttribute("href", agenda ? "/agenda" : "/jobs");
 });
+
+it.each(["finance", "reader"] as const)("does not expose job files to %s", async role => {
+  const fetcher = mockJobs(role); open(jobPath, role);
+  await screen.findByText(jobName);
+  expect(screen.queryByRole("button", { name: "Ver fotos y archivos" })).not.toBeInTheDocument();
+  expect(fetcher.mock.calls.some(([input]) => String(input).includes("/api/files"))).toBe(false);
+});
+it("loads files only when an authorized user opens the job evidence panel", async () => {
+  const fetcher = mockJobs(); open(); await screen.findByText(jobName);
+  const mock = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation((input, init) => String(input).includes("/api/files")
+    ? Promise.resolve(Response.json({ items: [], total: 0, limit: 20, offset: 0 })) : mock(input, init));
+  expect(fetcher.mock.calls.some(([input]) => String(input).includes("/api/files"))).toBe(false);
+  await userEvent.click(screen.getByRole("button", { name: "Ver fotos y archivos" }));
+  expect(await screen.findByText("Sin archivos en esta página")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Seleccionar foto" })).not.toBeInTheDocument();
+});

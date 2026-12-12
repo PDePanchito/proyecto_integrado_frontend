@@ -18,7 +18,7 @@ inventory=$(mktemp "${TMPDIR:-/tmp}/omega-jobs-bundle.XXXXXXXX") || fail "Could 
 trap 'rm -f -- "$inventory"' EXIT
 find client server -print0 > "$inventory" || fail "Could not traverse bundle directories."
 
-markers='OMEGA_D3_MOCK_ONLY_V1|OBR-00[123]|tecnico2[.]demo|job-mock|job-store|job[.]fixtures|features/jobs/testing'
+markers='OMEGA_D3_MOCK_ONLY_V1|OMEGA_D6_FILES_PREVIEW_ONLY_V1|OBR-00[123]|tecnico2[.]demo|job-mock|job-store|job[.]fixtures|features/jobs/testing'
 count=0
 client_js=0
 while IFS= read -r -d '' path; do
