@@ -9,6 +9,7 @@ import { createJobsMockFetch, createJobsMockHandler } from "../../app/features/j
 import { createJobMockStore } from "../../app/features/jobs/testing/job-store";
 import { accountIds, createV1Seed, jobIds } from "../../app/features/jobs/testing/job.fixtures";
 import { sheetOptionsFixture } from "../../app/features/sheets/testing/sheet-options-fixture";
+import trialCatalog from "./trial-catalog.json";
 import { sheetFixture, readySheetFixture, approvedSheetFixture, correctedSheetFixture, summaryFixture } from "../../app/features/sheets/testing/sheet-fixtures";
 import { ThemeSwitch } from "../../components/theme-switch";
 import "../jobs/styles.css";
@@ -16,7 +17,11 @@ import "../jobs/styles.css";
 const jobId = jobIds["OBR-001"], userId = accountIds["tecnico.demo"];
 const workflow = new URLSearchParams(window.location.search).has("workflow");
 const seedPhotos = workflow && new URLSearchParams(window.location.search).has("seedPhotos");
-let sheet = workflow || new URLSearchParams(window.location.search).has("missingEvidence") ? readySheetFixture() : approvedSheetFixture(readySheetFixture()); sheet.jobId = jobId; sheet.author.id = userId;
+const useTrialCatalog = new URLSearchParams(window.location.search).has("trialCatalog");
+let sheet = workflow || useTrialCatalog || new URLSearchParams(window.location.search).has("missingEvidence")
+  ? readySheetFixture() : approvedSheetFixture(readySheetFixture());
+sheet.jobId = jobId; sheet.author.id = userId;
+if (useTrialCatalog) Object.assign(sheet.currentVersion, { serviceTypeId: null, checklistVersion: null, answers: [] });
 const jobs = createJobsMockFetch(createJobsMockHandler({ store: createJobMockStore(createV1Seed()), allowedOrigin: window.location.origin,
   resolveActor: () => ({ role: "technician", accountId: userId }) }));
 const session = { user: { id: userId, role: "technician", displayName: "Técnica demo" },
@@ -106,7 +111,8 @@ window.fetch = async (input, init) => {
   }
   if (["/api/auth/session", "/api/auth/session/activity"].includes(url.pathname)) return Response.json(session);
   if (url.pathname === "/api/service-sheet-options") {
-    const options = sheetOptionsFixture(), q = (url.searchParams.get("q") ?? "").toLowerCase();
+    const defaults = sheetOptionsFixture(), options = useTrialCatalog ? { ...defaults, ...trialCatalog } : defaults;
+    const q = (url.searchParams.get("q") ?? "").toLowerCase();
     options.materials.items = options.materials.items.filter(item => `${item.name} ${item.itemCode}`.toLowerCase().includes(q));
     options.materials.total = options.materials.items.length;
     return Response.json(options);
@@ -140,6 +146,7 @@ const router = createMemoryRouter([{ path: "/", Component: SessionBoundary, Hydr
 }], { initialEntries: [workflow ? `/jobs/${jobId}` : `/jobs/${jobId}/sheets`] });
 createRoot(document.getElementById("root")!).render(<I18nProvider locale="es-CL"><main id="contenido" className="mx-auto max-w-7xl px-4 py-6 sm:px-8">
   <header className="mb-5 flex flex-wrap items-center justify-between gap-3"><p>Demostración local · datos ficticios · cambios en memoria</p><ThemeSwitch /></header>
+  {useTrialCatalog && <p className="mb-4" role="note">Catálogo ficticio para probar las hojas de servicio.</p>}
   {seedPhotos && <p className="mb-4" role="note">Fotos ficticias precargadas por versión. Este escenario no prueba el selector ni la carga de archivos.</p>}
   <Button className="mb-4 min-h-11" variant="secondary" onPress={() => { failSignature = true; }}>Simular error en próxima firma</Button>
   <Button className="mb-4 min-h-11" variant="secondary" onPress={() => { submitFailure = "lost"; }}>Simular respuesta perdida al enviar</Button>

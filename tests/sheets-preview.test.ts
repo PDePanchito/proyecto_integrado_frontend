@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { decodeFile } from "../app/features/files/file";
+import trialCatalog from "../examples/sheets/trial-catalog.json";
 
 vi.mock("react-dom/client", () => ({ createRoot: () => ({ render: vi.fn() }) }));
 vi.mock("react-router", async importOriginal => ({
@@ -87,4 +88,19 @@ it("keeps photo seeding opt-in and gives a correction fresh, unselected evidence
   expect(all.slice(0, 4).every(file => file.immutableAt)).toBe(true);
   expect(all.slice(4).every(file => file.immutableAt === null && file.sheetId === null &&
     Date.parse(file.createdAt) > Date.parse(sheet.currentVersion.createdAt))).toBe(true);
+});
+
+it("shows the two trial checklists only in the opt-in preview and leaves the service unselected", async () => {
+  const get = async (path: string) => (await fetch(`http://localhost/api${path}`)).json();
+  await import("../examples/sheets/preview");
+  expect((await get("/service-sheet-options")).serviceTypes.map((type: { id: string }) => type.id))
+    .toEqual(["demo-service", "disabled-service"]);
+
+  vi.resetModules();
+  window.history.replaceState(null, "", "/?trialCatalog");
+  await import("../examples/sheets/preview");
+  expect((await get("/service-sheet-options")).serviceTypes).toEqual(trialCatalog.serviceTypes);
+  expect((await get("/service-sheets/71")).currentVersion).toMatchObject({
+    status: "draft", serviceTypeId: null, checklistVersion: null, answers: [],
+  });
 });
