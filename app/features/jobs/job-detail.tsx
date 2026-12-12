@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { Link, useLocation, useNavigate } from "react-router";
 import { CollectionFeedback } from "../../components/collection-feedback";
 import { AppError } from "../../lib/http/errors";
+import { JobCostsPanel } from "../costing/job-costs-panel";
 import type { JobAssignment, JobDetail as JobRecord, JobReadRole } from "./job";
 import { createJobsApi } from "./job-api";
 import { jobError } from "./job-errors";
@@ -75,6 +76,7 @@ function describeError(error: unknown) {
 const offlineFeedback = describeError(new AppError("NETWORK", "cargar la obra", "")).feedback;
 
 export function JobDetail({ id, userId, role, outletVisible }: { id: number; userId: number; role: JobReadRole; outletVisible: boolean }) {
+  const [showCosts, setShowCosts] = useState(false);
   const [showFiles, setShowFiles] = useState(false);
   const [filesClosed, setFilesClosed] = useState(false);
   const { state } = useLocation();
@@ -118,9 +120,14 @@ export function JobDetail({ id, userId, role, outletVisible }: { id: number; use
             <Button variant="secondary" onPress={() => void navigate(`/jobs/${id}/edit`, { state })}>Editar datos</Button>
             <Button variant="secondary" onPress={() => void navigate(`/jobs/${id}/team`, { state })}>Cambiar equipo</Button>
           </div>}
+          {role === "management" && !showCosts &&
+            <Button variant="secondary" className="min-h-11 w-fit" onPress={() => setShowCosts(true)}>Ver costos de la obra</Button>}
         </>
           : <CollectionFeedback state="loading" message={read.state === "loading" && read.slow
             ? "Omega está tardando en responder…" : "Cargando la obra…"} />}
+      {role === "management" && showCosts && <div hidden={!outletVisible || read.state !== "ready" || Boolean(feedback)}>
+        <JobCostsPanel jobId={id} onRefreshJob={retry} />
+      </div>}
     </section>;
 
   // The protected outlet is hidden offline. Only the generic retry UI can

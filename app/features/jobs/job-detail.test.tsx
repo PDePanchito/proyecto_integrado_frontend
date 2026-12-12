@@ -128,6 +128,7 @@ it.each([
   expect(record.queryByText(/closedBy|snapshot|version|createdAt/)).not.toBeInTheDocument();
   expect(screen.getByRole("link", { current: "page", name: menu })).toBeVisible();
   expect(screen.getByRole("link", { name: "Volver al registro" })).toHaveAttribute("href", "/jobs");
+  expect(screen.queryByRole("button", { name: "Ver costos de la obra" }) !== null).toBe(role === "management");
   expect(fetcher).toHaveBeenCalledOnce();
   expect(String(fetcher.mock.lastCall![0])).toBe(window.location.origin + "/api" + jobPath);
   expect(fetcher.mock.lastCall![1]).toMatchObject({ method: "GET", cache: "no-store", credentials: "same-origin" });
@@ -463,4 +464,140 @@ it("loads files only when an authorized user opens the job evidence panel", asyn
   await userEvent.click(screen.getByRole("button", { name: "Ver fotos y archivos" }));
   expect(await screen.findByText("Sin archivos en esta página")).toBeVisible();
   expect(screen.queryByRole("button", { name: "Seleccionar foto" })).not.toBeInTheDocument();
+});
+
+const costingBudget = { status: "unavailable", reason: "NOT_INTEGRATED", amount: null } as const;
+const costingMaterials = {
+  amount: "85000.00000", movementCount: 1, items: [{
+    itemId: 101, unit: "UN",
+    delivered: { quantity: "1.000", amount: "85000.00000" }, returned: { quantity: "0.000", amount: "0.00000" },
+    reversedDeliveries: { quantityDelta: "0.000", amountDelta: "0.00000" },
+    reversedReturns: { quantityDelta: "0.000", amountDelta: "0.00000" },
+    netQuantity: "1.000", netAmount: "85000.00000",
+  }],
+};
+const costingLabor = { hours: "3.000", amount: "54000.00000", contributions: [{
+  sheetKey: "71", versionKey: "501", approvedAt: "2026-12-11T12:10:00.654321Z",
+  hours: "3.000", rateId: 4, hourlyRate: "18000.00", amount: "54000.00000",
+}] };
+const costingRecord = {
+  jobId: jobIds["OBR-001"], status: "en_proceso", currency: "CLP",
+  materials: { status: "available", ...costingMaterials }, labor: { status: "available", ...costingLabor },
+  budget: costingBudget, realCost: { amount: "139000.00000", partial: false, knownAmount: "139000.00000" },
+  estimatedMargin: { status: "unavailable", amount: null }, collected: costingBudget, closure: null,
+};
+
+it("separates partial costs from unavailable amounts and lists the closure conditions returned by Omega", async () => {
+  const fetcher = mockJobs();
+  const mock = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation((input, init) => {
+    const { pathname } = new URL(String(input));
+    if (pathname === `/api${jobPath}/costs`) return Promise.resolve(Response.json({
+      ...costingRecord,
+      materials: { ...costingRecord.materials, amount: "9007199254740993.01234" },
+      labor: { status: "unavailable", reason: "LABOR_RATE_NOT_CONFIGURED", hours: null, amount: null, contributions: null },
+      realCost: { amount: null, partial: true, knownAmount: "9007199254740993.01234" },
+    }));
+    if (pathname === `/api${jobPath}/close`) return Promise.resolve(Response.json({
+      code: "JOB_CLOSE_CONDITIONS", conditions: ["PENDING_SHEETS", "LABOR_UNAVAILABLE", "PENDING_INVENTORY_REVERSALS"],
+    }, { status: 409 }));
+    return mock(input, init);
+  });
+
+  const user = userEvent.setup();
+  open();
+  await user.click(await screen.findByRole("button", { name: "Ver costos de la obra" }));
+  const panel = await screen.findByRole("region", { name: "Costos de la obra" });
+  expect(await within(panel).findByText("Parcial")).toBeVisible();
+  expect(within(panel).getByText("Subtotal conocido").nextElementSibling).toHaveTextContent("9.007.199.254.740.993,01234 CLP");
+  expect(within(panel).getByText("Mano de obra").nextElementSibling).toHaveTextContent("No disponible");
+  expect(within(panel).getByText("Falta una tarifa aplicable a las horas aprobadas.")).toBeVisible();
+
+  await user.click(within(panel).getByRole("button", { name: "Cerrar obra" }));
+  await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Cancelar" }));
+  expect(fetcher.mock.calls.some(([, init]) => init?.method === "POST")).toBe(false);
+  await user.click(within(panel).getByRole("button", { name: "Cerrar obra" }));
+  await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Confirmar cierre" }));
+  const alert = await within(panel).findByRole("alert");
+  expect(within(alert).getAllByRole("listitem").map(item => item.textContent)).toEqual([
+    "Hay hojas de servicio pendientes.", "No se puede calcular el costo de mano de obra.",
+    "Hay solicitudes de reversa de inventario pendientes.",
+  ]);
+  expect(within(panel).getByRole("button", { name: "Cerrar obra" })).toBeVisible();
+  expect(screen.getByText("En proceso")).toBeVisible();
+});
+
+it.each([
+  ["success", "La obra quedó finalizada."],
+  ["already closed", "La obra ya estaba finalizada."],
+  ["lost response", "No se pudo confirmar el resultado del cierre. Revisa el estado actualizado antes de volver a intentarlo."],
+] as const)("reloads the job and current costs after %s", async (outcome, message) => {
+  const fetcher = mockJobs();
+  const mock = fetcher.getMockImplementation()!;
+  const closure = {
+    closedAt: "2026-12-12T12:00:00.123456Z", closedBy: { id: 13, displayName: "Gerente de prueba" },
+    snapshot: { schemaVersion: 1, materials: costingMaterials, labor: costingLabor, budget: costingBudget,
+      realCost: "139000.00000", sheetFacts: { approvedSignedCount: 1, pendingCount: 0, observedCount: 0 } },
+  };
+  const response = deferred<Response>();
+  let closed = false;
+  fetcher.mockImplementation(async (input, init) => {
+    const { pathname } = new URL(String(input));
+    if (pathname === `/api${jobPath}/close`) return response.promise;
+    if (pathname === `/api${jobPath}/costs`) return Response.json(closed ? {
+      ...costingRecord, status: "finalizada", closure,
+      materials: { ...costingRecord.materials, amount: "0.00000", movementCount: 2, items: [{
+        ...costingMaterials.items[0], reversedDeliveries: { quantityDelta: "-1.000", amountDelta: "-85000.00000" },
+        netQuantity: "0.000", netAmount: "0.00000",
+      }] },
+      realCost: { partial: false, amount: "54000.00000", knownAmount: "54000.00000" },
+    } : costingRecord);
+    const detailResponse = await mock(input, init);
+    if (closed && pathname === `/api${jobPath}`) return Response.json({
+      ...await detailResponse.json(), status: "finalizada", closedAt: closure.closedAt,
+    });
+    return detailResponse;
+  });
+
+  const { router } = open();
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Ver costos de la obra" }));
+  await user.click(await screen.findByRole("button", { name: "Cerrar obra" }));
+  await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Confirmar cierre" }));
+  expect(await screen.findByText("Cerrando la obra…")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Cerrar obra" })).not.toBeInTheDocument();
+  const [closeUrl, closeInit] = fetcher.mock.lastCall!;
+  expect(new URL(String(closeUrl)).pathname).toBe(`/api${jobPath}/close`);
+  expect(closeInit).toMatchObject({ method: "POST", body: "{}", headers: {
+    "Content-Type": "application/json", "X-Omega-Request": "1",
+  }, credentials: "same-origin", cache: "no-store" });
+  expect(new Headers(closeInit?.headers).has("Idempotency-Key")).toBe(false);
+
+  await act(async () => {
+    closed = true;
+    response.resolve(outcome === "success" ? Response.json({ ...closure, jobId: costingRecord.jobId, status: "finalizada" })
+      : outcome === "already closed" ? problem(409, "JOB_ALREADY_CLOSED") : new Response(null, { status: 502 }));
+  });
+  expect(await screen.findByText("Finalizada")).toBeVisible();
+  expect(await screen.findByText(message)).toBeVisible();
+  expect(await screen.findByRole("heading", { name: "Costos registrados al cierre" })).toBeVisible();
+  expect(screen.getAllByText("Costo real").map(label => label.nextElementSibling?.textContent)).toEqual(["54.000 CLP", "139.000 CLP"]);
+  expect(screen.queryByRole("button", { name: "Editar datos" })).not.toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Cerrar obra" })).not.toBeInTheDocument();
+  expect(router.state.location.pathname).toBe(jobPath);
+  const paths = fetcher.mock.calls.map(([input]) => new URL(String(input)).pathname);
+  expect(paths.filter(path => path === `/api${jobPath}`)).toHaveLength(2);
+  expect(paths.filter(path => path === `/api${jobPath}/costs`)).toHaveLength(2);
+  expect(paths.filter(path => path === `/api${jobPath}/close`)).toHaveLength(1);
+});
+
+it("shows current costs for a historically closed job without fabricating a closure record", async () => {
+  const fetcher = mockJobs();
+  const mock = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation((input, init) => new URL(String(input)).pathname === `/api${closedPath}/costs`
+    ? Promise.resolve(Response.json({ ...costingRecord, jobId: jobIds["OBR-003"], status: "finalizada" })) : mock(input, init));
+  open(closedPath);
+  await userEvent.click(await screen.findByRole("button", { name: "Ver costos de la obra" }));
+  expect(await screen.findByText("Sin registro de costos al cierre.")).toBeVisible();
+  expect(screen.queryByRole("button", { name: "Cerrar obra" })).not.toBeInTheDocument();
 });
