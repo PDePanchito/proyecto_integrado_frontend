@@ -1,6 +1,7 @@
 import { Link, Navigate, useOutletContext, useParams, useSearchParams } from "react-router";
 import { AccountLockNotice } from "../audit/account-lock-notice";
 import { AuditHistory } from "../audit/audit-history";
+import { ManagementSummary } from "../costing/management-summary";
 import type { SessionView } from "../auth/session";
 import { Counts } from "../corrections/counts";
 import { Reversals } from "../corrections/reversals";
@@ -23,7 +24,10 @@ export default function ProtectedSection() {
   const countsView = current?.id === "corrections" && search.get("view") === "counts";
   return <WorkspaceLayout session={session} focusKey={countsView ? "corrections:counts" : section}
     screen={current?.id === "register" ? undefined : current}>
-    {current?.id === "summary" && <AccountLockNotice />}
+    {current?.id === "summary" && <>
+      <AccountLockNotice />
+      <ManagementSummary role={session.user.role} />
+    </>}
     {current?.id === "audit" && <AuditHistory key={lockNotices ? "locks" : "all"} lockNotices={lockNotices} />}
     {current?.id === "movements" && <MovementForm actorId={session.user.id} />}
     {current?.id === "corrections" && (session.user.role === "warehouse" || session.user.role === "management") && <>
