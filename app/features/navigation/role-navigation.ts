@@ -8,7 +8,7 @@ const sections = {
   office: ["Oficina", "Consulta documentos de compra y venta."],
   collections: ["Cobros", "Revisa las cuentas por cobrar y sus pagos."],
   inventory: ["Inventario", "Consulta artículos y existencias en bodega."],
-  movements: ["Movimientos", "Revisa entradas, salidas y devoluciones de bodega."],
+  movements: ["Movimientos", "Registra ingresos por compra y salidas de materiales a obra."],
   search: ["Búsqueda por QR", "Localiza un artículo por su código QR."],
   team: ["Mi equipo", "Consulta las asignaciones de tu equipo técnico."],
   sheets: ["Hojas de servicio", "Consulta las hojas de servicio de las obras a tu cargo."],
