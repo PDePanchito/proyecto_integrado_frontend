@@ -1,5 +1,24 @@
 # Accounts receivable rehearsal (MVP-D10)
 
+## Finance workspace
+
+Open **Cobros** at `/panel/collections` as Finance. Register a unique document number
+for an active client and, optionally, one of its jobs. Use an isolated test job and
+a due date before today in Santiago. Register 100000, pay 30000, reopen the document
+and reload. Expect one payment, 70000 outstanding and the overdue status.
+The [D10 API](https://github.com/PDePanchito/proyecto_integrado_backend/blob/master/docs/receivables-api-contract.md)
+owns status, balance, actor and receipt replay. Amounts stay decimal strings in transport.
+A payment over the current balance is rejected. An exact payoff is valid.
+
+See [the HTTP adapter](../app/features/receivables/receivables-api.ts) and
+[the protected workflow](../app/features/receivables/collections-workspace.tsx).
+Use a separate UUID for each new document and payment. An uncertain write keeps the
+payload and UUID in memory for an identical retry. If the tab closes, reconcile the
+document list and payment history before submitting anything again. After confirmation
+the view reads current data because a replayed receipt can predate later payments.
+
+## Standalone preview
+
 Run `yarn preview:components` and open `/receivables.html` on the local Vite server.
 The example uses synthetic documents and a fixed business date of December 12, 2026.
 All changes, including retry receipts, are in memory and disappear on reload.
@@ -24,11 +43,3 @@ operation. Map `PaymentSubmission` through an adapter. Confirm only after a matc
 receipt. An uncertain result must retain the original fields and key. After confirmation
 refresh the current balance, status and dated payment history with actor and reference.
 D11 needs its own supplier and document rules.
-
-## Integration pending
-
-Only the example simulates writes and computes balances. This UI makes no financial
-API calls. The server must own access, author, decimal precision, business dates, receipt
-replay, concurrency and atomic balance updates. Confirm the contract, client and job
-scope, D8 dependency, document identity and overpayment policy before enabling writes.
-The example blocks overpayments. It does not establish real idempotency or persistence.

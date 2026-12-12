@@ -1,3 +1,4 @@
+import { lazy, Suspense } from "react";
 import { Link, Navigate, useOutletContext, useParams, useSearchParams } from "react-router";
 import { AccountLockNotice } from "../audit/account-lock-notice";
 import { AuditHistory } from "../audit/audit-history";
@@ -7,6 +8,8 @@ import { Reversals } from "../corrections/reversals";
 import { MovementForm } from "../movements/movement-form";
 import { destinations } from "./role-navigation";
 import { WorkspaceLayout } from "./workspace-layout";
+
+const CollectionsWorkspace = lazy(async () => ({ default: (await import("../receivables/collections-workspace")).CollectionsWorkspace }));
 
 const correctionLinkStyle = "inline-flex min-h-11 items-center rounded-lg px-3 text-accent underline aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground";
 
@@ -38,5 +41,20 @@ export default function ProtectedSection() {
       {countsView ? <Counts role={session.user.role} actorId={session.user.id} />
         : <Reversals role={session.user.role} actorId={session.user.id} />}
     </>}
+    {current?.id === "office" && session.user.role === "finance" &&
+      <div className="mt-6 grid gap-4 @min-[32rem]:grid-cols-2">
+        <Link to="/jobs?status=en_proceso" className="rounded-xl border border-separator p-4 hover:bg-default focus-visible:outline-focus">
+          <span className="font-semibold text-accent underline">Presupuestos por obra</span>
+          <p className="mt-2 text-sm">Abre una obra para preparar el presupuesto y registrar la decisión del cliente.</p>
+        </Link>
+        <Link to="/panel/collections" className="rounded-xl border border-separator p-4 hover:bg-default focus-visible:outline-focus">
+          <span className="font-semibold text-accent underline">Cuentas por cobrar</span>
+          <p className="mt-2 text-sm">Registra documentos y abonos, consulta saldos y revisa vencimientos.</p>
+        </Link>
+      </div>}
+    {current?.id === "collections" && session.user.role === "finance" &&
+      <Suspense fallback={<p role="status">Cargando los cobros…</p>}>
+        <CollectionsWorkspace key={JSON.stringify([session.user.id, session.expiresAt])} />
+      </Suspense>}
   </WorkspaceLayout>;
 }

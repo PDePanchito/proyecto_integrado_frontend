@@ -1,5 +1,5 @@
 import { Button, Chip, Disclosure, Label, ListBox, Select } from "@heroui/react";
-import { useId, useState } from "react";
+import { useId, useState, type ReactNode } from "react";
 
 export type ReceivableDocument = {
   id: string;
@@ -10,8 +10,11 @@ export type ReceivableDocument = {
   balance: string;
   dueDate: string;
   status: "pending" | "overdue" | "paid";
-  payments: { id: string; date: string; amount: string; reference: string; recordedBy: string }[];
+  payments?: PaymentHistoryItem[];
+  paymentCount?: number;
 };
+
+type PaymentHistoryItem = { id: string; date: string; amount: string; reference: string; recordedBy: string };
 
 const statusView = {
   pending: { label: "Pendiente", color: "accent" },
@@ -19,16 +22,52 @@ const statusView = {
   paid: { label: "Pagado", color: "success" },
 } as const;
 const filters = ["all", "pending", "overdue", "paid"] as const;
-type StatusFilter = (typeof filters)[number];
+export type ReceivableStatusFilter = (typeof filters)[number];
+type RenderHistory = (id: string) => ReactNode;
 
-function PaymentHistory({ document }: { document: ReceivableDocument }) {
-  if (!document.payments.length) {
-    return <p className="border-t border-separator px-4 py-3 text-sm text-muted">Sin abonos registrados.</p>;
+export function PaymentHistoryItems({ payments }: { payments: PaymentHistoryItem[] }) {
+  if (!payments.length) {
+    return <p className="px-4 py-3 text-sm text-muted">Sin abonos registrados.</p>;
   }
 
-  const label = `Abonos (${document.payments.length})`;
   return (
-    <Disclosure className="min-w-0 border-t border-separator">
+    <ul className="grid min-w-0 gap-2 px-4 pt-1 pb-4">
+      {payments.map(payment => (
+        <li key={payment.id} className="min-w-0 rounded-lg border border-separator bg-background/60 px-3 py-2.5">
+          <dl className="grid min-w-0 grid-cols-2 gap-x-4 gap-y-2 text-sm @min-[40rem]:grid-cols-4">
+            <div className="min-w-0 wrap-anywhere">
+              <dt className="text-xs text-muted">Fecha</dt>
+              <dd>{payment.date}</dd>
+            </div>
+            <div className="min-w-0 wrap-anywhere">
+              <dt className="text-xs text-muted">Monto del abono</dt>
+              <dd className="font-semibold tabular-nums">{payment.amount}</dd>
+            </div>
+            <div className="min-w-0 wrap-anywhere">
+              <dt className="text-xs text-muted">Referencia</dt>
+              <dd>{payment.reference}</dd>
+            </div>
+            <div className="min-w-0 wrap-anywhere">
+              <dt className="text-xs text-muted">Responsable</dt>
+              <dd>{payment.recordedBy}</dd>
+            </div>
+          </dl>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function PaymentHistory({ document, renderHistory }: { document: ReceivableDocument; renderHistory?: RenderHistory }) {
+  const [expanded, setExpanded] = useState(false);
+  const count = document.paymentCount ?? document.payments?.length ?? 0;
+  if (!renderHistory && count === 0) {
+    return <div className="border-t border-separator"><PaymentHistoryItems payments={[]} /></div>;
+  }
+
+  const label = `Abonos (${count})`;
+  return (
+    <Disclosure className="min-w-0 border-t border-separator" isExpanded={expanded} onExpandedChange={setExpanded}>
       <Disclosure.Heading level={4}>
         <Disclosure.Trigger
           aria-label={`${label} del documento ${document.documentNumber ?? document.id}`}
@@ -38,30 +77,7 @@ function PaymentHistory({ document }: { document: ReceivableDocument }) {
         </Disclosure.Trigger>
       </Disclosure.Heading>
       <Disclosure.Content>
-        <ul className="grid min-w-0 gap-2 px-4 pt-1 pb-4">
-          {document.payments.map(payment => (
-            <li key={payment.id} className="min-w-0 rounded-lg border border-separator bg-background/60 px-3 py-2.5">
-              <dl className="grid min-w-0 grid-cols-2 gap-x-4 gap-y-2 text-sm @min-[40rem]:grid-cols-4">
-                <div className="min-w-0 wrap-anywhere">
-                  <dt className="text-xs text-muted">Fecha</dt>
-                  <dd>{payment.date}</dd>
-                </div>
-                <div className="min-w-0 wrap-anywhere">
-                  <dt className="text-xs text-muted">Monto del abono</dt>
-                  <dd className="font-semibold tabular-nums">{payment.amount}</dd>
-                </div>
-                <div className="min-w-0 wrap-anywhere">
-                  <dt className="text-xs text-muted">Referencia</dt>
-                  <dd>{payment.reference}</dd>
-                </div>
-                <div className="min-w-0 wrap-anywhere">
-                  <dt className="text-xs text-muted">Responsable</dt>
-                  <dd>{payment.recordedBy}</dd>
-                </div>
-              </dl>
-            </li>
-          ))}
-        </ul>
+        {renderHistory ? expanded && renderHistory(document.id) : <PaymentHistoryItems payments={document.payments ?? []} />}
       </Disclosure.Content>
     </Disclosure>
   );
@@ -69,7 +85,9 @@ function PaymentHistory({ document }: { document: ReceivableDocument }) {
 
 type PaymentAction = { onAddPayment?: (id: string) => void };
 
-function ReceivableCard({ document, onAddPayment }: PaymentAction & { document: ReceivableDocument }) {
+function ReceivableCard({ document, onAddPayment, renderHistory }: PaymentAction & {
+  document: ReceivableDocument; renderHistory?: RenderHistory;
+}) {
   const headingId = useId();
   const { label, color } = statusView[document.status];
 
@@ -108,19 +126,24 @@ function ReceivableCard({ document, onAddPayment }: PaymentAction & { document: 
           aria-label={`Registrar abono · ${document.documentNumber ?? document.id} · ${document.client}`}
           onPress={() => onAddPayment(document.id)}>Registrar abono</Button>
       )}
-      <PaymentHistory document={document} />
+      <PaymentHistory document={document} renderHistory={renderHistory} />
     </article>
   );
 }
 
-export function ReceivableList({ documents, onAddPayment }: PaymentAction & { documents: ReceivableDocument[] }) {
+export function ReceivableList({ documents, onAddPayment, renderHistory, server }: PaymentAction & {
+  documents: ReceivableDocument[];
+  renderHistory?: RenderHistory;
+  server?: { filter: ReceivableStatusFilter; onFilterChange: (value: ReceivableStatusFilter) => void; total: number; feedback?: ReactNode };
+}) {
   const headingId = useId();
-  const [filter, setFilter] = useState<StatusFilter>("all");
-  const visible = filter === "all" ? documents : documents.filter(document => document.status === filter);
-  const count = visible.length;
+  const [localFilter, setFilter] = useState<ReceivableStatusFilter>("all");
+  const filter = server?.filter ?? localFilter;
+  const visible = server || filter === "all" ? documents : documents.filter(document => document.status === filter);
+  const count = server?.total ?? visible.length;
   const status = count > 0
     ? `${count} ${count === 1 ? "documento" : "documentos"}.`
-    : documents.length === 0 ? "Aún no hay documentos por cobrar." : "No hay documentos con el estado seleccionado.";
+    : filter === "all" ? "Aún no hay documentos por cobrar." : "No hay documentos con el estado seleccionado.";
 
   return (
     <section aria-labelledby={headingId} className="@container grid min-w-0 gap-4">
@@ -132,7 +155,7 @@ export function ReceivableList({ documents, onAddPayment }: PaymentAction & { do
           value={filter}
           onChange={key => {
             const selected = filters.find(option => option === key);
-            if (selected) setFilter(selected);
+            if (selected) (server?.onFilterChange ?? setFilter)(selected);
           }}
         >
           <Label>Estado del documento</Label>
@@ -155,12 +178,12 @@ export function ReceivableList({ documents, onAddPayment }: PaymentAction & { do
           </Select.Popover>
         </Select>
       </div>
-      <p role="status" className={count ? "text-sm text-muted" : "rounded-xl border border-dashed border-(--field-border) p-4 text-sm text-muted"}>
+      {server?.feedback ?? <p role="status" className={count ? "text-sm text-muted" : "rounded-xl border border-dashed border-(--field-border) p-4 text-sm text-muted"}>
         {status}
-      </p>
-      {count > 0 && (
+      </p>}
+      {visible.length > 0 && (
         <ul className="grid min-w-0 gap-3">
-          {visible.map(document => <li key={document.id}><ReceivableCard document={document} onAddPayment={onAddPayment} /></li>)}
+          {visible.map(document => <li key={document.id}><ReceivableCard document={document} onAddPayment={onAddPayment} renderHistory={renderHistory} /></li>)}
         </ul>
       )}
     </section>
