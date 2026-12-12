@@ -1,2 +1,4 @@
 @import "../../app/tailwind.css";
 @source "../../app/features/receivables/receivable-list.tsx";
+@source "../../app/features/receivables/payment-entry.tsx";
+@source "../../app/features/receivables/document-entry.tsx";
