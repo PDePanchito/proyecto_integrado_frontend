@@ -23,6 +23,10 @@ Deployment checkpoint for the service sheet rehearsal, December 12, 2026
   [trial catalog](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/21#issuecomment-7655019461).
   The trial values are synthetic. FYAG still needs to confirm its business catalog.
 
+The [deployment record](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/29#issuecomment-7655145752)
+identifies the Worker version serving that frontend build and the subsequent backend
+revision used for management readback.
+
 Before a later delivery session, record its actual deployed revisions and date in
 #29; this dated checkpoint is not a promise that deployments remain unchanged.
 See [deployment and API proxy](cloudflare-deployment.md) for publishing and verification.
@@ -44,17 +48,41 @@ Record observed results and safe evidence on the corresponding issue.
 
 1. Open the application over HTTPS and sign in with designated access. Reload the
    current screen and confirm the authorized workspace returns; follow the login guide.
-2. With Gerencia, open `/jobs` and `/agenda`, apply an available filter and inspect
-   the designated job. Follow [job creation](jobs-create.md), [editing and assignments](jobs-edit.md)
-   and [agenda](jobs-agenda.md) for supported actions. Perform writes only on designated data.
-3. From the job detail, open its service sheets. Follow [service sheets](service-sheet-drafts.md)
-   and [private files](service-files.md) for the technician draft, evidence, submission,
-   history and correction workflow. For a read-only rehearsal use the existing test
-   record below. Use a separate designated job for a new submission.
-4. With Gerencia, open `/panel/audit`, apply the relevant record filter and inspect
-   authorized events using [audit history](audit-history.md). A rendered list alone
-   does not establish that a newly performed operation reached the audit store.
-5. For each committed synthetic operation, reload and read the saved record from
+2. **Job and rate.** As Gerencia, open **Obras** (`/jobs`) and **Agenda** (`/agenda`).
+   See [creation](jobs-create.md), [assignments](jobs-edit.md) and [agenda](jobs-agenda.md).
+   Find job 3, verify its assignment and open state, and inspect
+   **Tarifas de mano de obra** → **Historial de tarifas**. Verify the designated CLP 18,000/hour
+   demo rate and its **Vigencia desde (hora de Chile)** against the planned approval time.
+   Leave **Registrar tarifa** unused. This global rate applies from its effective time.
+   [Jobs evidence](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/20#issuecomment-7654687884) · [Rate UI #70](https://github.com/PDePanchito/proyecto_integrado_frontend/pull/70)
+3. **Purchase and dispatch.** For a separately agreed test, use the Bodega role in **Movimientos** (`/panel/movements`).
+   Review **Ingreso por compra** with the designated supplier, document number, warehouse,
+   article, quantity and **Costo unitario neto (CLP)**. Review **Salida de materiales a obra**
+   with the same warehouse, the agreed article and **Obra en curso**. Before any authorized
+   test write, record the matching warehouse stock in **Inventario**. Use **Registrar movimiento**
+   once for each agreed operation and save its **Movimiento confirmado** folio. Reload and check
+   the purchase increased stock and the dispatch reduced it by the expected quantities. After an
+   uncertain response, use **Reintentar envío original** or check for the existing movement
+   before doing anything else. [Inventory stock](items.md#warehouse-stock-selector-read-only) · [Movements UI #72](https://github.com/PDePanchito/proyecto_integrado_frontend/pull/72)
+4. **Read the protected sheet.** As Gerencia, open job 3 → **Hojas de servicio** → **Abrir hoja 1**.
+   In **Historial y correcciones**, use **Versión a consultar** to compare the author,
+   automatic approval, hours, photos and signature on both versions. Use a separate job
+   for any new submission. See [service sheets](service-sheet-drafts.md) and
+   [private files](service-files.md).
+5. **Costs.** As Gerencia, open **Costos de la obra** in the job detail and use **Actualizar costos**.
+   Compare **Materiales**, **Mano de obra** and **Horas aprobadas** with the confirmed dispatch
+   and effective approved sheet version, including after a correction. Check that stock and labor
+   were each affected only by their intended operation. Record **Costo real** as partial if the
+   server marks it partial, and read **Presupuesto aprobado**, **Margen estimado** and **Monto
+   cobrado** as separate fields. Leave job 3 open and leave **Cerrar obra** unused.
+   [Costs and closure UI #71](https://github.com/PDePanchito/proyecto_integrado_frontend/pull/71)
+6. **Audit.** As Gerencia, open **Auditoría** (`/panel/audit`), choose **Módulo** and
+   **Tipo de registro**, enter **N.º de registro**, and press **Buscar**. Match **Movimiento de
+   inventario** by folio and sheet events by record and version. For automatic approval look
+   for **Hoja de servicio aprobada** with **Sistema** as the actor. Use **Actualizar** to allow
+   for delayed events.
+   [Audit filters and results](audit-history.md)
+7. For each committed synthetic operation, reload and read the saved record from
    the API. Record the expected/actual result, role, synthetic record reference,
    deployed revision, PR and evidence link; do not count in-memory previews as persistence.
 
@@ -82,6 +110,9 @@ respective keys preserved a single sheet and a single labor charge.
 The correction required a new signature. Each approved version retains three photos
 and its own signature. In Audit, compare each technician submission with its linked
 system approval. In Costs, check that only the current version contributes labor.
+The [Edge readback as Gerencia](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/21#issuecomment-7655188694)
+confirmed both versions and CLP 72,000 of labor after reload. Check for later dispatches
+before comparing the total job cost with the rehearsal.
 This rehearsal used no declared materials. Inventory movements are a separate workflow.
 
 ## Isolated service-sheet demonstration
@@ -103,7 +134,7 @@ their integration does not enable the production service catalog.
 ## Remaining delivery gates
 
 - **D6 / [frontend #21](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/21):**
-  verify the mobile interface and evidence display, test a sheet with declared materials
+  verify the mobile interface and evidence display on a phone, test a sheet with declared materials
   against stock before and after submission, and confirm the final business checklists.
   Keep API results and device results separate.
 - **D8 / [frontend #23](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/23):**
