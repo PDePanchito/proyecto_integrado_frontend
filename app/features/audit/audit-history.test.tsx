@@ -1,8 +1,10 @@
 import { fieldControl, fillField } from "../../../tests/date-fields";
 import { render, screen, waitFor, within } from "@testing-library/react";
+import { MemoryRouter } from "react-router";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { AuditHistory } from "./audit-history";
+import { AccountLockNotice } from "./account-lock-notice";
 
 const uuid = (index: number) => `00000000-0000-4000-8000-${String(index).padStart(12, "0")}`;
 const accounts = { items: [{ id: 12, displayName: "Bodega Demo" }, { id: 7, displayName: "Gerencia Demo" }], total: 2, limit: 100, offset: 0 };
@@ -30,6 +32,9 @@ const events = [
   },
 ];
 const page = (items: unknown[] = events, total = items.length, offset = 0) => ({ items, total, limit: 20, offset });
+const lockNotice = { id: uuid(4), occurredAt: "2026-11-26T21:27:05.000Z", actor: { kind: "system" }, module: "auth",
+  action: "auth.account_locked", entity: "account", outcome: "success", record: { kind: "account", id: 12, label: "Cuenta Demo" },
+  details: {}, related: [] };
 
 type Route = (url: URL) => Response | Promise<Response>;
 function serve(eventsRoute: Route = () => Response.json(page()), actorsRoute: Route = () => Response.json(accounts)) {
@@ -54,6 +59,25 @@ async function choose(user: ReturnType<typeof userEvent.setup>, label: RegExp, o
 }
 
 afterEach(() => { vi.unstubAllGlobals(); });
+
+it("shows a recent account lock and links to the filtered audit history", async () => {
+  const fetcher = serve(() => Response.json(page([lockNotice])));
+  render(<MemoryRouter><AccountLockNotice /></MemoryRouter>);
+  const notice = await screen.findByRole("region", { name: "Avisos de bloqueo de cuenta" });
+  expect(within(notice).getByRole("status")).toHaveTextContent("Último bloqueo registrado para Cuenta Demo");
+  expect(within(notice).getByRole("link")).toHaveAttribute("href", "/panel/audit?bloqueos=1");
+  expect(eventQueries(fetcher)).toEqual([{ module: "auth", action: "auth.account_locked", from: expect.any(String), limit: "20", offset: "0" }]);
+  expect(Math.abs(Date.parse(eventQueries(fetcher)[0].from) + 15 * 60_000 - Date.now())).toBeLessThan(5_000);
+});
+
+it("starts the linked audit history with the lock filter applied", async () => {
+  const fetcher = serve(() => Response.json(page([lockNotice])));
+  render(<AuditHistory lockNotices />);
+  const grid = await screen.findByRole("grid", { name: "Historial de auditoría" });
+  expect(within(grid).getByText("Cuenta bloqueada temporalmente")).toBeVisible();
+  expect(within(grid).getByText("Cuenta Demo")).toBeVisible();
+  expect(eventQueries(fetcher)).toEqual([{ module: "auth", action: "auth.account_locked", limit: "20", offset: "0" }]);
+});
 
 it("lists who did what, sets automatic operations apart and hides details outside the allowlist", async () => {
   const fetcher = serve();

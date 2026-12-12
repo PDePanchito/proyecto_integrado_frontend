@@ -56,7 +56,7 @@ it("keeps actions, record types and movement types consistent with the module", 
 });
 
 it("lists the actions and record types of every module once", () => {
-  expect(auditModules).toEqual(["inventory", "items", "clients", "suppliers", "jobs", "costing", "files", "service_sheets"]);
+  expect(auditModules).toEqual(["inventory", "items", "clients", "suppliers", "jobs", "costing", "files", "service_sheets", "auth"]);
   expect(actionsFor("items")).toEqual(["item.create", "item.update"]);
   expect(actionsFor("suppliers")).toEqual(["supplier.create", "supplier.update", "supplier.contact.update"]);
   expect(actionsFor("jobs")).toEqual(["job.create", "job.update", "job.assign"]);
@@ -65,13 +65,15 @@ it("lists the actions and record types of every module once", () => {
   expect(actionsFor("service_sheets")).toEqual([
     "service_sheet.create", "service_sheet.update", "service_sheet.correct", "service_sheet.submit", "service_sheet.approve",
   ]);
-  expect(actionsFor("all")).toHaveLength(30);
+  expect(actionsFor("auth")).toContain("auth.account_locked");
+  expect(actionsFor("all")).toHaveLength(38);
   expect(entitiesFor("items")).toEqual(["item"]);
   expect(entitiesFor("suppliers")).toEqual(["supplier"]);
   expect(entitiesFor("costing")).toEqual(["job", "labor_rate"]);
   expect(entitiesFor("service_sheets")).toEqual(["service_sheet"]);
+  expect(entitiesFor("auth")).toEqual(["account"]);
   expect(entitiesFor("all")).toEqual([
-    "warehouse", "movement", "reversal_request", "count", "item", "client", "supplier", "job", "labor_rate", "file", "service_sheet",
+    "warehouse", "movement", "reversal_request", "count", "item", "client", "supplier", "job", "labor_rate", "file", "service_sheet", "account",
   ]);
 });
 

@@ -3,7 +3,7 @@ import { useContext, useEffect } from "react";
 import { useBlocker } from "react-router";
 import { SessionReadContext } from "../auth/session-boundary";
 
-export function SheetGuard({ dirty }: { dirty: boolean }) {
+export function SheetGuard({ dirty, onLeave }: { dirty: boolean; onLeave?: () => void }) {
   const suspended = useContext(SessionReadContext)?.suspended;
   const blocker = useBlocker(dirty);
   useEffect(() => {
@@ -19,7 +19,7 @@ export function SheetGuard({ dirty }: { dirty: boolean }) {
       <AlertDialog.Body>Perderás los cambios locales. Si había un envío pendiente, consulta la hoja al volver antes de repetirlo.</AlertDialog.Body>
       <AlertDialog.Footer>
         <Button className="min-h-11" variant="secondary" onPress={() => blocker.reset?.()}>Seguir aquí</Button>
-        <Button className="min-h-11" variant="danger" onPress={() => blocker.proceed?.()}>Salir</Button>
+        <Button className="min-h-11" variant="danger" onPress={() => { onLeave?.(); blocker.proceed?.(); }}>Salir</Button>
       </AlertDialog.Footer>
     </AlertDialog.Dialog></AlertDialog.Container>
   </AlertDialog.Backdrop>;

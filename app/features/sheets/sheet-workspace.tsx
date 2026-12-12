@@ -1,5 +1,5 @@
 import { Button } from "@heroui/react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { CollectionFeedback } from "../../components/collection-feedback";
 import { ConfirmAction } from "../../components/confirm-action";
@@ -8,6 +8,7 @@ import { jobError } from "../jobs/job-errors";
 import { registerLinkStyle } from "../jobs/job-pagination";
 import { useJobRead } from "../jobs/use-job-read";
 import { createSheetsApi, SheetFailure, sheetFeedback } from "./sheet-api";
+import { SessionReadContext } from "../auth/session-boundary";
 import { SheetEditor } from "./sheet-editor";
 import { SheetGuard } from "./sheet-guard";
 import { canReadSheets, type ServiceSheet, type SheetScope } from "./sheet";
@@ -18,6 +19,12 @@ const describe = (error: unknown) => sheetFeedback(error);
 const describeJob = (error: unknown) => jobError(error, "read");
 const date = new Intl.DateTimeFormat("es-CL", { dateStyle: "short", timeStyle: "short", timeZone: "America/Santiago" });
 
+function ProtectedRead({ ready, children }: { ready: boolean; children: ReactNode }) {
+  const access = useContext(SessionReadContext);
+  return <div hidden={!ready}><SessionReadContext.Provider value={access ? { ...access, suspended: access.suspended || !ready } : null}>
+    {children}
+  </SessionReadContext.Provider></div>;
+}
 function CreateDraft({ scope, closed, onCreated, onPending, onDiscard, onDenied, onRefreshJob }: { scope: SheetScope; closed: boolean; onCreated: (id: number) => void; onPending: (value: boolean) => void; onDiscard: () => void; onDenied: (message: string) => void; onRefreshJob: () => void }) {
   const [operation, setOperation] = useState<ReturnType<typeof api.prepareCreate>>();
   const [error, setError] = useState("");
@@ -96,10 +103,10 @@ function SheetSelection({ scope, id, closed, onBack, onDenied, onRefreshJob }: {
   return <>
     {read.state === "error" && <CollectionFeedback state="error" message={read.message} onRetry={read.recovery === "retry" ? retry : undefined} />}
     {read.state === "loading" && <CollectionFeedback state="loading" message={read.slow ? "Omega está tardando en responder…" : "Cargando hoja…"} />}
-    <div hidden={read.state !== "ready"}>
+    <ProtectedRead ready={read.state === "ready"}>
       {initial && <SheetEditor key={generation} initial={initial} latest={read.state === "ready" ? read.result : initial}
         scope={scope} closed={closed} onBack={onBack} onDenied={onDenied} onReload={() => { onRefreshJob(); setInitial(undefined); setGeneration(n => n + 1); retry(); }} />}
-    </div>
+    </ProtectedRead>
     {!initial && read.state !== "ready" && <Button className="min-h-11" variant="secondary" onPress={onBack}>Volver al listado</Button>}
   </>;
 }
@@ -118,9 +125,9 @@ export function SheetWorkspace({ scope }: { scope: SheetScope }) {
     {denied && <CollectionFeedback state="error" message={denied} />}
     {!denied && read.state === "loading" && <CollectionFeedback state="loading" message="Cargando la obra…" />}
     {!denied && read.state === "error" && <CollectionFeedback state="error" message={read.message} onRetry={read.recovery === "retry" ? retry : undefined} />}
-    <div hidden={read.state !== "ready"}>
+    <ProtectedRead ready={read.state === "ready"}>
       {!denied && closed !== undefined && (selected ? <SheetSelection key={selected} scope={scope} id={selected} closed={closed} onBack={() => setSelected(undefined)} onDenied={deny} onRefreshJob={retry} />
         : <SheetList scope={scope} closed={closed} onOpen={setSelected} onDenied={deny} onRefreshJob={retry} />)}
-    </div>
+    </ProtectedRead>
   </div>;
 }

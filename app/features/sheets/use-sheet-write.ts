@@ -1,10 +1,11 @@
-import { useContext, useEffect, useRef, useState } from "react";
+import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { SessionReadContext } from "../auth/session-boundary";
 
 export function useSheetWrite() {
   const access = useContext(SessionReadContext);
   const pending = useRef<{ controller: AbortController; interrupted: () => void } | null>(null);
   const [busy, setBusy] = useState(false);
+  const cancel = useCallback(() => { pending.current?.controller.abort(); pending.current = null; setBusy(false); }, []);
   useEffect(() => {
     const unsubscribe = access?.runtime.subscribe(() => {
       const state = access.runtime.snapshot();
@@ -25,5 +26,5 @@ export function useSheetWrite() {
     catch (error) { if (!controller.signal.aborted) failure(error); }
     finally { if (pending.current?.controller === controller) { pending.current = null; setBusy(false); } }
   }
-  return { run, busy, suspended: Boolean(access?.suspended), disabled: busy || Boolean(access?.suspended) };
+  return { run, cancel, busy, suspended: Boolean(access?.suspended), disabled: busy || Boolean(access?.suspended) };
 }
