@@ -137,6 +137,7 @@ it("distinguishes a definitive balance conflict from a server failure and hides 
   await expect(postReceivablePayment(paymentInput)).rejects.toSatisfy((error: unknown) => {
     expect(error).toMatchObject({ code: "PAYMENT_EXCEEDS_BALANCE", status: 409 });
     expect(explainReceivablesApiError(error)).toBe("El monto supera el saldo pendiente. Actualiza el documento y revisa el monto del abono.");
+    expect(isUncertainReceivablesWrite(error, true)).toBe(false);
     return !isUncertainReceivablesWrite(error);
   });
   await expect(postReceivablePayment(paymentInput)).rejects.toSatisfy(isUncertainReceivablesWrite);
@@ -156,11 +157,11 @@ it("maps validation fields to safe Spanish messages and drops unrecognized field
   });
 });
 
-it("keeps a denied replay uncertain because authorization happens before receipt lookup", async () => {
-  stubFetch().mockResolvedValueOnce(Response.json({ code: "FORBIDDEN" }, { status: 403 }));
+it.each([["FORBIDDEN", 403], ["NOT_FOUND", 404]] as const)("keeps a replay uncertain after %s without changing the first attempt", async (code, status) => {
+  stubFetch().mockResolvedValueOnce(Response.json({ code }, { status }));
 
   await expect(postReceivablePayment(paymentInput)).rejects.toSatisfy((error: unknown) => {
-    expect(error).toMatchObject({ code: "FORBIDDEN", status: 403 });
+    expect(error).toMatchObject({ code, status });
     expect(isUncertainReceivablesWrite(error)).toBe(false);
     return isUncertainReceivablesWrite(error, true);
   });

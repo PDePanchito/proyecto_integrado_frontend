@@ -42,6 +42,8 @@ const replayFailures = [
   { label: "proxy HTTP 429", response: () => new Response("<h1>Rate limited</h1>", { status: 429 }) },
   { label: "proxy HTTP 403", response: () => new Response("<h1>Proxy rejection</h1>", { status: 403 }) },
   { label: "authorization HTTP 403", response: () => Response.json({ code: "FORBIDDEN" }, { status: 403 }) },
+  // Matches the Worker response when login is disabled before forwarding the request.
+  { label: "disabled proxy HTTP 404", response: () => Response.json({ code: "NOT_FOUND" }, { status: 404 }) },
 ];
 
 afterEach(() => vi.unstubAllGlobals());
