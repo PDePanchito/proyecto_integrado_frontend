@@ -188,8 +188,8 @@ function SelectedJobCosts({
               value={read.result.budget.status === "available" ? formatClp(read.result.budget.amount) : "No disponible"}
               detail={
                 read.result.budget.status === "available"
-                  ? `Versión ${read.result.budget.versionKey}`
-                  : "Pendiente de integración con D8."
+                  ? `Presupuesto ${read.result.budget.budgetKey} · ID de versión ${read.result.budget.versionKey}`
+                  : "Sin presupuesto aprobado disponible para esta obra."
               }
             />
             <MetricCard
@@ -211,7 +211,7 @@ function SelectedJobCosts({
               detail={
                 read.result.estimatedMargin.status === "available"
                   ? "Margen reportado por D12."
-                  : "Requiere presupuesto D8 y costo real completo."
+                  : "Requiere presupuesto aprobado y costo real completo para esta obra."
               }
             />
             <MetricCard
@@ -219,8 +219,8 @@ function SelectedJobCosts({
               value={read.result.collected.status === "available" ? formatClp(read.result.collected.amount) : "No disponible"}
               detail={
                 read.result.collected.status === "available"
-                  ? "Monto cobrado reportado por D10 (saldo pendiente no calculado)."
-                  : "Pendiente de integración con D10; no se calcula desde presupuesto."
+                  ? "Monto cobrado reportado para la obra (saldo pendiente no calculado)."
+                  : "Sin cobros disponibles para esta obra; no se calcula desde presupuesto."
               }
             />
             <MetricCard
@@ -365,7 +365,7 @@ function AuthorizedManagementSummary() {
   return (
     <div className="mt-5 grid min-w-0 gap-5">
       <p className="text-sm text-muted">
-        Consulta de solo lectura por obra seleccionada (sin agregación global entre obras). Presupuesto, margen y cobros se muestran como «No disponible» hasta integrar D8 y D10.
+        Consulta de solo lectura por obra seleccionada (sin agregación global entre obras). La disponibilidad de presupuesto, margen y cobros refleja los datos registrados para cada obra.
       </p>
 
       {selectedJob ? (

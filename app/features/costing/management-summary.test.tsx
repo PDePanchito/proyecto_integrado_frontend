@@ -309,3 +309,53 @@ it.each(["warehouse", "technician"] as const)(
     expect(fetcher).not.toHaveBeenCalled();
   },
 );
+
+it("displays available budget, margin, and collected strings (including 0.00) with ID de versión label", async () => {
+  const fetcher = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    void init;
+    const url = new URL(String(input), window.location.origin);
+    if (url.pathname === "/api/audit/events") return Response.json({ items: [], total: 0, limit: 20, offset: 0 });
+    if (url.pathname === "/api/jobs") return Response.json({ items: [job3, job4], total: 2, limit: 20, offset: 0 });
+    if (url.pathname === "/api/jobs/3/costs") {
+      return Response.json({
+        ...obra3Costs,
+        budget: { status: "available", budgetKey: "42", versionKey: "101", amount: "150000.00" },
+        estimatedMargin: { status: "available", amount: "65000.00000" },
+        collected: { status: "available", amount: "0.00" },
+      });
+    }
+    if (url.pathname === "/api/jobs/4/costs") {
+      return Response.json({
+        ...obra3Costs,
+        jobId: 4,
+        budget: { status: "available", budgetKey: "43", versionKey: "102", amount: "200000.00" },
+        estimatedMargin: { status: "available", amount: "115000.00000" },
+        collected: { status: "available", amount: "95000.00" },
+      });
+    }
+    throw new Error(`Unexpected request: ${url.pathname}`);
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  openSummaryRoute("management");
+  await screen.findByText("OBR-003");
+  expect(screen.queryByText(/hasta integrar D8 y D10/)).toBeNull();
+
+  const buttons = screen.getAllByRole("button", { name: "Ver costos" });
+  await userEvent.click(buttons[0]);
+
+  const summary3 = await screen.findByRole("region", { name: /Resumen financiero · OBR-003/ });
+  expect(await within(summary3).findByText("$150.000 CLP")).toBeVisible();
+  expect(within(summary3).getByText("Presupuesto 42 · ID de versión 101")).toBeVisible();
+  expect(within(summary3).queryByText(/^Versión 101$/)).toBeNull();
+  expect(within(summary3).getByText("$65.000 CLP")).toBeVisible();
+  expect(within(summary3).getByText("$0 CLP")).toBeVisible();
+  expect(within(summary3).queryByText("No disponible")).toBeNull();
+
+  await userEvent.click(buttons[1]);
+  const summary4 = await screen.findByRole("region", { name: /Resumen financiero · OBR-004/ });
+  expect(await within(summary4).findByText("$200.000 CLP")).toBeVisible();
+  expect(within(summary4).getByText("Presupuesto 43 · ID de versión 102")).toBeVisible();
+  expect(within(summary4).getByText("$115.000 CLP")).toBeVisible();
+  expect(within(summary4).getByText("$95.000 CLP")).toBeVisible();
+});

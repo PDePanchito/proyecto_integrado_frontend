@@ -12,6 +12,6 @@ Gerencia accesses the management summary at `/panel/summary` through `ProtectedS
 ## Financial display and permission rules
 
 - Never recalculates financial totals or receivable balances in React components; monetary strings from D12 are formatted directly.
-- When `budget`, `estimatedMargin`, or `collected` report `status: "unavailable"`, the screen displays `No disponible` instead of inventing zeros or computing balances from budgets.
+- When `budget`, `estimatedMargin`, or `collected` report `status: "unavailable"` for the selected job, the screen displays `No disponible` with per-job availability context instead of inventing zeros or computing balances from budgets. Available values display the actual D12 strings (including valid `"0.00"` collected amounts) and label `budget.versionKey` as `ID de versión` alongside `budget.budgetKey` rather than an ordinal quote version number.
 - When `realCost.partial` is `true` (`amount: null`), the screen displays `Costo parcial` along with `realCost.knownAmount`.
 - Restricted to `management`. Roles outside Gerencia (`warehouse`, `technician`, `finance`, `supervisor`, `reader`) receive `Acceso restringido` at `/panel/summary` without mounting `ManagementSummary` or issuing API calls.
