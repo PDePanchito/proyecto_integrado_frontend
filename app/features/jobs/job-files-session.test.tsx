@@ -96,6 +96,36 @@ it.each(["offline", "hidden"] as const)("retains a selected photo through %s and
   expect(posts()).toHaveLength(0);
 });
 
+it("retains a photo picked while returning from native picker suspends the session for verification", async () => {
+  const { session, sessionRead, jobRead, posts } = setup();
+  await userEvent.click(await screen.findByRole("button", { name: "Ver fotos y archivos" }));
+  await screen.findByText("Sin archivos en esta página");
+  await userEvent.click(screen.getByRole("radio", { name: "Durante" }));
+
+  const verify = deferred<Response>();
+  sessionRead.mockReturnValueOnce(verify.promise);
+  const currentJob = await jobRead.getMockImplementation()!(new URL(`/api${jobPath}`, window.location.origin).href);
+  const job = deferred<Response>();
+  jobRead.mockReturnValueOnce(job.promise);
+
+  // Opening native iOS Photos/Camera hides and resumes the tab right before input.onChange fires.
+  await suspend("hidden");
+  await resume("hidden");
+  fireEvent.change(document.querySelector('input[type="file"]')!, {
+    target: { files: [new File(["camera capture"], "captura-ios.jpg", { type: "image/jpeg" })] },
+  });
+
+  await act(async () => verify.resolve(Response.json(session)));
+  await act(async () => job.resolve(currentJob));
+
+  expect(screen.getByAltText(preview)).toBeVisible();
+  const uploadButton = await screen.findByRole("button", { name: "Subir archivo" });
+  expect(uploadButton).toBeEnabled();
+  await userEvent.click(uploadButton);
+  expect(await screen.findByText("Archivo almacenado correctamente en la obra.")).toBeVisible();
+  expect(posts()).toHaveLength(1);
+});
+
 it.each(["offline", "hidden"] as const)("aborts an in-flight upload on %s and explicitly retries the same bytes, slot and UUID", async mode => {
   const { upload, posts } = setup(); await select();
   const pending = deferred<Response>(); upload.mockReturnValueOnce(pending.promise);

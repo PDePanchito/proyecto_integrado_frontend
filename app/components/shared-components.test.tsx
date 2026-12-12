@@ -52,6 +52,7 @@ it("cancels without changing data and confirms only on explicit selection", asyn
   const dialog = screen.getByRole("alertdialog", { name: "¿Limpiar el filtro?" });
   expect(dialog).toHaveAttribute("data-placement", "center");
   expect(dialog).toHaveAccessibleDescription("Se borrará la búsqueda.");
+  expect(within(dialog).getByRole("button", { name: "Cancelar" }).parentElement).toHaveClass("flex-wrap");
   await user.click(within(dialog).getByRole("button", { name: "Cancelar" }));
   expect(confirm).not.toHaveBeenCalled();
   await user.click(trigger);

@@ -42,7 +42,8 @@ export function FileUpload({ jobId, onStored }: { jobId: number; onStored: () =>
     };
   }, [selected]);
   function choose(files: FileList | null) {
-    if (action.disabled || attempted || !files?.length) return;
+    // Native mobile file/camera pickers suspend and resume the tab right as onChange fires.
+    if (action.busy || attempted || !files?.length) return;
     const file = files[0];
     const allowed = slot === "document" ? ["application/pdf"] : ["image/jpeg", "image/png", "image/webp"];
     if (files.length !== 1 || !file.size || file.size > maxFileBytes || !allowed.includes(file.type)) {
