@@ -15,6 +15,8 @@ const panel = "Registrar movimiento";
 const date = "Fecha y hora del movimiento";
 const documentNumber = "Número de documento del proveedor";
 const unitCost = "Costo unitario neto (CLP)";
+const reason = "Motivo de la merma";
+const returnLabel = "Devolución desde obra";
 const itemA = "ART-11 · Compresor";
 const itemB = "ART-12 · Cañería";
 const catalog = {
@@ -37,10 +39,11 @@ const catalog = {
 function confirm(init?: RequestInit) {
   const body = JSON.parse(String(init?.body)) as MovementInput;
   const purchase = body.type === "ingreso_compra";
+  const returning = body.type === "devolucion_obra";
   return Response.json({
-    id: 410, folio: "MOV-410", type: body.type, warehouseId: body.warehouseId, jobId: purchase ? null : body.jobId,
+    id: 410, folio: "MOV-410", type: body.type, warehouseId: body.warehouseId, jobId: "jobId" in body ? body.jobId : null,
     supplierId: purchase ? body.supplierId : null, documentNumber: purchase ? body.documentNumber : null,
-    purchaseOrderReference: purchase ? body.purchaseOrderReference ?? null : null, reason: null,
+    purchaseOrderReference: purchase ? body.purchaseOrderReference ?? null : null, reason: body.type === "merma" ? body.reason : null,
     occurredAt: body.occurredAt, createdAt: "2025-10-20T23:00:00.000Z", author: { id: 49, displayName: "Cuenta de prueba" },
     reversesId: null, countId: null,
     lines: body.lines.map(({ itemId, quantity: decimal }, index) => {
@@ -48,7 +51,8 @@ function confirm(init?: RequestInit) {
       const quantity = `${whole.replace(/^0+(?=\d)/, "")}.${fraction.padEnd(3, "0")}`;
       return {
         id: 500 + index, itemId, lineNumber: index + 1, quantity, unit: itemId === 313 ? "UN" : "M",
-        stockDelta: purchase ? quantity : `-${quantity}`, deliveredDelta: purchase ? "0.000" : quantity, reversesLineId: null,
+        stockDelta: purchase || returning ? quantity : `-${quantity}`,
+        deliveredDelta: body.type === "egreso_obra" ? quantity : returning ? `-${quantity}` : "0.000", reversesLineId: null,
       };
     }),
   }, { status: 201, headers: { Location: "/api/inventory/movements/410" } });
@@ -106,10 +110,18 @@ async function purchase() {
   fill(unitCost, "85000.25", line(itemA));
 }
 
-async function output() {
-  await choose("Tipo de movimiento", "Salida de materiales a obra");
+async function jobMovement(type = "Salida de materiales a obra") {
+  await choose("Tipo de movimiento", type);
   await choose("Bodega", warehouse);
   await choose("Obra en curso", job);
+  fill(date, occurredAt);
+  await add(itemB);
+  fill("Cantidad (M)", "1.250", line(itemB));
+}
+
+async function loss() {
+  await choose("Tipo de movimiento", "Merma");
+  await choose("Bodega", warehouse);
   fill(date, occurredAt);
   await add(itemB);
   fill("Cantidad (M)", "1.250", line(itemB));
@@ -181,6 +193,97 @@ it("registers a materials output for an open job without purchase fields and sho
   });
 });
 
+it("requires an open source job and confirms a return which restores stock and reduces net delivery", async () => {
+  const { post } = open();
+  await choose("Tipo de movimiento", returnLabel);
+  await choose("Bodega", warehouse);
+  fill(date, occurredAt);
+  await add(itemB);
+  fill("Cantidad (M)", "1.250", line(itemB));
+  submit();
+  expect(screen.getByText("Selecciona una obra en curso.")).toBeVisible();
+  expect(post).not.toHaveBeenCalled();
+  await userEvent.click(screen.getByRole("button", { name: /Obra en curso/ }));
+  expect(await screen.findByRole("option", { name: job })).toBeVisible();
+  expect(screen.queryByRole("option", { name: /Obra cerrada/ })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole("option", { name: job }));
+  expect(screen.queryByLabelText(unitCost)).not.toBeInTheDocument();
+  expect(screen.queryByLabelText(reason)).not.toBeInTheDocument();
+  submit();
+  const proof = within(await receipt());
+  expect(proof.getByText(`MOV-410 · ${returnLabel}`)).toBeVisible();
+  expect(proof.getByText(job)).toBeVisible();
+  expect(proof.getByText(`${itemB} · 1.250 M`)).toBeVisible();
+  expect(JSON.parse(String(post.mock.calls[0][1]?.body))).toEqual({
+    type: "devolucion_obra", warehouseId: 87, jobId: 13, occurredAt: new Date(occurredAt).toISOString(),
+    lines: [{ itemId: 314, quantity: "1.250" }],
+  });
+});
+
+it("explains EXCESS_RETURN and lets Bodega adjust the quantity with a new key", async () => {
+  const { post } = open();
+  await jobMovement(returnLabel);
+  post.mockResolvedValueOnce(Response.json({ code: "EXCESS_RETURN" }, { status: 409 }));
+  submit();
+  expect(await screen.findByText("La devolución supera lo entregado a esta obra. Revisa la obra y la cantidad.")).toBeVisible();
+  expect(line(itemB).getByLabelText("Cantidad (M)")).toHaveValue("1.250");
+  expect(line(itemB).getByLabelText("Cantidad (M)")).toBeEnabled();
+  fill("Cantidad (M)", "0.750", line(itemB));
+  submit();
+  await receipt();
+  expect(new Headers(post.mock.calls[0][1]?.headers).get("Idempotency-Key"))
+    .not.toBe(new Headers(post.mock.calls[1][1]?.headers).get("Idempotency-Key"));
+});
+
+it("clears fields from other movement types and saves a merma with only its trimmed reason and quantities", async () => {
+  const { post } = open();
+  await purchase();
+  fill("Referencia de orden de compra (opcional)", "OC-40");
+  await choose("Tipo de movimiento", returnLabel);
+  await choose("Obra en curso", job);
+  await choose("Tipo de movimiento", "Merma");
+  expect(screen.queryByRole("button", { name: /Obra en curso|Proveedor/ })).not.toBeInTheDocument();
+  expect(screen.queryByLabelText(documentNumber)).not.toBeInTheDocument();
+  expect(screen.queryByLabelText(unitCost)).not.toBeInTheDocument();
+  fill(reason, "   ");
+  submit();
+  expect(screen.getByText("Ingresa el motivo de la merma.")).toBeVisible();
+  expect(post).not.toHaveBeenCalled();
+  fill(reason, "  Dañado en bodega  ");
+  await choose("Tipo de movimiento", "Ingreso por compra");
+  expect(screen.queryByLabelText(reason)).not.toBeInTheDocument();
+  expect(screen.getByLabelText(documentNumber)).toHaveValue("");
+  expect(line(itemA).getByLabelText(unitCost)).toHaveValue("");
+  await choose("Tipo de movimiento", "Merma");
+  expect(screen.getByLabelText(reason)).toHaveValue("");
+  fill(reason, "  Dañado en bodega  ");
+  submit();
+  const proof = within(await receipt());
+  expect(proof.getByText("MOV-410 · Merma")).toBeVisible();
+  expect(proof.getByText("Dañado en bodega")).toBeVisible();
+  expect(proof.queryByText(job)).not.toBeInTheDocument();
+  expect(JSON.parse(String(post.mock.calls[0][1]?.body))).toEqual({
+    type: "merma", warehouseId: 87, reason: "Dañado en bodega", occurredAt: new Date(occurredAt).toISOString(),
+    lines: [{ itemId: 313, quantity: "2" }],
+  });
+});
+
+it("rejects control characters in the reason and maps a server reason error to the field", async () => {
+  const { post } = open();
+  await loss();
+  fill(reason, "Daño\ten bodega");
+  submit();
+  expect(screen.getByText("Revisa el motivo. Usa hasta 1000 caracteres sin caracteres de control.")).toBeVisible();
+  expect(post).not.toHaveBeenCalled();
+  fill(reason, "Daño en bodega");
+  post.mockResolvedValueOnce(Response.json({
+    code: "VALIDATION_FAILED", details: [{ field: "reason", code: "OUT_OF_RANGE" }],
+  }, { status: 400 }));
+  submit();
+  expect(await screen.findByText("Revisa el motivo. Usa hasta 1000 caracteres sin caracteres de control.")).toBeVisible();
+  expect(screen.getByLabelText(reason)).toHaveValue("Daño en bodega");
+});
+
 it("rejects fractional UN, zero cost and a future date before sending", async () => {
   const { post } = open();
   await purchase();
@@ -216,7 +319,7 @@ it("keeps the original key and bytes on a lost response and collapses concurrent
 
 it("holds a malformed confirmation as uncertain until the same request returns a valid receipt", async () => {
   const { post } = open();
-  await output();
+  await jobMovement();
   post.mockImplementationOnce(async (_input, init) => Response.json(await confirm(init).json(), { status: 201 }));
   submit();
   const retry = await screen.findByRole("button", { name: "Reintentar envío original" });
@@ -226,9 +329,47 @@ it("holds a malformed confirmation as uncertain until the same request returns a
   expect(post.mock.calls[0][1]?.headers).toEqual(post.mock.calls[1][1]?.headers);
 });
 
-it("preserves draft after an insufficient-stock rejection and uses a new key for a corrected quantity", async () => {
+it("retries a return with the original payload and key after a receipt with the wrong delivered delta", async () => {
   const { post } = open();
-  await output();
+  await jobMovement(returnLabel);
+  post.mockImplementationOnce(async (_input, init) => {
+    const response = confirm(init);
+    const body = await response.json();
+    body.lines[0].deliveredDelta = "1.250";
+    return Response.json(body, { status: 201, headers: response.headers });
+  });
+  submit();
+  const retry = await screen.findByRole("button", { name: "Reintentar envío original" });
+  expect(line(itemB).getByLabelText("Cantidad (M)")).toBeDisabled();
+  expect(screen.queryByRole("region", { name: "Comprobante de movimiento" })).not.toBeInTheDocument();
+  await userEvent.click(retry);
+  await receipt();
+  expect(post.mock.calls[0][1]?.body).toBe(post.mock.calls[1][1]?.body);
+  expect(post.mock.calls[0][1]?.headers).toEqual(post.mock.calls[1][1]?.headers);
+});
+
+it("does not display a merma receipt that includes an item price", async () => {
+  const { post } = open();
+  await loss();
+  fill(reason, "Dañado en bodega");
+  post.mockImplementationOnce(async (_input, init) => {
+    const response = confirm(init);
+    const body = await response.json();
+    body.lines[0].unitCost = "98765.43";
+    return Response.json(body, { status: 201, headers: response.headers });
+  });
+  submit();
+  expect(await screen.findByRole("button", { name: "Reintentar envío original" })).toBeEnabled();
+  expect(screen.queryByRole("region", { name: "Comprobante de movimiento" })).not.toBeInTheDocument();
+  expect(screen.queryByText(/98765/)).not.toBeInTheDocument();
+});
+
+it.each(["salida", "merma"])("preserves the %s after insufficient stock and uses a new key for the corrected quantity", async type => {
+  const { post } = open();
+  if (type === "merma") {
+    await loss();
+    fill(reason, "Dañado en bodega");
+  } else await jobMovement();
   post.mockResolvedValueOnce(Response.json({ code: "INSUFFICIENT_STOCK" }, { status: 409 }));
   submit();
   expect(await screen.findByText(/No hay stock suficiente/)).toBeVisible();
