@@ -27,7 +27,7 @@ type Profile = { label: string; sections: readonly [Section, ...Section[]] };
 export const profiles = {
   management: { label: "Gerencia", sections: ["summary", "clients", "suppliers", "inventory", "search", "jobs", "agenda", "corrections", "users", "audit"] },
   finance: { label: "Administración y finanzas", sections: ["office", "clients", "suppliers", "jobs", "collections", "users"] },
-  warehouse: { label: "Bodega", sections: ["inventory", "movements", "search", "suppliers"] },
+  warehouse: { label: "Bodega", sections: ["inventory", "movements", "corrections", "search", "suppliers"] },
   supervisor: { label: "Supervisión", sections: ["team", "jobs", "agenda", "sheets"] },
   technician: { label: "Técnico", sections: ["day", "assigned", "sheets", "service"] },
   reader: { label: "Solo lectura", sections: ["records", "register"] },

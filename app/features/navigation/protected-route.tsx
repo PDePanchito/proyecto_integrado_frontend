@@ -2,6 +2,7 @@ import { Navigate, useOutletContext, useParams, useSearchParams } from "react-ro
 import { AccountLockNotice } from "../audit/account-lock-notice";
 import { AuditHistory } from "../audit/audit-history";
 import type { SessionView } from "../auth/session";
+import { Reversals } from "../corrections/reversals";
 import { MovementForm } from "../movements/movement-form";
 import { destinations } from "./role-navigation";
 import { WorkspaceLayout } from "./workspace-layout";
@@ -20,5 +21,7 @@ export default function ProtectedSection() {
     {current?.id === "summary" && <AccountLockNotice />}
     {current?.id === "audit" && <AuditHistory key={lockNotices ? "locks" : "all"} lockNotices={lockNotices} />}
     {current?.id === "movements" && <MovementForm actorId={session.user.id} />}
+    {current?.id === "corrections" && (session.user.role === "warehouse" || session.user.role === "management") &&
+      <Reversals role={session.user.role} actorId={session.user.id} />}
   </WorkspaceLayout>;
 }

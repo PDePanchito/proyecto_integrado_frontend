@@ -25,6 +25,7 @@ const roles = [
   ] },
   { role: "warehouse", profile: "Bodega", register: undefined, agenda: undefined, menu: [
     ["inventory", "Inventario", "/items"], ["movements", "Movimientos", "/panel/movements"],
+    ["corrections", "Correcciones", "/panel/corrections"],
     ["search", "Búsqueda por QR", "/search"],
     ["suppliers", "Proveedores", "/suppliers"],
   ] },
