@@ -47,18 +47,25 @@ function MovementLines({ movement, role, preview = false }: { movement: Reversal
   const rows = movement.lines.map(line => ({ ...line, id: String(line.id), ...(preview && {
     stockDelta: inverted(line.stockDelta), deliveredDelta: inverted(line.deliveredDelta),
   }) }));
-  return <RecordTable label={preview ? "Cambios al autorizar la reversa" : "Líneas del movimiento"}
-    columns={role === "management" && !preview ? [...columns, ...unitCost] : columns} rows={rows} />;
+  return <div className="@container grid min-w-0 gap-1 [&_[role=columnheader]]:break-normal [&_[role=columnheader]]:wrap-normal [&_[role=columnheader]]:hyphens-none">
+    <p className="text-xs text-muted @min-[32rem]:hidden">Desplaza la tabla horizontalmente para ver todas las columnas.</p>
+    <RecordTable label={preview ? "Cambios al autorizar la reversa" : "Líneas del movimiento"}
+      columns={role === "management" && !preview ? [...columns, ...unitCost] : columns} rows={rows} />
+  </div>;
 }
 
-function RequestSummary({ request }: { request: ReversalRequest }) {
+function RequestSummary({ request, onViewMovement }: { request: ReversalRequest; onViewMovement?: (id: number) => void }) {
+  const resultId = request.reversalMovementId;
   return <div className="grid min-w-0 gap-1 wrap-anywhere text-sm">
+    {resultId !== null && <div className="flex flex-wrap items-center gap-2">
+      <p>Movimiento resultante MOV-{resultId}</p>
+      {onViewMovement && <Button variant="secondary" onPress={() => onViewMovement(resultId)}>Ver MOV-{resultId}</Button>}
+    </div>}
     <p>Solicitud #{request.id} · {statusLabels[request.status]} · {formatDate(request.requestedAt)}</p>
     <p>Solicitada por cuenta #{request.requestedBy}</p>
     <p>Motivo de la solicitud: {request.reason}</p>
     {request.decisionReason && <p>Motivo de la decisión: {request.decisionReason}</p>}
     {request.decidedAt && <p>Decisión registrada por cuenta #{request.decidedBy} el {formatDate(request.decidedAt)}.</p>}
-    {request.reversalMovementId && <p>Movimiento resultante MOV-{request.reversalMovementId}</p>}
   </div>;
 }
 
@@ -219,25 +226,22 @@ function ReversalWorkspace({ role, actorId }: Props) {
     {uncertain && <Button className="justify-self-start" isDisabled={write.disabled} onPress={() => send()}>Reintentar envío original</Button>}
     {receipt && <section aria-label="Comprobante de reversa" className="grid gap-2 rounded-xl border border-separator p-4">
       <h2 className="font-semibold" role="status">{receipt.status === "pending" ? "Solicitud registrada" : `Reversa ${statusLabels[receipt.status].toLowerCase()}`}</h2>
-      <RequestSummary request={receipt} />
-      <div className="flex flex-wrap gap-2">
-        {receipt.reversalMovementId && <Button variant="secondary" onPress={() => select({ id: receipt.reversalMovementId! })}>Ver MOV-{receipt.reversalMovementId}</Button>}
-        <Button variant="secondary" onPress={() => changeView(true, receipt.movementId)}>Ver historial del movimiento</Button>
-      </div>
+      <RequestSummary request={receipt} onViewMovement={id => select({ id })} />
+      <Button variant="secondary" className="justify-self-start" onPress={() => changeView(true, receipt.movementId)}>Ver historial del movimiento</Button>
     </section>}
     <AlertDialog.Backdrop isOpen={Boolean(decision)} onOpenChange={open => { if (!open) setDecision(undefined); }}>
       <AlertDialog.Container placement="center" className="max-h-full p-4">
-        <AlertDialog.Dialog className="min-w-0 max-w-full overflow-y-auto">
+        <AlertDialog.Dialog className="min-w-0 max-w-full overflow-y-auto sm:max-w-2xl">
           <AlertDialog.Header><AlertDialog.Heading>{decision?.action === "authorize" ? "Confirmar autorización" : "Confirmar rechazo"}</AlertDialog.Heading></AlertDialog.Header>
           <AlertDialog.Body>
             {decision && <div className="grid min-w-0 gap-2 wrap-anywhere">
               <p>Solicitud #{decision.requestId} · MOV-{decision.movementId}</p>
-              <p>Motivo de la decisión: {decision.reason}</p>
               {!canConfirm && <p role="status">Vuelve a revisar la solicitud y su movimiento antes de confirmar.</p>}
               {decision.action === "authorize" ? <>
                 <p>Se creará una reversa de todas las líneas. Los saldos de bodega y obra cambiarán según estas cantidades. El movimiento original se conserva.</p>
                 {movement && <MovementLines movement={movement} role={role} preview />}
               </> : <p>Se cerrará la solicitud como rechazada. El stock y lo entregado a obra se mantendrán.</p>}
+              <p>Motivo de la decisión: {decision.reason}</p>
             </div>}
           </AlertDialog.Body>
           <AlertDialog.Footer>

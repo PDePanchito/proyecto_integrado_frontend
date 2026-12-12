@@ -46,6 +46,10 @@ const fillReason = () => fireEvent.change(screen.getByRole("textbox", { name: "M
 const pathname = (value: URL | RequestInfo) => new URL(String(value)).pathname;
 afterEach(() => vi.unstubAllGlobals());
 
+function expectBefore(first: HTMLElement, second: HTMLElement) {
+  expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+}
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>(done => { resolve = done; });
@@ -115,18 +119,27 @@ it.each([
   await userEvent.click(screen.getByRole("button", { name: button }));
   const dialog = await screen.findByRole("alertdialog", { name: confirm });
   expect(dialog).toHaveTextContent("Solicitud #61 · MOV-401");
-  expect(dialog).toHaveTextContent(`Motivo de la decisión: ${requestReason}`);
+  const displayedReason = within(dialog).getByText(`Motivo de la decisión: ${requestReason}`);
   expect(post).not.toHaveBeenCalled();
   if (action === "authorize") {
     const effect = within(dialog).getByRole("grid", { name: "Cambios al autorizar la reversa" });
     expect(effect).toHaveTextContent("+2.000");
     expect(effect).toHaveTextContent("-2.000");
-  } else expect(dialog).toHaveTextContent("El stock y lo entregado a obra se mantendrán");
+    expectBefore(effect, displayedReason);
+    const scroll = within(dialog).getByRole("region", { name: "Cambios al autorizar la reversa" });
+    expect(scroll).toHaveAttribute("tabindex", "0");
+    expectBefore(within(dialog).getByText("Desplaza la tabla horizontalmente para ver todas las columnas."), scroll);
+  } else expectBefore(within(dialog).getByText(/El stock y lo entregado a obra se mantendrán/), displayedReason);
   await userEvent.click(within(dialog).getByRole("button", { name: confirm }));
   const receipt = await screen.findByRole("region", { name: "Comprobante de reversa" });
   expect(receipt).toHaveTextContent(action === "authorize" ? "Movimiento resultante MOV-416" : "Reversa rechazada");
   expect(receipt).toHaveTextContent("Solicitada por cuenta #49");
   expect(receipt).toHaveTextContent("Decisión registrada por cuenta #49");
+  if (action === "authorize") {
+    const originalReason = within(receipt).getByText(`Motivo de la solicitud: ${pending.reason}`);
+    expectBefore(within(receipt).getByText("Movimiento resultante MOV-416"), originalReason);
+    expectBefore(within(receipt).getByRole("button", { name: "Ver MOV-416" }), originalReason);
+  }
   expect(post).toHaveBeenCalledTimes(1);
   const [url, request] = post.mock.calls[0];
   expect(pathname(url)).toBe("/api/inventory/reversal-requests/61/decision");
