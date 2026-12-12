@@ -134,12 +134,15 @@ export function ReceivableList({ documents }: { documents: ReceivableDocument[] 
           </Select.Trigger>
           <Select.Popover>
             <ListBox>
-              {filters.map(option => (
-                <ListBox.Item key={option} id={option}>
-                  {option === "all" ? "Todos los estados" : statusView[option].label}
-                  <ListBox.ItemIndicator />
-                </ListBox.Item>
-              ))}
+              {filters.map(option => {
+                const label = option === "all" ? "Todos los estados" : statusView[option].label;
+                return (
+                  <ListBox.Item key={option} id={option} textValue={label}>
+                    {label}
+                    <ListBox.ItemIndicator />
+                  </ListBox.Item>
+                );
+              })}
             </ListBox>
           </Select.Popover>
         </Select>

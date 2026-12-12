@@ -1,4 +1,4 @@
-import { render, screen, within } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { expect, it } from "vitest";
 import { ReceivableList, type ReceivableDocument } from "./receivable-list";
@@ -37,6 +37,10 @@ it("filters supplied documents by status and opens the selected document's payme
 
   const history = invoice.getByRole("button", { name: "Abonos (1) del documento FAC-101" });
   expect(history).toHaveAttribute("aria-expanded", "false");
+  await waitFor(() => {
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(filter).toHaveFocus();
+  });
   await user.tab();
   expect(history).toHaveFocus();
   await user.keyboard("{Enter}");
