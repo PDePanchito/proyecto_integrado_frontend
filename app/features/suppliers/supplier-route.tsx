@@ -64,7 +64,9 @@ export default function SupplierRoute() {
   }, [editing, loaded, locationKey]);
   useLayoutEffect(() => { heading.current?.focus(); }, [supplierId, action]);
   useEffect(() => {
-    if (document.activeElement === document.body && !heading.current?.closest("[hidden]")) heading.current?.focus();
+    if (document.activeElement === document.body && !heading.current?.closest("[hidden]")) {
+      heading.current?.focus({ preventScroll: true });
+    }
   }, [session]);
   const title = creating ? "Nuevo proveedor" : editing ? permissions.full ? "Editar proveedor" : "Editar contacto" : supplierId ? "Ficha del proveedor" : "Proveedores";
   const supplier = held ?? (loaded && changed?.from === loaded ? changed.to : loaded);
