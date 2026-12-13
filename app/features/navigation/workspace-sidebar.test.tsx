@@ -25,7 +25,7 @@ function mobileViewport() {
 
 afterEach(() => vi.unstubAllGlobals());
 
-it("opens one role menu from the header and closes with Escape, the same toggle or a destination", async () => {
+it("overlays one role menu outside the header and closes with Escape, the close button or a destination", async () => {
   mobileViewport();
   const router = createMemoryRouter([{
     path: "*",
@@ -37,24 +37,28 @@ it("opens one role menu from the header and closes with Escape, the same toggle 
   expect(header.getByRole("link", { name: "Omega FYAG, inicio" })).toBeInTheDocument();
   expect(header.getByRole("button", { name: "Elegir tema" })).toBeInTheDocument();
   expect(header.getByRole("button", { name: "Menú" })).toBe(menuButton());
+  expect(menuButton()).toHaveAttribute("aria-haspopup", "dialog");
   expect(menuButton()).toHaveAttribute("aria-expanded", "false");
   expect(menuButton()).toHaveTextContent(/^$/);
   expect(header.queryByText("Menú")).not.toBeInTheDocument();
   expect(screen.queryByRole("navigation")).not.toBeInTheDocument();
   expect(screen.queryByText(userProfile.displayName)).not.toBeInTheDocument();
 
-  await user.click(menuButton());
-  const navigation = await openNavigation();
-  const close = screen.getByRole("button", { name: "Cerrar menú" });
-  expect(close).toHaveAttribute("aria-expanded", "true");
-  expect(close).toHaveFocus();
-  expect(header.getByText(userProfile.displayName)).toBeInTheDocument();
-  expect(header.getByText("Técnico")).toBeInTheDocument();
+  const trigger = menuButton();
+  await user.click(trigger);
+  const drawer = await screen.findByRole("dialog", { name: "Menú" });
+  const navigation = within(drawer).getByRole("navigation", { name: "Navegación de Técnico" });
+  expect(trigger).toHaveAttribute("aria-expanded", "true");
+  expect(header.queryByText(userProfile.displayName)).not.toBeInTheDocument();
+  expect(within(drawer).queryByText("Menú")).not.toBeInTheDocument();
+  expect(within(drawer).getByText(userProfile.displayName)).toBeInTheDocument();
+  expect(within(drawer).getByText("Técnico")).toBeInTheDocument();
+  expect(drawer.contains(document.activeElement)).toBe(true);
   expect(within(navigation).getByRole("link", { name: "Mi jornada" })).toHaveAttribute("aria-current", "page");
   expect(within(navigation).queryByRole("link", { name: "Clientes" })).not.toBeInTheDocument();
 
   await user.tab();
-  expect(within(navigation).getByRole("link", { name: "Mi jornada" })).toHaveFocus();
+  expect(drawer.contains(document.activeElement)).toBe(true);
   await user.keyboard("{Escape}");
   await waitFor(() => expect(menuButton()).toHaveFocus());
   expect(queryNavigation()).not.toBeInTheDocument();
@@ -88,6 +92,7 @@ it("closes the mobile menu when resizing or navigating outside it, and keeps the
   await openNavigation();
 
   setDesktop(true);
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   expect(screen.getAllByRole("navigation")).toHaveLength(1);
   expect(screen.queryByRole("button", { name: "Menú" })).not.toBeInTheDocument();
   const sidebar = within(screen.getByRole("complementary"));
@@ -121,6 +126,7 @@ it("removes the header trigger and the mobile menu when the protected outlet is 
   rerender(tree(true));
 
   expect(screen.queryByRole("button", { name: "Menú", hidden: true })).not.toBeInTheDocument();
+  expect(screen.queryByRole("dialog", { hidden: true })).not.toBeInTheDocument();
   expect(screen.queryByRole("navigation", { hidden: true })).not.toBeInTheDocument();
   expect(screen.queryByText(userProfile.displayName)).not.toBeInTheDocument();
 
