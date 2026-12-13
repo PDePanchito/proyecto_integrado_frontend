@@ -6,7 +6,7 @@ Gerencia accesses the management summary at `/panel/summary` through `ProtectedS
 
 - **Account lock notice:** keeps `AccountLockNotice` above the summary for recent authentication locks.
 - **Paginated job list:** reuses `createJobsApi().listJobs` (`GET /api/jobs`) with pages of 20, status filter (`Todas`, `En proceso`, `Finalizadas`), and search by code/name/client. Rendering or paginating the list never fetches per-row costs.
-- **Selected-job costing (D12):** only when Gerencia selects a job from the list does the UI call `createJobCostsApi().get(id, signal)` (`GET /api/jobs/:id/costs`), aborting superseded requests when switching jobs.
+- **Selected-job costing (D12) and exports (D14):** only when Gerencia selects a job from the list does the UI call `createJobCostsApi().get(id, signal)` (`GET /api/jobs/:id/costs`), aborting superseded requests when switching jobs. Once loaded, `Exportar Excel` and `Exportar PDF` download `GET /api/jobs/:id/costs/export?format=xlsx|pdf` for the selected job with session-expiry and inline error handling.
 - **Navigation links:** each selected job links to `/jobs/:id` (job detail) and `/jobs/:id/sheets` (service sheets, versions, photos, and signature).
 
 ## Financial display and permission rules

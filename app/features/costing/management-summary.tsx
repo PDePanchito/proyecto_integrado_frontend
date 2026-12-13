@@ -14,7 +14,7 @@ import { jobPageSize } from "../jobs/job-query";
 import { validateSearch } from "../jobs/job-validation";
 import { useJobRead } from "../jobs/use-job-read";
 import type { NavigationRole } from "../navigation/role-navigation";
-import { createJobCostsApi, type JobCosts } from "./job-costs-api";
+import { createJobCostsApi, type CostReportFormat, type JobCosts } from "./job-costs-api";
 
 const jobsApi = createJobsApi();
 const costsApi = createJobCostsApi();
@@ -122,6 +122,18 @@ function ClosureDetails({ closure }: { closure: JobCosts["closure"] }) {
   );
 }
 
+function saveDownloadedBlob(blob: Blob, filename: string) {
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = filename;
+  link.style.display = "none";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1_000);
+}
+
 function SelectedJobCosts({
   job,
   allowed,
@@ -131,6 +143,9 @@ function SelectedJobCosts({
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const headingId = useId();
+  const exportAbortRef = useRef<AbortController | null>(null);
+  const [exportingFormat, setExportingFormat] = useState<CostReportFormat | null>(null);
+  const [exportError, setExportError] = useState<string>();
   const request = useMemo(
     () => (allowed ? (signal: AbortSignal) => costsApi.get(job.id, signal) : undefined),
     [allowed, job.id],
@@ -139,7 +154,41 @@ function SelectedJobCosts({
 
   useEffect(() => {
     headingRef.current?.focus();
+    setExportingFormat(null);
+    setExportError(undefined);
+    return () => {
+      exportAbortRef.current?.abort();
+      exportAbortRef.current = null;
+    };
   }, [job.id]);
+
+  async function handleExport(format: CostReportFormat) {
+    if (!allowed || read.state !== "ready" || exportingFormat !== null) return;
+    exportAbortRef.current?.abort();
+    const controller = new AbortController();
+    exportAbortRef.current = controller;
+    setExportingFormat(format);
+    setExportError(undefined);
+    try {
+      const { blob, filename } = await costsApi.exportReport(job.id, format, controller.signal);
+      if (controller.signal.aborted) return;
+      saveDownloadedBlob(blob, filename);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      setExportError(
+        error instanceof AppError
+          ? error.message
+          : format === "xlsx"
+            ? "No se pudo exportar el reporte en Excel."
+            : "No se pudo exportar el reporte en PDF.",
+      );
+    } finally {
+      if (exportAbortRef.current === controller) {
+        exportAbortRef.current = null;
+        setExportingFormat(null);
+      }
+    }
+  }
 
   return (
     <section
@@ -166,8 +215,32 @@ function SelectedJobCosts({
           <Button variant="secondary" size="sm" className="min-h-11" onPress={retry}>
             Actualizar costos
           </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="min-h-11"
+            isDisabled={read.state !== "ready" || exportingFormat !== null}
+            onPress={() => void handleExport("xlsx")}
+          >
+            {exportingFormat === "xlsx" ? "Exportando Excel…" : "Exportar Excel"}
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="min-h-11"
+            isDisabled={read.state !== "ready" || exportingFormat !== null}
+            onPress={() => void handleExport("pdf")}
+          >
+            {exportingFormat === "pdf" ? "Exportando PDF…" : "Exportar PDF"}
+          </Button>
         </div>
       </div>
+
+      {exportError && (
+        <p role="alert" className="text-sm text-danger">
+          {exportError}
+        </p>
+      )}
 
       {read.state === "loading" && (
         <CollectionFeedback

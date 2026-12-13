@@ -359,3 +359,75 @@ it("displays available budget, margin, and collected strings (including 0.00) wi
   expect(within(summary4).getByText("$115.000 CLP")).toBeVisible();
   expect(within(summary4).getByText("$95.000 CLP")).toBeVisible();
 });
+
+it("exports Excel and PDF reports for the selected job and handles failures without losing visible costs", async () => {
+  const createObjectUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock-report");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+  let exportMode: "ok" | "forbidden" | "html" | "401" = "ok";
+  const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), window.location.origin);
+    if (url.pathname === "/api/audit/events") return Response.json({ items: [], total: 0, limit: 20, offset: 0 });
+    if (url.pathname === "/api/jobs") return Response.json({ items: [job3, job4], total: 2, limit: 20, offset: 0 });
+    if (url.pathname === "/api/jobs/3/costs") return Response.json(obra3Costs);
+    if (url.pathname === "/api/jobs/3/costs/export") {
+      if (exportMode === "forbidden") return new Response(JSON.stringify({ code: "FORBIDDEN" }), { status: 403 });
+      if (exportMode === "401") return new Response(JSON.stringify({ code: "SESSION_REQUIRED" }), { status: 401 });
+      if (exportMode === "html") return new Response("<html>error</html>", { status: 200, headers: { "content-type": "text/html" } });
+      const format = url.searchParams.get("format");
+      if (format === "xlsx") {
+        return new Response(new Uint8Array([80, 75, 3, 4]), {
+          status: 200,
+          headers: {
+            "content-type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            "content-disposition": 'attachment; filename="costos-OBR-003.xlsx"',
+          },
+        });
+      }
+      if (format === "pdf") {
+        return new Response(new Uint8Array([37, 80, 68, 70]), {
+          status: 200,
+          headers: {
+            "content-type": "application/pdf",
+            "content-disposition": 'attachment; filename="costos-OBR-003.pdf"',
+          },
+        });
+      }
+    }
+    throw new Error(`Unexpected request: ${url.pathname}${url.search}`);
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  const sessionEvents = vi.fn();
+  window.addEventListener("omega:session-required", sessionEvents);
+  try {
+    openSummaryRoute("management");
+    await screen.findByText("OBR-003");
+    await userEvent.click(screen.getAllByRole("button", { name: "Ver costos" })[0]);
+    const summary3 = await screen.findByRole("region", { name: /Resumen financiero · OBR-003/ });
+    await within(summary3).findByText("$85.000 CLP");
+
+    await userEvent.click(within(summary3).getByRole("button", { name: "Exportar Excel" }));
+    await waitFor(() => expect(anchorClick).toHaveBeenCalledTimes(1));
+    expect(createObjectUrl).toHaveBeenCalledTimes(1);
+
+    await userEvent.click(within(summary3).getByRole("button", { name: "Exportar PDF" }));
+    await waitFor(() => expect(anchorClick).toHaveBeenCalledTimes(2));
+
+    exportMode = "forbidden";
+    await userEvent.click(within(summary3).getByRole("button", { name: "Exportar Excel" }));
+    expect(await within(summary3).findByRole("alert")).toHaveTextContent(/permiso/i);
+    expect(within(summary3).getByText("$85.000 CLP")).toBeVisible();
+
+    exportMode = "html";
+    await userEvent.click(within(summary3).getByRole("button", { name: "Exportar PDF" }));
+    expect(await within(summary3).findByRole("alert")).toHaveTextContent(/formato esperado/i);
+
+    exportMode = "401";
+    await userEvent.click(within(summary3).getByRole("button", { name: "Exportar PDF" }));
+    await waitFor(() => expect(sessionEvents).toHaveBeenCalledTimes(1));
+  } finally {
+    window.removeEventListener("omega:session-required", sessionEvents);
+  }
+});

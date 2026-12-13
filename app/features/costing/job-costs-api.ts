@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { createHttpClient } from "../../lib/http/client";
-import { AppError } from "../../lib/http/errors";
+import { AppError, responseError } from "../../lib/http/errors";
 import { isUtcTimestamp } from "../../lib/http/response-data";
 import { isInt32 } from "../jobs/job-validation";
 
@@ -93,6 +93,19 @@ function translateError(body: unknown, status: number) {
   }
 }
 
+export type CostReportFormat = "xlsx" | "pdf";
+
+const reportMimeTypes: Record<CostReportFormat, string> = {
+  xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  pdf: "application/pdf",
+};
+
+function parseAttachmentFilename(disposition: string | null, fallback: string) {
+  const match = disposition?.match(/filename="([^"]+)"/i);
+  const candidate = match?.[1]?.trim().replace(/[^A-Za-z0-9._-]+/g, "-");
+  return candidate || fallback;
+}
+
 export function createJobCostsApi() {
   async function send<T extends { jobId: number }>(id: number, operation: "costs" | "close", signal: AbortSignal, schema: z.ZodType<T>) {
     signal.throwIfAborted();
@@ -117,8 +130,68 @@ export function createJobCostsApi() {
     }
   }
 
+  async function exportReport(id: number, format: CostReportFormat, signal: AbortSignal): Promise<{ blob: Blob; filename: string }> {
+    signal.throwIfAborted();
+    const action = format === "xlsx" ? "exportar el reporte en Excel" : "exportar el reporte en PDF";
+    if (!isInt32(id)) throw new AppError("INVALID_JOB_ID", action, "La obra no está disponible.");
+    const url = new URL(`jobs/${id}/costs/export?format=${format}`, new URL("/api/", window.location.origin));
+    const deadline = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      deadline.abort();
+    }, 30_000);
+    const combined = AbortSignal.any([signal, deadline.signal]);
+    try {
+      const response = await fetch(url, {
+        method: "GET", credentials: "same-origin", cache: "no-store", redirect: "error", signal: combined,
+      });
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        throw responseError(response, action);
+      }
+      const contentType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
+      if (response.status !== 200 || (contentType && contentType !== reportMimeTypes[format])) {
+        await response.body?.cancel().catch(() => undefined);
+        throw new AppError("INVALID_RESPONSE", action, {
+          reason: "el archivo devuelto por el servidor no corresponde al formato esperado",
+          recovery: "Actualiza los costos e inténtalo nuevamente.",
+        });
+      }
+      const blob = await response.blob();
+      signal.throwIfAborted();
+      if (blob.size === 0) {
+        throw new AppError("INVALID_RESPONSE", action, {
+          reason: "el archivo descargado llegó vacío",
+          recovery: "Actualiza los costos e inténtalo nuevamente.",
+        });
+      }
+      const filename = parseAttachmentFilename(response.headers.get("content-disposition"), `costos-${id}.${format}`);
+      return { blob, filename };
+    } catch (error) {
+      if (signal.aborted) throw signal.reason ?? new DOMException("Request cancelled", "AbortError");
+      if (!signal.aborted && error instanceof AppError && error.status === 401) {
+        window.dispatchEvent(new Event("omega:session-required"));
+      }
+      if (error instanceof AppError) throw error;
+      if (timedOut) {
+        throw new AppError("TIMEOUT", action, {
+          reason: "el servidor tardó demasiado en generar el reporte",
+          recovery: "Vuelve a intentarlo en unos segundos.",
+        });
+      }
+      throw new AppError("NETWORK", action, {
+        reason: "no se pudo establecer conexión con el servidor",
+        recovery: "Revisa tu conexión e inténtalo nuevamente.",
+      });
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
   return {
     get: (id: number, signal: AbortSignal) => send(id, "costs", signal, currentCosts),
     close: (id: number, signal: AbortSignal) => send(id, "close", signal, closeReceipt),
+    exportReport,
   };
 }
