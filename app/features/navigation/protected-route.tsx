@@ -11,6 +11,8 @@ import { destinations } from "./role-navigation";
 import { WorkspaceLayout } from "./workspace-layout";
 
 const CollectionsWorkspace = lazy(async () => ({ default: (await import("../receivables/collections-workspace")).CollectionsWorkspace }));
+const PurchaseOrdersWorkspace = lazy(async () => ({ default: (await import("../purchase-orders/purchase-orders-workspace")).PurchaseOrdersWorkspace }));
+const isPurchaseOrderRole = (role: string) => role === "finance" || role === "management" || role === "warehouse";
 
 const correctionLinkStyle = "inline-flex min-h-11 items-center rounded-lg px-3 text-accent underline aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground";
 
@@ -55,10 +57,18 @@ export default function ProtectedSection() {
           <span className="font-semibold text-accent underline">Cuentas por cobrar</span>
           <p className="mt-2 text-sm">Registra documentos y abonos, consulta saldos y revisa vencimientos.</p>
         </Link>
+        <Link to="/panel/purchases" className="rounded-xl border border-separator p-4 hover:bg-default focus-visible:outline-focus">
+          <span className="font-semibold text-accent underline">Órdenes de compra</span>
+          <p className="mt-2 text-sm">Registra pedidos a proveedores con sus artículos, cantidades y precios netos.</p>
+        </Link>
       </div>}
     {current?.id === "collections" && session.user.role === "finance" &&
       <Suspense fallback={<p role="status">Cargando los cobros…</p>}>
         <CollectionsWorkspace key={JSON.stringify([session.user.id, session.expiresAt])} />
+      </Suspense>}
+    {current?.id === "purchases" && isPurchaseOrderRole(session.user.role) &&
+      <Suspense fallback={<p role="status">Cargando las órdenes de compra…</p>}>
+        <PurchaseOrdersWorkspace key={JSON.stringify([session.user.id, session.expiresAt])} role={session.user.role} />
       </Suspense>}
   </WorkspaceLayout>;
 }

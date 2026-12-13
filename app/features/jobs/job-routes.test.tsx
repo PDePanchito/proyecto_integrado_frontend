@@ -14,12 +14,14 @@ vi.mock("../../../components/theme-switch", () => ({ ThemeSwitch: () => null }))
 const roles = [
   { role: "management", profile: "Gerencia", register: "Obras", agenda: "Agenda", menu: [
     ["summary", "Resumen", "/panel/summary"], ["clients", "Clientes", "/clients"], ["suppliers", "Proveedores", "/suppliers"],
+    ["purchases", "Órdenes de compra", "/panel/purchases"],
     ["inventory", "Inventario", "/items"], ["search", "Búsqueda por QR", "/search"], ["jobs", "Obras", "/jobs?status=en_proceso"], ["agenda", "Agenda", "/agenda"],
     ["corrections", "Correcciones", "/panel/corrections"], ["users", "Usuarios", "/panel/users"],
     ["audit", "Auditoría", "/panel/audit"],
   ] },
   { role: "finance", profile: "Administración y finanzas", register: "Obras", agenda: undefined, menu: [
     ["office", "Oficina", "/panel/office"], ["clients", "Clientes", "/clients"], ["suppliers", "Proveedores", "/suppliers"],
+    ["purchases", "Órdenes de compra", "/panel/purchases"],
     ["jobs", "Obras", "/jobs?status=en_proceso"],
     ["collections", "Cobros", "/panel/collections"], ["users", "Usuarios", "/panel/users"],
   ] },
@@ -28,6 +30,7 @@ const roles = [
     ["corrections", "Correcciones", "/panel/corrections"],
     ["search", "Búsqueda por QR", "/search"],
     ["suppliers", "Proveedores", "/suppliers"],
+    ["purchases", "Órdenes de compra", "/panel/purchases"],
   ] },
   { role: "supervisor", profile: "Supervisión", register: "Obras", agenda: "Agenda", menu: [
     ["team", "Mi equipo", "/panel/team"], ["jobs", "Obras", "/jobs?status=en_proceso"], ["agenda", "Agenda", "/agenda"], ["sheets", "Hojas de servicio", "/panel/sheets"],

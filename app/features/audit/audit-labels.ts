@@ -3,13 +3,13 @@ import type { AuditActor, AuditEvent, AuditReference } from "./audit-api";
 export const moduleLabels = {
   inventory: "Inventario", items: "Artículos", clients: "Clientes", suppliers: "Proveedores", jobs: "Obras", costing: "Costeo",
   files: "Archivos", service_sheets: "Hojas de servicio", auth: "Accesos", budgets: "Presupuestos",
-  receivables: "Cobros",
+  receivables: "Cobros", purchase_orders: "Órdenes de compra",
 } as const;
 export const entityLabels = {
   warehouse: "Bodega", movement: "Movimiento", reversal_request: "Solicitud de reversa", count: "Conteo", item: "Artículo",
   client: "Cliente", supplier: "Proveedor", job: "Obra", labor_rate: "Tarifa de mano de obra", file: "Archivo",
   service_sheet: "Hoja de servicio", account: "Cuenta", budget: "Presupuesto",
-  receivable: "Documento por cobrar",
+  receivable: "Documento por cobrar", purchase_order: "Orden de compra",
 } as const;
 export const actionLabels = {
   "warehouse.create": "Creación de bodega",
@@ -51,6 +51,7 @@ export const actionLabels = {
   "budget.link": "Presupuesto vinculado a la obra",
   "receivable.create": "Documento por cobrar registrado",
   "receivable.payment": "Pago de cliente registrado",
+  "purchase_order.create": "Orden de compra registrada",
   "auth.login_succeeded": "Inicio de sesión",
   "auth.login_failed": "Inicio de sesión rechazado",
   "auth.logout": "Cierre de sesión",
@@ -312,6 +313,10 @@ export function describeEvent(event: AuditEvent): EventDescription {
     case "receivable.payment":
       add("Obra", reference("job", data.jobId));
       if (event.action === "receivable.payment" && positive(data.paymentId)) add("ID de pago", String(data.paymentId));
+      break;
+    case "purchase_order.create":
+      add("Proveedor", reference("supplier", data.supplierId));
+      add("Artículos", positive(data.lineCount) ? String(data.lineCount) : undefined);
       break;
     case "auth.login_failed":
       if (data.reason === "invalid_credentials") add("Motivo", "Credenciales no aceptadas");
