@@ -12,15 +12,13 @@ export function DefaultLayout({ children }: { children: ReactNode }) {
         Saltar al contenido
       </a>
       <header className="border-b border-separator bg-surface">
-        <div className="mx-auto flex min-h-16 max-w-5xl items-center justify-between gap-2 px-2 sm:gap-4 sm:px-8">
-          <div className="flex min-w-0 items-center gap-2 sm:gap-4">
-            <div className="shrink-0 empty:hidden md:hidden" ref={setMenuSlot} />
-            <Link to="/" aria-label="Omega FYAG, inicio" className="flex min-h-11 min-w-0 items-center gap-1.5 text-sm font-semibold sm:gap-2 sm:text-base">
-              <img alt="" src="/icons/omega-192.png" width={36} height={36} className="size-8 shrink-0 rounded-lg sm:size-9" />
-              <span>Omega FYAG</span>
-            </Link>
-          </div>
+        <div className="mx-auto flex max-w-5xl flex-wrap items-center gap-x-1 px-3 sm:px-8">
+          <Link to="/" aria-label="Omega FYAG, inicio" className="mr-auto flex min-h-16 items-center gap-2 font-semibold">
+            <img alt="" src="/icons/omega-192.png" width={36} height={36} className="size-8 rounded-lg sm:size-9" />
+            <span>Omega FYAG</span>
+          </Link>
           <ThemeSwitch />
+          <div className="contents md:hidden" ref={setMenuSlot} />
         </div>
       </header>
       <main id="contenido" tabIndex={-1} className="mx-auto max-w-5xl px-[min(1rem,3vw)] py-8 sm:px-8 md:py-12">
