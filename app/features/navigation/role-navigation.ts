@@ -7,6 +7,7 @@ const sections = {
   users: ["Usuarios", "Consulta los accesos que puedes administrar."],
   office: ["Oficina", "Gestiona presupuestos y cobros de clientes."],
   collections: ["Cobros", "Revisa las cuentas por cobrar y sus pagos."],
+  purchases: ["Órdenes de compra", "Consulta los pedidos a proveedores; Finanzas también los registra."],
   inventory: ["Inventario", "Consulta artículos y existencias en bodega."],
   movements: ["Movimientos", "Registra ingresos por compra, salidas a obra, devoluciones desde obra y mermas."],
   search: ["Búsqueda por QR", "Localiza un artículo por su código QR."],
@@ -25,9 +26,9 @@ type Section = keyof typeof sections;
 type Profile = { label: string; sections: readonly [Section, ...Section[]] };
 
 export const profiles = {
-  management: { label: "Gerencia", sections: ["summary", "clients", "suppliers", "inventory", "search", "jobs", "agenda", "corrections", "users", "audit"] },
-  finance: { label: "Administración y finanzas", sections: ["office", "clients", "suppliers", "jobs", "collections", "users"] },
-  warehouse: { label: "Bodega", sections: ["inventory", "movements", "corrections", "search", "suppliers"] },
+  management: { label: "Gerencia", sections: ["summary", "clients", "suppliers", "purchases", "inventory", "search", "jobs", "agenda", "corrections", "users", "audit"] },
+  finance: { label: "Administración y finanzas", sections: ["office", "clients", "suppliers", "purchases", "jobs", "collections", "users"] },
+  warehouse: { label: "Bodega", sections: ["inventory", "movements", "corrections", "search", "suppliers", "purchases"] },
   supervisor: { label: "Supervisión", sections: ["team", "jobs", "agenda", "sheets"] },
   technician: { label: "Técnico", sections: ["day", "assigned", "sheets", "service"] },
   reader: { label: "Solo lectura", sections: ["records", "register"] },
