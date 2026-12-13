@@ -13,8 +13,9 @@ import { registerLinkStyle } from "../jobs/job-pagination";
 import { jobPageSize } from "../jobs/job-query";
 import { validateSearch } from "../jobs/job-validation";
 import { useJobRead } from "../jobs/use-job-read";
+import { useFileAction } from "../files/use-file-action";
 import type { NavigationRole } from "../navigation/role-navigation";
-import { createJobCostsApi, type JobCosts } from "./job-costs-api";
+import { createJobCostsApi, type CostReportFormat, type JobCosts } from "./job-costs-api";
 
 const jobsApi = createJobsApi();
 const costsApi = createJobCostsApi();
@@ -122,6 +123,18 @@ function ClosureDetails({ closure }: { closure: JobCosts["closure"] }) {
   );
 }
 
+function saveDownloadedBlob(blob: Blob, filename: string) {
+  const objectUrl = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = objectUrl;
+  link.download = filename;
+  link.style.display = "none";
+  document.body.appendChild(link);
+  link.click();
+  document.body.removeChild(link);
+  setTimeout(() => URL.revokeObjectURL(objectUrl), 1_000);
+}
+
 function SelectedJobCosts({
   job,
   allowed,
@@ -131,6 +144,9 @@ function SelectedJobCosts({
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const headingId = useId();
+  const { cancel: cancelExport, run: runExport, busy: exporting, disabled: exportDisabled } = useFileAction();
+  const [activeFormat, setActiveFormat] = useState<CostReportFormat | null>(null);
+  const [exportError, setExportError] = useState<string>();
   const request = useMemo(
     () => (allowed ? (signal: AbortSignal) => costsApi.get(job.id, signal) : undefined),
     [allowed, job.id],
@@ -139,7 +155,37 @@ function SelectedJobCosts({
 
   useEffect(() => {
     headingRef.current?.focus();
-  }, [job.id]);
+    setActiveFormat(null);
+    setExportError(undefined);
+    return () => {
+      cancelExport();
+    };
+  }, [job.id, cancelExport]);
+
+  function handleExport(format: CostReportFormat) {
+    if (!allowed || read.state !== "ready" || exportDisabled) return;
+    setActiveFormat(format);
+    setExportError(undefined);
+    void runExport(
+      signal => costsApi.exportReport(job.id, format, signal),
+      ({ blob, filename }) => {
+        setActiveFormat(null);
+        saveDownloadedBlob(blob, filename);
+      },
+      error => {
+        setActiveFormat(null);
+        setExportError(
+          error instanceof AppError
+            ? error.message
+            : format === "xlsx"
+              ? "No se pudo exportar el reporte en Excel."
+              : "No se pudo exportar el reporte en PDF.",
+        );
+      },
+    );
+  }
+
+  const exportingFormat = exporting ? activeFormat : null;
 
   return (
     <section
@@ -166,8 +212,32 @@ function SelectedJobCosts({
           <Button variant="secondary" size="sm" className="min-h-11" onPress={retry}>
             Actualizar costos
           </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="min-h-11"
+            isDisabled={read.state !== "ready" || exportDisabled}
+            onPress={() => handleExport("xlsx")}
+          >
+            {exportingFormat === "xlsx" ? "Exportando Excel…" : "Exportar Excel"}
+          </Button>
+          <Button
+            variant="secondary"
+            size="sm"
+            className="min-h-11"
+            isDisabled={read.state !== "ready" || exportDisabled}
+            onPress={() => handleExport("pdf")}
+          >
+            {exportingFormat === "pdf" ? "Exportando PDF…" : "Exportar PDF"}
+          </Button>
         </div>
       </div>
+
+      {exportError && (
+        <p role="alert" className="text-sm text-danger">
+          {exportError}
+        </p>
+      )}
 
       {read.state === "loading" && (
         <CollectionFeedback
