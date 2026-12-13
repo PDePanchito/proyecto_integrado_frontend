@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -171,7 +171,7 @@ it("keeps the recovered selection when navigation is cancelled and clears it on 
   await suspend("offline"); await resume("offline");
   await screen.findByRole("button", { name: "Subir archivo" });
   await act(async () => { await router.navigate("/"); });
-  expect(screen.getByRole("alertdialog")).toHaveTextContent("Perderás la selección");
+  expect(screen.getByRole("alertdialog", { name: "¿Salir de los archivos?" })).toHaveTextContent("Perderás la selección");
   await userEvent.click(screen.getByRole("button", { name: "Seguir aquí" }));
   expect(screen.getByAltText(preview)).toBeVisible();
   await act(async () => { await router.navigate("/"); });
@@ -185,7 +185,8 @@ it("preserves the candidate through a recoverable parent read failure and explic
   const { jobRead, posts } = setup(); await select();
   jobRead.mockResolvedValueOnce(Response.json({ code: "INTERNAL_ERROR" }, { status: 500 }));
   await suspend("offline"); await resume("offline");
-  expect(await screen.findByRole("alert")).toHaveTextContent("Inténtalo más tarde");
+  const detail = await screen.findByRole("region", { name: "Detalle de la obra" });
+  expect(await within(detail).findByRole("alert")).toHaveTextContent("Inténtalo más tarde");
   expect(screen.getByAltText(preview)).not.toBeVisible();
   expect(URL.revokeObjectURL).not.toHaveBeenCalled();
   await userEvent.click(screen.getByRole("button", { name: "Reintentar" }));
@@ -198,7 +199,8 @@ it.each([[403, "FORBIDDEN"], [404, "NOT_FOUND"]] as const)("discards evidence wh
   const { jobRead, posts } = setup(); await select();
   jobRead.mockResolvedValueOnce(Response.json({ code }, { status }));
   await suspend("offline"); await resume("offline");
-  await screen.findByRole("alert");
+  const detail = await screen.findByRole("region", { name: "Detalle de la obra" });
+  await within(detail).findByRole("alert");
   expect(screen.queryByAltText(preview)).not.toBeInTheDocument();
   expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:job-evidence");
   expect(posts()).toHaveLength(0);

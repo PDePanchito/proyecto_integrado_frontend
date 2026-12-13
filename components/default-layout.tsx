@@ -4,7 +4,10 @@ import { ConnectionNotice } from "../app/features/connectivity/connection-notice
 import { WorkspaceMenuSlotContext } from "../app/features/navigation/workspace-menu-slot";
 import { ThemeSwitch } from "./theme-switch";
 
-export function DefaultLayout({ children }: { children: ReactNode }) {
+export function DefaultLayout({ children, showConnectionNotice = true }: {
+  children: ReactNode;
+  showConnectionNotice?: boolean;
+}) {
   const [menuSlot, setMenuSlot] = useState<HTMLDivElement | null>(null);
   return (
     <div className="min-h-screen">
@@ -22,7 +25,7 @@ export function DefaultLayout({ children }: { children: ReactNode }) {
         </div>
       </header>
       <main id="contenido" tabIndex={-1} className="mx-auto max-w-5xl px-[min(1rem,3vw)] py-8 sm:px-8 md:py-12">
-        <ConnectionNotice />
+        {showConnectionNotice && <ConnectionNotice />}
         <WorkspaceMenuSlotContext.Provider value={menuSlot}>{children}</WorkspaceMenuSlotContext.Provider>
       </main>
     </div>

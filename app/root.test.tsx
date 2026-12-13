@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { act, render, screen } from "@testing-library/react";
 import { createMemoryRouter, RouterContextProvider, RouterProvider, type ShouldRevalidateFunctionArgs } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { runtimeSettingsContext } from "./features/auth/session.server";
@@ -47,7 +47,35 @@ function open(settings: typeof disabled, routeLoader = loader) {
   render(<RouterProvider router={router} />);
 }
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+it("shows just one offline notice in the signed-in layout", async () => {
+  const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
+  const session = {
+    user: { id: 1, displayName: "Técnica de prueba", role: "technician" },
+    idleExpiresAt: new Date(Date.now() + 60_000).toISOString(),
+    expiresAt: new Date(Date.now() + 120_000).toISOString(),
+  };
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json(session)));
+  open(enabled);
+  const heading = await screen.findByRole("heading", { name: "Inicio de prueba" });
+  online.mockReturnValue(false);
+  act(() => window.dispatchEvent(new Event("offline")));
+  expect(heading).not.toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent("Sin conexión a internet");
+  expect(screen.queryByText("Sin conexión")).toBeNull();
+});
+
+it("shows a single recovery step when opening Omega offline", async () => {
+  vi.spyOn(navigator, "onLine", "get").mockReturnValue(false);
+  const fetcher = vi.fn();
+  vi.stubGlobal("fetch", fetcher);
+  open(enabled);
+  expect(await screen.findByText("Conéctate a internet para continuar.")).toBeVisible();
+  expect(screen.getByRole("alert")).toHaveTextContent("Sin conexión a internet");
+  expect(screen.queryByRole("status")).toBeNull();
+  expect(fetcher).not.toHaveBeenCalled();
+});
 
 it("renders the public outlet when login is disabled", async () => {
   open(disabled);

@@ -295,8 +295,9 @@ it.each(["before", "after"] as const)("shows the detail network alert when the o
     expect(await screen.findByRole("alert")).toHaveTextContent(connection);
     act(disconnect);
   }
-  expect(await screen.findByText("Conéctate a internet para continuar.")).toBeVisible();
-  expect(within(detail()).getByRole("alert")).toHaveTextContent(connection);
+  expect(await screen.findByText(connection)).toBeVisible();
+  expect(screen.getByRole("alert")).toBe(within(detail()).getByRole("alert"));
+  expect(screen.queryByText("Sin conexión a internet")).toBeNull();
   expect(detail()).toHaveFocus();
   const retry = within(detail()).getByRole("button", { name: "Reintentar" });
   expect(retry).toBeVisible();
@@ -314,13 +315,14 @@ it.each(["before", "after"] as const)("shows the detail network alert when the o
   await expectOutletHidden();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   await act(async () => { restore.resolve(Response.json(access)); });
+  expect(await screen.findByText("Conexión restablecida")).toBeVisible();
   if (order === "after") {
-    expect(await screen.findByRole("alert")).toHaveTextContent(connection);
+    expect(within(detail()).getByRole("alert")).toHaveTextContent(connection);
     expect(fetcher).toHaveBeenCalledTimes(3);
     await userEvent.click(within(detail()).getByRole("button", { name: "Reintentar" }));
   }
   expect(await screen.findByText(jobName)).toBeVisible();
-  expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  expect(within(detail()).queryByRole("alert")).not.toBeInTheDocument();
   expect(fetcher.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual([
     "/api/auth/session", "/api" + jobPath, "/api/auth/session", "/api" + jobPath,
   ]);
@@ -344,7 +346,7 @@ it("still shows the 500 message after retrying an interrupted read", async () =>
   });
   expect(await screen.findByRole("heading", { name: "Obra", level: 1 })).toBeVisible();
   await userEvent.click(within(detail()).getByRole("button", { name: "Reintentar" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent(server);
+  expect(await within(detail()).findByRole("alert")).toHaveTextContent(server);
 });
 
 it.each(["fetch", "response body"])("announces a slow %s at 4 s and times out at 15 s", async phase => {

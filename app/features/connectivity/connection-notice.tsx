@@ -1,5 +1,7 @@
-import { Alert } from "@heroui/react";
-import { useSyncExternalStore } from "react";
+import { createContext, useSyncExternalStore } from "react";
+import { ActionAlert } from "../../components/action-feedback";
+
+export const OfflineRetryNoticeContext = createContext<((visible: boolean) => void) | null>(null);
 
 function subscribe(notify: () => void) {
   window.addEventListener("online", notify);
@@ -10,16 +12,12 @@ function subscribe(notify: () => void) {
   };
 }
 
-export function ConnectionNotice() {
+export function ConnectionNotice({ offline = false }: { offline?: boolean }) {
   const online = useSyncExternalStore(subscribe, () => navigator.onLine, () => true);
-  if (online) return null;
-  return (
-    <Alert status="warning" role="alert" className="mb-6">
-      <Alert.Indicator />
-      <Alert.Content>
-        <Alert.Title>Sin conexión a internet</Alert.Title>
-        <Alert.Description>Para continuar, conéctate a una red y vuelve a intentar la operación.</Alert.Description>
-      </Alert.Content>
-    </Alert>
-  );
+  if (online && !offline) return null;
+  return <div className="mb-6">
+    <ActionAlert status="warning" title="Sin conexión a internet" role="alert">
+      Conéctate a internet para continuar.
+    </ActionAlert>
+  </div>;
 }

@@ -211,7 +211,7 @@ it("keeps evidence and discard portals hidden until the resumed sheet read compl
   await userEvent.click(screen.getByRole("button", { name: "Volver al borrador" })); await offline();
   context.read.mockReturnValueOnce(pending.promise); await online();
   await waitFor(() => expect(context.read).toHaveBeenCalledTimes(2));
-  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  expect(screen.getByRole("alertdialog")).toHaveAccessibleName("Conexión restablecida");
   expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   await act(async () => pending.resolve(Response.json(context.value)));
   expect(await screen.findByRole("checkbox", { name: "Foto 801 · Antes" })).toBeChecked();

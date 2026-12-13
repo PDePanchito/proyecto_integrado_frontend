@@ -110,7 +110,7 @@ it("permits only the retained receipt retry after the job closes during an uncer
 it("hides the confirmation until delayed sheet revalidation completes", async () => {
   const context = setup(), pending = deferred<Response>(); await review(); await userEvent.click(screen.getByRole("button", { name: "Enviar hoja" }));
   await offline(); context.read.mockReturnValueOnce(pending.promise); await online();
-  await waitFor(() => expect(context.read).toHaveBeenCalledTimes(2)); expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  await waitFor(() => expect(context.read).toHaveBeenCalledTimes(2)); expect(screen.getByRole("alertdialog")).toHaveAccessibleName("Conexión restablecida");
   await act(async () => pending.resolve(Response.json(context.value))); expect(await screen.findByRole("button", { name: "Enviar hoja" })).toBeEnabled(); expect(context.submit).not.toHaveBeenCalled();
 });
 

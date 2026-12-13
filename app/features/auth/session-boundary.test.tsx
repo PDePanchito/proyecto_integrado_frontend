@@ -63,6 +63,7 @@ it("preserves edits while verifying a resumed session but clears them on revocat
   act(() => { window.dispatchEvent(new Event("online")); });
   await waitFor(() => expect(draft.isConnected).toBe(false));
   expect(screen.getByText(/Tu sesión terminó/)).toBeVisible();
+  expect(screen.queryByText("Conexión restablecida")).toBeNull();
 });
 
 function pendingResponse() {
@@ -110,12 +111,14 @@ it("distinguishes offline suspension from a pending check and recovers on reconn
   const draft = await screen.findByRole("textbox", { name: "Borrador de prueba" });
   act(() => { window.dispatchEvent(new Event("offline")); });
   expect(draft).not.toBeVisible();
-  expect(screen.getByRole("status")).toHaveTextContent("Conéctate a internet para continuar.");
+  expect(screen.getByRole("alert")).toHaveTextContent("Conéctate a internet para continuar.");
   expect(screen.queryByText("Verificando tu sesión…")).toBeNull();
   act(() => { window.dispatchEvent(new Event("online")); });
   expect(screen.getByRole("status")).toHaveTextContent("Verificando tu sesión…");
+  expect(screen.queryByText("Conexión restablecida")).toBeNull();
   await act(async () => { pending.resolve(Response.json(session)); });
   expect(draft).toBeVisible();
+  expect(await screen.findByText("Conexión restablecida")).toBeVisible();
 });
 
 it("replaces loading with a recoverable error after a failed navigation check", async () => {
@@ -154,6 +157,7 @@ it("restores the same draft and reading position after the session is verified",
     await act(async () => { pending.resolve(Response.json(session)); });
     expect(draft).toBeVisible();
     expect(draft).toHaveValue("prueba");
+    expect(screen.queryByText("Conexión restablecida")).toBeNull();
     expect(scroll).toHaveBeenCalledWith({ top: 560.5, behavior: "instant" });
   } finally {
     height.mockRestore();

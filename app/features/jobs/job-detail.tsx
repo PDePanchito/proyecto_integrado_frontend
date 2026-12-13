@@ -1,11 +1,12 @@
 import { canReadSheets } from "../sheets/sheet";
 import { Button } from "@heroui/react";
-import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { JobFiles } from "../files/job-files";
 import { createPortal } from "react-dom";
 import { Link, useLocation, useNavigate } from "react-router";
 import { CollectionFeedback } from "../../components/collection-feedback";
 import { AppError } from "../../lib/http/errors";
+import { OfflineRetryNoticeContext } from "../connectivity/connection-notice";
 import { JobCostsPanel } from "../costing/job-costs-panel";
 import type { JobAssignment, JobDetail as JobRecord, JobReadRole } from "./job";
 import { createJobsApi } from "./job-api";
@@ -99,6 +100,12 @@ export function JobDetail({ id, userId, role, outletVisible }: { id: number; use
   const region = useRef<HTMLElement>(null);
   const feedback = pending ? undefined : interrupted ? offlineFeedback : read.state === "error" ? read.feedback : undefined;
   const showOffline = offline && interrupted && !pending;
+  const setOfflineRetryVisible = useContext(OfflineRetryNoticeContext);
+  useLayoutEffect(() => {
+    if (!showOffline || !setOfflineRetryVisible) return;
+    setOfflineRetryVisible(true);
+    return () => setOfflineRetryVisible(false);
+  }, [showOffline, setOfflineRetryVisible]);
   useLayoutEffect(() => {
     if ((outletVisible && feedback) || showOffline) region.current!.focus();
   }, [outletVisible, feedback, showOffline]);

@@ -11,7 +11,7 @@ it("shows a recovery step when the browser loses its connection and clears it af
   online.mockReturnValue(false);
   act(() => window.dispatchEvent(new Event("offline")));
   expect(screen.getByRole("alert")).toHaveTextContent("Sin conexión a internet");
-  expect(screen.getByRole("alert")).toHaveTextContent("conéctate a una red");
+  expect(screen.getByRole("alert")).toHaveTextContent("Conéctate a internet para continuar.");
   online.mockReturnValue(true);
   act(() => window.dispatchEvent(new Event("online")));
   expect(screen.queryByRole("alert")).toBeNull();
