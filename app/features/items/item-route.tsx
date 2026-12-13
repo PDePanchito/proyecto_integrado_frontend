@@ -149,7 +149,7 @@ export default function ItemRoute() {
 
   useEffect(() => {
     if (document.activeElement === document.body && !heading.current?.closest("[hidden]")) {
-      heading.current?.focus();
+      heading.current?.focus({ preventScroll: true });
     }
   }, [session]);
 

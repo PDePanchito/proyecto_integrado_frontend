@@ -45,7 +45,9 @@ export default function ClientRoute() {
   }, [key, permissions.read, valid, creating, clientId, id, page]);
   useLayoutEffect(() => { heading.current?.focus(); }, [clientId, action]);
   useEffect(() => {
-    if (document.activeElement === document.body && !heading.current?.closest("[hidden]")) heading.current?.focus();
+    if (document.activeElement === document.body && !heading.current?.closest("[hidden]")) {
+      heading.current?.focus({ preventScroll: true });
+    }
   }, [session]);
   const title = creating ? "Nuevo cliente" : editing ? permissions.full ? "Editar cliente" : "Editar contacto" : clientId ? "Ficha del cliente" : "Clientes";
   const client = result.key === key ? result.client : undefined;
