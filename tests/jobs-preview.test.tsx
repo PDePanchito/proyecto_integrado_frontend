@@ -440,11 +440,13 @@ describe("example account chooser", () => {
     expect(fetcher).not.toHaveBeenCalled();
     await user.click(screen.getByRole("button", { name: "Abrir pantallas" }));
     expect(await screen.findByRole("link", { name: "OBR-002" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Menú" }));
     await user.click(screen.getByRole("link", { name: "Agenda" }));
     expect(await screen.findByRole("region", { name: "Resultados de agenda" })).toBeVisible();
     await user.selectOptions(select(), "tecnico.demo");
     expect(await screen.findByRole("link", { name: "OBR-001" })).toBeVisible();
     expect(screen.queryByRole("link", { name: "OBR-002" })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Menú" }));
     await user.click(screen.getByRole("link", { name: "Mi jornada" }));
     expect(await screen.findByRole("heading", { name: "Mi jornada" })).toBeVisible();
     await user.click(clear());

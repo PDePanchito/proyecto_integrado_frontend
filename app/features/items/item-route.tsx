@@ -6,7 +6,7 @@ import { LabeledField } from "../../components/labeled-field";
 import { RecordTable } from "../../components/record-table";
 import type { RecordTableColumns } from "../../components/record-table.types";
 import type { SessionView } from "../auth/session";
-import { WorkspaceNavigation } from "../navigation/workspace-navigation";
+import { WorkspaceSidebar } from "../navigation/workspace-sidebar";
 import { evaluateStockAlert } from "./item-alerts";
 import { getItem, getWarehouseBalancesForItems, itemError, listItems } from "./item-api";
 import { itemPermissions, maxInteger, pageSize, type Item, type ItemPage } from "./item";
@@ -390,7 +390,7 @@ export default function ItemRoute() {
     <>
       <title>{`${title} · Omega FYAG`}</title>
       <div className="grid gap-6 md:grid-cols-[15rem_1fr]">
-        <aside>{role && <WorkspaceNavigation role={role} basePath="/panel" />}</aside>
+        <WorkspaceSidebar user={session?.user} />
         <section className="min-w-0 space-y-5 rounded-2xl border border-separator bg-surface p-4 sm:p-6">
           <h1
             ref={heading}

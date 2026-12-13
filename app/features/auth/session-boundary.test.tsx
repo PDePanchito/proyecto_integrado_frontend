@@ -93,13 +93,13 @@ it("shows loading during route verification and restores the protected form afte
   await userEvent.type(draft, "en curso");
   await act(async () => { await router.navigate("/panel/jobs"); });
   expect(fetcher).toHaveBeenCalledTimes(2);
-  expect(screen.getByRole("status")).toHaveTextContent("Cargando…");
+  expect(screen.getByRole("status")).toHaveTextContent("Verificando tu sesión…");
   expect(screen.queryByText(/Necesitas conexión/)).toBeNull();
   expect(draft).not.toBeVisible();
   await act(async () => { pending.resolve(Response.json(session)); });
   expect(draft).toBeVisible();
   expect(draft).toHaveValue("en curso");
-  expect(screen.queryByText("Cargando…")).toBeNull();
+  expect(screen.queryByText("Verificando tu sesión…")).toBeNull();
 });
 
 it("distinguishes offline suspension from a pending check and recovers on reconnect", async () => {
@@ -111,9 +111,9 @@ it("distinguishes offline suspension from a pending check and recovers on reconn
   act(() => { window.dispatchEvent(new Event("offline")); });
   expect(draft).not.toBeVisible();
   expect(screen.getByRole("status")).toHaveTextContent("Conéctate a internet para continuar.");
-  expect(screen.queryByText("Cargando…")).toBeNull();
+  expect(screen.queryByText("Verificando tu sesión…")).toBeNull();
   act(() => { window.dispatchEvent(new Event("online")); });
-  expect(screen.getByRole("status")).toHaveTextContent("Cargando…");
+  expect(screen.getByRole("status")).toHaveTextContent("Verificando tu sesión…");
   await act(async () => { pending.resolve(Response.json(session)); });
   expect(draft).toBeVisible();
 });
@@ -126,9 +126,36 @@ it("replaces loading with a recoverable error after a failed navigation check", 
   await screen.findByRole("textbox", { name: "Borrador de prueba" });
   await act(async () => { await router.navigate("/panel/jobs"); });
   await act(async () => { pending.resolve(Response.json({}, { status: 503 })); });
-  expect(screen.queryByText("Cargando…")).toBeNull();
+  expect(screen.queryByText("Verificando tu sesión…")).toBeNull();
   expect(screen.getByRole("heading", { name: "Sesión sin verificar" })).toBeVisible();
   expect(screen.queryByLabelText("Borrador de prueba")).toBeNull();
   await userEvent.click(screen.getByRole("button", { name: "Volver a intentar" }));
   expect(await screen.findByRole("textbox", { name: "Borrador de prueba" })).toBeVisible();
+});
+
+it("restores the same draft and reading position after the session is verified", async () => {
+  const pending = pendingResponse();
+  const session = view();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(Response.json(session)).mockReturnValueOnce(pending.promise));
+  const scroll = vi.fn();
+  vi.stubGlobal("scrollTo", scroll);
+  const height = vi.spyOn(document.documentElement, "scrollHeight", "get").mockReturnValue(3000);
+  try {
+    open("/panel/jobs");
+    const draft = await screen.findByRole("textbox");
+    await userEvent.type(draft, "prueba");
+    vi.stubGlobal("scrollY", 560.5);
+    vi.stubGlobal("innerHeight", 2440);
+    act(() => { window.dispatchEvent(new Event("focus")); });
+    expect(draft).not.toBeVisible();
+    expect(screen.getByRole("status")).toHaveTextContent("Verificando tu sesión…");
+    expect(scroll).not.toHaveBeenCalled();
+    vi.stubGlobal("scrollY", 0);
+    await act(async () => { pending.resolve(Response.json(session)); });
+    expect(draft).toBeVisible();
+    expect(draft).toHaveValue("prueba");
+    expect(scroll).toHaveBeenCalledWith({ top: 560.5, behavior: "instant" });
+  } finally {
+    height.mockRestore();
+  }
 });
