@@ -28,8 +28,9 @@ export function WorkspaceNavigation({ role, basePath, stacked = false, onNavigat
                 }
                 onNavigate?.();
               } : undefined}
-              className={({ isActive }) =>
-                `flex min-h-11 items-center rounded-lg px-3 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-focus ${isActive ? "bg-accent text-accent-foreground" : "text-foreground hover:bg-surface"}`
+              className={({ isActive }) => stacked
+                ? `flex min-h-11 items-center rounded-lg px-3 focus-visible:outline-2 focus-visible:outline-focus ${isActive ? "bg-accent/10 font-semibold text-accent" : "text-foreground"}`
+                : `flex min-h-11 items-center rounded-lg px-3 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-focus ${isActive ? "bg-accent text-accent-foreground" : "text-foreground hover:bg-surface"}`
               }>
               {label}
             </NavLink>
