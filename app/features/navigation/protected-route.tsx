@@ -24,7 +24,7 @@ export default function ProtectedSection() {
   const [search] = useSearchParams();
   if (!session) throw new Response(null, { status: 404 });
   const current = destinations(session.user.role).find(item => item.id === section);
-  if (current?.target && (current.id === "jobs" || current.id === "assigned" || current.id === "day" || current.id === "agenda")) {
+  if (current?.target && current.id !== "register") {
     return <Navigate replace to={current.target} />;
   }
   const { id, role } = session.user;
