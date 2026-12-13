@@ -108,14 +108,14 @@ export function JobCreate() {
     {saved ? <ActionAlert status="success" title="Obra creada correctamente.">
       <Link className={registerLinkStyle} to={`/jobs/${saved}`}>Ver obra creada</Link>
     </ActionAlert> :
-      <Button type="submit" isDisabled={busy || Boolean(access?.suspended) || !client.length || !supervisor.length}>
+      <Button type="submit" className="min-h-11" isDisabled={busy || Boolean(access?.suspended) || !client.length || !supervisor.length}>
         {busy ? "Guardando…" : uncertain ? "Reintentar envío original" : "Crear obra"}
       </Button>}
     <Link ref={cancel} className={registerLinkStyle} to="/jobs?status=en_proceso">{saved ? "Volver a obras" : "Cancelar"}</Link>
     {blocker.state === "blocked" && <section ref={leaving} tabIndex={-1} role="alertdialog" aria-label="Salir de la creación" aria-modal="false" className="grid gap-3 rounded-xl border border-warning p-4">
       <p>{busy || uncertain ? "El envío podría haberse guardado. Si sales, busca el código de obra antes de crearla nuevamente." : "Si sales, perderás los datos sin guardar."}</p>
-      <Button type="button" variant="secondary" onPress={() => { blocker.reset(); cancel.current?.focus(); }}>Seguir aquí</Button>
-      <Button type="button" variant="danger" onPress={() => blocker.proceed()}>Salir sin conservar el formulario</Button>
+      <Button type="button" variant="secondary" className="min-h-11" onPress={() => { blocker.reset(); cancel.current?.focus(); }}>Seguir aquí</Button>
+      <Button type="button" variant="danger" className="min-h-11" onPress={() => blocker.proceed()}>Salir sin conservar el formulario</Button>
     </section>}
   </form>;
 }

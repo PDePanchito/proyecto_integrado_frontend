@@ -60,7 +60,7 @@ export function JobPicker({ kind, selected, onChange, error, label = labels[kind
     <LabeledField label={`Buscar ${label.toLowerCase()}`} value={text} onChange={setText}
       error={invalid ? "Usa hasta 100 caracteres sin caracteres de control." : undefined}
       onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); search(); } }} />
-    <Button type="button" variant="secondary" onPress={search}>Buscar {label.toLowerCase()}</Button>
+    <Button type="button" variant="secondary" className="min-h-11" onPress={search}>Buscar {label.toLowerCase()}</Button>
     <PickerResults key={JSON.stringify(query)} kind={kind} label={label} multiple={multiple} query={query} selected={selected} onChange={onChange}
       onPage={page => setQuery(previous => ({ ...previous, page }))} />
   </fieldset>;
@@ -86,8 +86,8 @@ function PickerResults({ kind, label, multiple, query, selected, onChange, onPag
     </ul>
     <nav aria-label={`Páginas de ${label.toLowerCase()}`} className="flex flex-wrap items-center gap-2">
       <span>Página {query.page} · {total} resultados</span>
-      {query.page > 1 && <Button type="button" variant="ghost" onPress={() => onPage(query.page - 1)}>Anterior</Button>}
-      {query.page * limit < total && <Button type="button" variant="ghost" onPress={() => onPage(query.page + 1)}>Siguiente</Button>}
+      {query.page > 1 && <Button type="button" variant="ghost" className="min-h-11" onPress={() => onPage(query.page - 1)}>Anterior</Button>}
+      {query.page * limit < total && <Button type="button" variant="ghost" className="min-h-11" onPress={() => onPage(query.page + 1)}>Siguiente</Button>}
     </nav>
   </>;
 }
