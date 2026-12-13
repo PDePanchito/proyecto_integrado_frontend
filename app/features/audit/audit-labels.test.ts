@@ -208,3 +208,15 @@ it("describes service sheet drafts, corrections and automatic approval without t
   expect(JSON.stringify(approval)).not.toMatch(/000000000009/);
   expect(sheet("service_sheet.create", { jobId: 31, versionId: 0 }, { related: [] }).details).toEqual([["Obra", "N.º 31"]]);
 });
+
+it("names the supplier and the number of items of a registered purchase order", () => {
+  const view = describeEvent(event({
+    module: "purchase_orders", action: "purchase_order.create", entity: "purchase_order",
+    record: { kind: "purchase_order", id: 7, label: null }, related: [{ kind: "supplier", id: 21, label: null }],
+    details: { supplierId: 21, lineCount: 2 },
+  }));
+  expect(view).toEqual({
+    operation: "Orden de compra registrada", variant: undefined, failure: undefined,
+    record: { kind: "Orden de compra", text: "N.º 7" }, details: [["Proveedor", "N.º 21"], ["Artículos", "2"]],
+  });
+});

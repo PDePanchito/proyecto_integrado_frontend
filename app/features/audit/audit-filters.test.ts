@@ -56,7 +56,7 @@ it("keeps actions, record types and movement types consistent with the module", 
 });
 
 it("lists the actions and record types of every module once", () => {
-  expect(auditModules).toEqual(["inventory", "items", "clients", "suppliers", "jobs", "costing", "files", "service_sheets", "auth", "budgets", "receivables", "payables"]);
+  expect(auditModules).toEqual(["inventory", "items", "clients", "suppliers", "jobs", "costing", "files", "service_sheets", "auth", "budgets", "receivables", "purchase_orders", "payables"]);
   expect(actionsFor("items")).toEqual(["item.create", "item.update"]);
   expect(actionsFor("suppliers")).toEqual(["supplier.create", "supplier.update", "supplier.contact.update"]);
   expect(actionsFor("jobs")).toEqual(["job.create", "job.update", "job.assign"]);
@@ -71,7 +71,8 @@ it("lists the actions and record types of every module once", () => {
   ]);
   expect(actionsFor("payables")).toEqual(["payable.create", "payable.payment"]);
   expect(actionsFor("receivables")).toEqual(["receivable.create", "receivable.payment"]);
-  expect(actionsFor("all")).toHaveLength(49);
+  expect(actionsFor("purchase_orders")).toEqual(["purchase_order.create"]);
+  expect(actionsFor("all")).toHaveLength(50);
   expect(entitiesFor("items")).toEqual(["item"]);
   expect(entitiesFor("suppliers")).toEqual(["supplier"]);
   expect(entitiesFor("costing")).toEqual(["job", "labor_rate"]);
@@ -80,8 +81,9 @@ it("lists the actions and record types of every module once", () => {
   expect(entitiesFor("budgets")).toEqual(["budget"]);
   expect(entitiesFor("payables")).toEqual(["payable"]);
   expect(entitiesFor("receivables")).toEqual(["receivable"]);
+  expect(entitiesFor("purchase_orders")).toEqual(["purchase_order"]);
   expect(entitiesFor("all")).toEqual([
-    "warehouse", "movement", "reversal_request", "count", "item", "client", "supplier", "job", "labor_rate", "file", "service_sheet", "account", "budget", "receivable", "payable",
+    "warehouse", "movement", "reversal_request", "count", "item", "client", "supplier", "job", "labor_rate", "file", "service_sheet", "account", "budget", "receivable", "purchase_order", "payable",
   ]);
 });
 
