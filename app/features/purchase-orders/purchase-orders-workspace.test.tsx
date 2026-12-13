@@ -3,6 +3,7 @@ import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import { fillField } from "../../../tests/date-fields";
+import { SessionRuntime } from "../auth/session-runtime";
 import { supplierFixture } from "../suppliers/supplier.fixtures";
 import {
   copperPipe, purchaseOrderFixture as order, purchaseOrderPayload as payload, serviceValve, summaryOf, withoutPrices,
@@ -48,6 +49,29 @@ function server(post: Post, orders: PurchaseOrder[] = [], prices = true) {
 
 const calls = (fetcher: ReturnType<typeof vi.fn<typeof fetch>>, path: string) =>
   fetcher.mock.calls.filter(([url, init]) => new URL(String(url)).pathname === path && init?.method !== "POST").length;
+
+function held() {
+  let resolve!: (response: Response) => void;
+  const promise = new Promise<Response>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+const sessionRequired = () => Response.json({ code: "SESSION_REQUIRED" }, { status: 401 });
+const settle = () => act(() => new Promise(resolve => setTimeout(resolve, 50)));
+const pendingLine = "Tienes un artículo sin agregar. Agrégalo a la orden o descártalo antes de revisar.";
+
+// The runtime closes the session on "omega:session-required", like the app shell does.
+async function activeSession(fetcher: ReturnType<typeof vi.fn<typeof fetch>>, id: number) {
+  const base = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (input, init) => new URL(String(input)).pathname === "/api/auth/session"
+    ? Response.json({ user: { id, displayName: "Finanzas Demo", role: "finance" },
+        idleExpiresAt: new Date(Date.now() + 30 * 60_000).toISOString(), expiresAt: new Date(Date.now() + 8 * 3600_000).toISOString() })
+    : base(input, init));
+  const runtime = new SessionRuntime();
+  const stop = runtime.start();
+  await waitFor(() => expect(runtime.snapshot().state).toBe("active"));
+  return { runtime, stop };
+}
 
 function open(role: PurchaseOrderRole) {
   const router = createMemoryRouter([
@@ -122,6 +146,7 @@ it("validates the draft, previews the net total and registers the order for Fina
   await fillOrder(user);
   await addLine(user, "CU-14 · Cañería de cobre 1/4 (M)", "1", "1");
   expect(screen.getByText(/Este artículo ya está en la orden/)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Descartar artículo" }));
   const draft = within(screen.getByRole("table", { name: "Artículos de la orden (2)" }));
   expect(draft.getByText("12,5")).toBeVisible();
   expect(draft.getByText("$1.990,50")).toBeVisible();
@@ -303,4 +328,97 @@ it("shows totals to Gerencia without a create action and searches by number or s
   expect(screen.queryByRole("button", { name: "Nueva orden de compra" })).not.toBeInTheDocument();
   await user.type(screen.getByLabelText("Buscar por número o proveedor", { exact: true }), "  PRV-01 {Enter}");
   await waitFor(() => expect(fetcher.mock.calls.some(([url]) => new URL(String(url)).searchParams.get("q") === "PRV-01")).toBe(true));
+});
+
+it("asks to add or discard an article still being edited before the review", async () => {
+  const { posts } = server((_body, _count, store) => created(store));
+  const user = userEvent.setup();
+  open("finance");
+  await user.click(await screen.findByRole("button", { name: "Nueva orden de compra" }));
+  fillField("Número de orden", "OC-DEMO-0001");
+  fillField("Fecha de la orden", "2026-12-12");
+  await choose(user, /Selecciona un proveedor activo/, "PRV-01 · Refrigeración Sur Demo SpA");
+  fillField("Notas (opcional)", "Entrega en bodega central");
+  expect(screen.getByRole("button", { name: "Descartar artículo" })).toBeDisabled();
+  await addLine(user, "CU-14 · Cañería de cobre 1/4 (M)", "12,5", "1990,50");
+
+  fillField("Precio unitario neto (CLP)", "100");
+  await user.click(screen.getByRole("button", { name: "Revisar orden" }));
+  expect(await screen.findByText("Revisa los campos señalados antes de continuar.")).toHaveFocus();
+  expect(screen.getByText(pendingLine)).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Descartar artículo" }));
+  expect(screen.getByLabelText("Precio unitario neto (CLP)", { exact: true })).toHaveValue("");
+  expect(screen.queryByText(pendingLine)).not.toBeInTheDocument();
+  await review(user);
+  expect(screen.getByRole("table", { name: "Artículos (1)" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Volver a editar" }));
+
+  await choose(user, /Selecciona un artículo activo/, "VAL-01 · Válvula de servicio (UN)");
+  fillField("Cantidad", "4");
+  fillField("Precio unitario neto (CLP)", "3500");
+  await user.click(screen.getByRole("button", { name: "Revisar orden" }));
+  expect(await screen.findByText(pendingLine)).toBeVisible();
+  expect(screen.queryByRole("heading", { name: "Revisa la orden antes de registrarla" })).not.toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Agregar a la orden" }));
+  await review(user);
+  expect(screen.getByRole("table", { name: "Artículos (2)" })).toBeVisible();
+  await user.click(screen.getByRole("button", { name: "Confirmar y registrar" }));
+  expect(await screen.findByText("Orden OC-DEMO-0001 registrada.")).toBeVisible();
+  expect(posts()).toEqual([payload]);
+});
+
+it("keeps a newer session when a closed form gets a late 401 and still ends the current one", async () => {
+  const late = held();
+  const { fetcher, posts } = server((_body, count) => count === 1 ? late.promise : sessionRequired());
+  const user = userEvent.setup();
+  const first = open("finance");
+  await fillOrder(user);
+  await review(user);
+  await user.click(screen.getByRole("button", { name: "Confirmar y registrar" }));
+  await waitFor(() => expect(posts()).toHaveLength(1));
+  first.unmount();
+
+  const { runtime, stop } = await activeSession(fetcher, 9);
+  try {
+    late.resolve(sessionRequired());
+    await settle();
+    expect(runtime.snapshot()).toMatchObject({ state: "active", session: { user: { id: 9 } } });
+
+    open("finance");
+    await fillOrder(user);
+    await review(user);
+    await user.click(screen.getByRole("button", { name: "Confirmar y registrar" }));
+    expect(await screen.findByText("Tu sesión terminó. Inicia sesión de nuevo para continuar.")).toBeVisible();
+    expect(runtime.snapshot().state).toBe("anonymous");
+  } finally {
+    stop();
+    localStorage.clear();
+  }
+});
+
+it("starts no order read once the form closes during a lookup", async () => {
+  const lookup = held();
+  const { fetcher } = server((_body, _count, store) => {
+    store.orders.push(order);
+    throw new TypeError("Response lost after commit");
+  });
+  const base = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation(async (input, init) => new URL(String(input)).searchParams.has("orderNumber") ? lookup.promise : base(input, init));
+  const expired = vi.fn();
+  window.addEventListener("omega:session-required", expired);
+  try {
+    const user = userEvent.setup();
+    const view = open("finance");
+    await fillOrder(user);
+    await review(user);
+    await user.click(screen.getByRole("button", { name: "Confirmar y registrar" }));
+    expect(await screen.findByText("Verificando si la orden quedó registrada…")).toBeVisible();
+    view.unmount();
+    lookup.resolve(Response.json({ items: [summaryOf(order)], total: 1, limit: 20, offset: 0 }));
+    await settle();
+    expect(calls(fetcher, "/api/purchase-orders/7")).toBe(0);
+    expect(expired).not.toHaveBeenCalled();
+  } finally {
+    window.removeEventListener("omega:session-required", expired);
+  }
 });

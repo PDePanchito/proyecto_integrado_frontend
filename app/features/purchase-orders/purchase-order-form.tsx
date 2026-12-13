@@ -1,5 +1,5 @@
 import { Button, FieldError, Label, ListBox, Select } from "@heroui/react";
-import { useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { CollectionFeedback } from "../../components/collection-feedback";
 import { LabeledField } from "../../components/labeled-field";
 import { AppError } from "../../lib/http/errors";
@@ -32,6 +32,7 @@ const explainSuppliers = (error: unknown) => ({ message: supplierError(error) })
 const explainItems = (error: unknown) => ({ message: explainPurchaseOrderError(error) });
 const conflictMessage = "Ya existe otra orden con este número y un contenido distinto. Usa otro número o revisa la orden existente.";
 const lineFields = /^lines(?:\.|$)/;
+const pendingLineMessage = "Tienes un artículo sin agregar. Agrégalo a la orden o descártalo antes de revisar.";
 
 function ChoiceSelect<T extends Choice>({ label, options, selected, onChange, error, placeholder, disabled }: {
   label: string; options: T[]; selected?: T; onChange: (value: T) => void; error?: string; placeholder: string; disabled: boolean;
@@ -92,6 +93,7 @@ export function PurchaseOrderForm({ onLockedChange, onCreated }: {
   const busy = useRef(false);
   const notice = useRef<HTMLParagraphElement>(null);
   const reviewHeading = useRef<HTMLHeadingElement>(null);
+  const lifetime = useRef<AbortSignal>(undefined);
 
   const supplierRequest = useMemo(() => (signal: AbortSignal) => listSuppliers({
     page: supplierQuery.offset / supplierPageSize + 1, q: supplierQuery.q, isActive: true,
@@ -105,7 +107,14 @@ export function PurchaseOrderForm({ onLockedChange, onCreated }: {
   const itemChoices = itemPage?.items.map(item => ({ id: String(item.id), label: `${item.itemCode} · ${item.name} (${item.unit})`, option: item })) ?? [];
   const locked = phase.kind !== "idle" && phase.kind !== "conflict";
   const editing = !review && !locked;
+  const lineInProgress = Boolean(lineItem || quantity.trim() || unitPrice.trim());
 
+  // A late answer to a closed form must not end a session opened afterwards or start another read.
+  useEffect(() => {
+    const controller = new AbortController();
+    lifetime.current = controller.signal;
+    return () => controller.abort();
+  }, []);
   useLayoutEffect(() => { if (feedback) notice.current?.focus(); }, [feedback]);
   useLayoutEffect(() => { if (review) reviewHeading.current?.focus(); }, [review]);
 
@@ -127,13 +136,20 @@ export function PurchaseOrderForm({ onLockedChange, onCreated }: {
     if (lineItem?.option.unit === "UN" && !/^\d+$/.test(quantity.trim())) next.quantity = purchaseOrderMessages.wholeQuantity;
     else if (!normalizedQuantity) next.quantity = purchaseOrderMessages.quantity;
     if (!normalizedPrice) next.unitPrice = purchaseOrderMessages.unitPrice;
-    setErrors(current => ({ ...without(current, key => ["lineItem", "quantity", "unitPrice", "lines"].includes(key)), ...next }));
+    setErrors(current => ({ ...without(current, key => ["lineItem", "quantity", "unitPrice", "lines", "pendingLine"].includes(key)), ...next }));
     if (Object.keys(next).length || !lineItem || !normalizedQuantity || !normalizedPrice) return;
     setLines(current => [...current, { item: lineItem.option, quantity: normalizedQuantity, unitPrice: normalizedPrice }]);
     setLineItem(undefined);
     setQuantity("");
     setUnitPrice("");
     setFeedback("");
+  }
+
+  function discardLine() {
+    setLineItem(undefined);
+    setQuantity("");
+    setUnitPrice("");
+    clear("lineItem", "quantity", "unitPrice", "pendingLine");
   }
 
   function removeLine(index: number) {
@@ -155,6 +171,7 @@ export function PurchaseOrderForm({ onLockedChange, onCreated }: {
     if (!isBusinessDate(orderDate)) next.orderDate = purchaseOrderMessages.orderDate;
     if (text.length > notesLimit || /\p{Cc}/u.test(text)) next.notes = purchaseOrderMessages.notes;
     if (!lines.length) next.lines = purchaseOrderMessages.lines;
+    if (lineInProgress) next.pendingLine = pendingLineMessage;
     setErrors(next);
     if (Object.keys(next).length || !supplier) {
       setFeedback("Revisa los campos señalados antes de continuar.");
@@ -193,11 +210,11 @@ export function PurchaseOrderForm({ onLockedChange, onCreated }: {
   }
 
   // The order number is unique, so the saved order under that number decides the outcome of an uncertain send.
-  async function recover(payload: PurchaseOrderPayload, rejection?: unknown) {
+  async function recover(payload: PurchaseOrderPayload, signal: AbortSignal, rejection?: unknown) {
     setPhase({ kind: "checking" });
     onLockedChange(true);
     try {
-      const result = await recoverPurchaseOrder(payload);
+      const result = await recoverPurchaseOrder(payload, signal);
       if (result.kind === "match") finish(result.order, true);
       else if (result.kind === "conflict") {
         setReview(undefined);
@@ -207,7 +224,7 @@ export function PurchaseOrderForm({ onLockedChange, onCreated }: {
       } else if (rejection) reject(rejection);
       else setPhase({ kind: "missing" });
     } catch (error) {
-      setPhase({ kind: "unconfirmed", message: explainPurchaseOrderError(error) });
+      if (!signal.aborted) setPhase({ kind: "unconfirmed", message: explainPurchaseOrderError(error) });
     }
   }
 
@@ -222,20 +239,25 @@ export function PurchaseOrderForm({ onLockedChange, onCreated }: {
   }
 
   const send = (replaying: boolean) => run(async () => {
-    if (!review) return;
+    const signal = lifetime.current;
+    if (!review || !signal) return;
     setPhase({ kind: "sending" });
     onLockedChange(true);
     try {
-      finish(await createPurchaseOrder(review), false);
+      finish(await createPurchaseOrder(review, signal), false);
     } catch (error) {
+      if (signal.aborted) return;
       const uncertain = isUncertainPurchaseOrderWrite(error, replaying);
       // A rejected first send saved nothing. A replay only rejects after the lookup shows the first send is not stored.
       if (!replaying && !uncertain) reject(error);
-      else await recover(review, uncertain ? undefined : error);
+      else await recover(review, signal, uncertain ? undefined : error);
     }
   });
 
-  const check = () => run(async () => { if (review) await recover(review); });
+  const check = () => run(async () => {
+    const signal = lifetime.current;
+    if (review && signal) await recover(review, signal);
+  });
 
   const supplierFeedback = suppliers.read.state === "loading"
     ? <CollectionFeedback state="loading" message="Cargando proveedores activos…" />
@@ -306,8 +328,12 @@ export function PurchaseOrderForm({ onLockedChange, onCreated }: {
         <LabeledField label="Precio unitario neto (CLP)" name="unitPrice" inputMode="decimal" value={unitPrice} isDisabled={!editing}
           error={errors.unitPrice} hint="Sin IVA ni separador de miles; hasta dos decimales."
           onChange={value => { setUnitPrice(value); clear("unitPrice"); }} />
-        <Button type="button" variant="secondary" className="min-h-11 justify-self-start sm:col-span-2" isDisabled={!editing}
-          onPress={addLine}>Agregar a la orden</Button>
+        <div className="flex flex-wrap gap-2 sm:col-span-2">
+          <Button type="button" variant="secondary" className="min-h-11" isDisabled={!editing} onPress={addLine}>Agregar a la orden</Button>
+          <Button type="button" variant="secondary" className="min-h-11" isDisabled={!editing || !lineInProgress}
+            onPress={discardLine}>Descartar artículo</Button>
+        </div>
+        {errors.pendingLine && <p className="text-sm text-danger sm:col-span-2">{errors.pendingLine}</p>}
       </fieldset>
 
       <div className="grid min-w-0 gap-2 sm:col-span-2">

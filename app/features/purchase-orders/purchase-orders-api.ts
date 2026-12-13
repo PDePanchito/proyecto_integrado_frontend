@@ -285,13 +285,13 @@ export async function recoverPurchaseOrder(payload: PurchaseOrderPayload, signal
   return { kind: matchesSubmission(order, payload) ? "match" : "conflict", order };
 }
 
-export async function createPurchaseOrder(payload: PurchaseOrderPayload) {
+export async function createPurchaseOrder(payload: PurchaseOrderPayload, signal?: AbortSignal) {
   checkPayload(payload);
   return request("purchase-orders", createAction, createNotFound, body => {
     const order = decodePurchaseOrder(body, true);
     if (!matchesSubmission(order, payload)) throw new Error("Unexpected purchase order receipt");
     return order;
-  }, { body: payload });
+  }, { body: payload, signal });
 }
 
 export async function listItemOptions({ q, offset = 0, signal }: { q?: string; offset?: number; signal?: AbortSignal }) {
