@@ -148,11 +148,13 @@ export function createJobCostsApi() {
       });
       if (!response.ok) {
         await response.body?.cancel().catch(() => undefined);
+        signal.throwIfAborted();
         throw responseError(response, action);
       }
       const contentType = response.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase();
-      if (response.status !== 200 || (contentType && contentType !== reportMimeTypes[format])) {
+      if (response.status !== 200 || contentType !== reportMimeTypes[format]) {
         await response.body?.cancel().catch(() => undefined);
+        signal.throwIfAborted();
         throw new AppError("INVALID_RESPONSE", action, {
           reason: "el archivo devuelto por el servidor no corresponde al formato esperado",
           recovery: "Actualiza los costos e inténtalo nuevamente.",

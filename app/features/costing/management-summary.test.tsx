@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, Outlet, RouterProvider } from "react-router";
 import { afterEach, expect, it, vi } from "vitest";
 import type { SessionView } from "../auth/session";
+import { SessionBoundary } from "../auth/session-boundary";
 import type { NavigationRole } from "../navigation/role-navigation";
 import ProtectedSection from "../navigation/protected-route";
 import { formatClp, formatDecimal, ManagementSummary } from "./management-summary";
@@ -365,7 +366,7 @@ it("exports Excel and PDF reports for the selected job and handles failures with
   vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
   const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
 
-  let exportMode: "ok" | "forbidden" | "html" | "401" = "ok";
+  let exportMode: "ok" | "forbidden" | "html" | "missingMime" | "401" = "ok";
   const fetcher = vi.fn(async (input: RequestInfo | URL) => {
     const url = new URL(String(input), window.location.origin);
     if (url.pathname === "/api/audit/events") return Response.json({ items: [], total: 0, limit: 20, offset: 0 });
@@ -375,6 +376,7 @@ it("exports Excel and PDF reports for the selected job and handles failures with
       if (exportMode === "forbidden") return new Response(JSON.stringify({ code: "FORBIDDEN" }), { status: 403 });
       if (exportMode === "401") return new Response(JSON.stringify({ code: "SESSION_REQUIRED" }), { status: 401 });
       if (exportMode === "html") return new Response("<html>error</html>", { status: 200, headers: { "content-type": "text/html" } });
+      if (exportMode === "missingMime") return new Response(new Uint8Array([37, 80, 68, 70]), { status: 200 });
       const format = url.searchParams.get("format");
       if (format === "xlsx") {
         return new Response(new Uint8Array([80, 75, 3, 4]), {
@@ -424,10 +426,129 @@ it("exports Excel and PDF reports for the selected job and handles failures with
     await userEvent.click(within(summary3).getByRole("button", { name: "Exportar PDF" }));
     expect(await within(summary3).findByRole("alert")).toHaveTextContent(/formato esperado/i);
 
+    exportMode = "missingMime";
+    await userEvent.click(within(summary3).getByRole("button", { name: "Exportar PDF" }));
+    expect(await within(summary3).findByRole("alert")).toHaveTextContent(/formato esperado/i);
+    expect(anchorClick).toHaveBeenCalledTimes(2);
+
     exportMode = "401";
     await userEvent.click(within(summary3).getByRole("button", { name: "Exportar PDF" }));
     await waitFor(() => expect(sessionEvents).toHaveBeenCalledTimes(1));
   } finally {
     window.removeEventListener("omega:session-required", sessionEvents);
   }
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  const promise = new Promise<T>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+it("cancels pending export when SessionBoundary suspends, ignores late 200 and 401, allows retry, and expires on active 401", async () => {
+  const createObjectUrl = vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:mock-report");
+  vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+  const anchorClick = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  const session: SessionView = {
+    user: { id: 10, role: "management", displayName: "Gerencia Demo" },
+    idleExpiresAt: new Date(Date.now() + 1_800_000).toISOString(),
+    expiresAt: new Date(Date.now() + 28_800_000).toISOString(),
+  };
+  let pendingExport: ReturnType<typeof deferred<Response>> | undefined;
+  let sessionReply: ReturnType<typeof deferred<Response>> | undefined;
+  let nextExportMode: "defer" | "pdf" | "active401" = "defer";
+
+  const fetcher = vi.fn(async (input: RequestInfo | URL) => {
+    const url = new URL(String(input), window.location.origin);
+    if (url.pathname === "/api/auth/session") return sessionReply ? sessionReply.promise : Response.json(session);
+    if (url.pathname === "/api/auth/session/activity") return Response.json(session);
+    if (url.pathname === "/api/auth/logout") return new Response(null, { status: 204 });
+    if (url.pathname === "/api/audit/events") return Response.json({ items: [], total: 0, limit: 20, offset: 0 });
+    if (url.pathname === "/api/jobs") return Response.json({ items: [job3], total: 1, limit: 20, offset: 0 });
+    if (url.pathname === "/api/jobs/3/costs") return Response.json(obra3Costs);
+    if (url.pathname === "/api/jobs/3/costs/export") {
+      if (nextExportMode === "active401") return new Response(JSON.stringify({ code: "SESSION_REQUIRED" }), { status: 401 });
+      if (nextExportMode === "pdf") {
+        return new Response(new Uint8Array([37, 80, 68, 70]), {
+          status: 200,
+          headers: { "content-type": "application/pdf", "content-disposition": 'attachment; filename="costos-OBR-003.pdf"' },
+        });
+      }
+      pendingExport = deferred<Response>();
+      return pendingExport.promise;
+    }
+    throw new Error(`Unexpected request: ${url.pathname}`);
+  });
+  vi.stubGlobal("fetch", fetcher);
+
+  const router = createMemoryRouter([{
+    Component: SessionBoundary,
+    HydrateFallback: () => null,
+    children: [
+      { path: "panel/:section", Component: ProtectedSection },
+      { path: "/", element: <h1>Inicio</h1> },
+    ],
+  }], { initialEntries: ["/panel/summary"] });
+  render(<main id="contenido"><RouterProvider router={router} /></main>);
+
+  await screen.findByText("OBR-003");
+  await userEvent.click(screen.getByRole("button", { name: "Ver costos" }));
+  const summary3 = await screen.findByRole("region", { name: /Resumen financiero · OBR-003/ });
+  await within(summary3).findByText("$85.000 CLP");
+
+  // 1) Late 200 after visibilitychange suspension must not trigger download, and resuming unlocks retry.
+  await userEvent.click(within(summary3).getByRole("button", { name: "Exportar PDF" }));
+  await waitFor(() => expect(pendingExport).toBeDefined());
+  sessionReply = deferred<Response>();
+  vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+  expect(summary3).not.toBeVisible();
+
+  await act(async () => {
+    pendingExport!.resolve(new Response(new Uint8Array([37, 80, 68, 70]), {
+      status: 200,
+      headers: { "content-type": "application/pdf", "content-disposition": 'attachment; filename="costos-OBR-003.pdf"' },
+    }));
+  });
+  expect(anchorClick).not.toHaveBeenCalled();
+  expect(createObjectUrl).not.toHaveBeenCalled();
+
+  vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    sessionReply!.resolve(Response.json(session));
+  });
+  sessionReply = undefined;
+  await waitFor(() => expect(summary3).toBeVisible());
+  await waitFor(() => expect(within(summary3).getByRole("button", { name: "Exportar PDF" })).toBeEnabled());
+
+  // 2) Late 401 after visibilitychange suspension must not terminate the resumed session.
+  pendingExport = undefined;
+  await userEvent.click(within(summary3).getByRole("button", { name: "Exportar PDF" }));
+  await waitFor(() => expect(pendingExport).toBeDefined());
+  sessionReply = deferred<Response>();
+  vi.spyOn(document, "hidden", "get").mockReturnValue(true);
+  await act(async () => { document.dispatchEvent(new Event("visibilitychange")); });
+
+  await act(async () => {
+    pendingExport!.resolve(new Response(JSON.stringify({ code: "SESSION_REQUIRED" }), { status: 401 }));
+  });
+  vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+  await act(async () => {
+    document.dispatchEvent(new Event("visibilitychange"));
+    sessionReply!.resolve(Response.json(session));
+  });
+  sessionReply = undefined;
+  await waitFor(() => expect(summary3).toBeVisible());
+  expect(screen.queryByRole("heading", { name: "Iniciar sesión" })).toBeNull();
+
+  // Retry succeeds cleanly once back in active session.
+  nextExportMode = "pdf";
+  await userEvent.click(within(summary3).getByRole("button", { name: "Exportar PDF" }));
+  await waitFor(() => expect(anchorClick).toHaveBeenCalledTimes(1));
+
+  // 3) Active (non-suspended) 401 closes the session and demands sign-in.
+  nextExportMode = "active401";
+  await userEvent.click(within(summary3).getByRole("button", { name: "Exportar Excel" }));
+  expect(await screen.findByRole("heading", { name: "Iniciar sesión" })).toBeVisible();
 });

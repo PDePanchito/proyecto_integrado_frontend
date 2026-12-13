@@ -13,6 +13,7 @@ import { registerLinkStyle } from "../jobs/job-pagination";
 import { jobPageSize } from "../jobs/job-query";
 import { validateSearch } from "../jobs/job-validation";
 import { useJobRead } from "../jobs/use-job-read";
+import { useFileAction } from "../files/use-file-action";
 import type { NavigationRole } from "../navigation/role-navigation";
 import { createJobCostsApi, type CostReportFormat, type JobCosts } from "./job-costs-api";
 
@@ -143,8 +144,8 @@ function SelectedJobCosts({
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const headingId = useId();
-  const exportAbortRef = useRef<AbortController | null>(null);
-  const [exportingFormat, setExportingFormat] = useState<CostReportFormat | null>(null);
+  const { cancel: cancelExport, run: runExport, busy: exporting, disabled: exportDisabled } = useFileAction();
+  const [activeFormat, setActiveFormat] = useState<CostReportFormat | null>(null);
   const [exportError, setExportError] = useState<string>();
   const request = useMemo(
     () => (allowed ? (signal: AbortSignal) => costsApi.get(job.id, signal) : undefined),
@@ -154,41 +155,37 @@ function SelectedJobCosts({
 
   useEffect(() => {
     headingRef.current?.focus();
-    setExportingFormat(null);
+    setActiveFormat(null);
     setExportError(undefined);
     return () => {
-      exportAbortRef.current?.abort();
-      exportAbortRef.current = null;
+      cancelExport();
     };
-  }, [job.id]);
+  }, [job.id, cancelExport]);
 
-  async function handleExport(format: CostReportFormat) {
-    if (!allowed || read.state !== "ready" || exportingFormat !== null) return;
-    exportAbortRef.current?.abort();
-    const controller = new AbortController();
-    exportAbortRef.current = controller;
-    setExportingFormat(format);
+  function handleExport(format: CostReportFormat) {
+    if (!allowed || read.state !== "ready" || exportDisabled) return;
+    setActiveFormat(format);
     setExportError(undefined);
-    try {
-      const { blob, filename } = await costsApi.exportReport(job.id, format, controller.signal);
-      if (controller.signal.aborted) return;
-      saveDownloadedBlob(blob, filename);
-    } catch (error) {
-      if (controller.signal.aborted) return;
-      setExportError(
-        error instanceof AppError
-          ? error.message
-          : format === "xlsx"
-            ? "No se pudo exportar el reporte en Excel."
-            : "No se pudo exportar el reporte en PDF.",
-      );
-    } finally {
-      if (exportAbortRef.current === controller) {
-        exportAbortRef.current = null;
-        setExportingFormat(null);
-      }
-    }
+    void runExport(
+      signal => costsApi.exportReport(job.id, format, signal),
+      ({ blob, filename }) => {
+        setActiveFormat(null);
+        saveDownloadedBlob(blob, filename);
+      },
+      error => {
+        setActiveFormat(null);
+        setExportError(
+          error instanceof AppError
+            ? error.message
+            : format === "xlsx"
+              ? "No se pudo exportar el reporte en Excel."
+              : "No se pudo exportar el reporte en PDF.",
+        );
+      },
+    );
   }
+
+  const exportingFormat = exporting ? activeFormat : null;
 
   return (
     <section
@@ -219,8 +216,8 @@ function SelectedJobCosts({
             variant="secondary"
             size="sm"
             className="min-h-11"
-            isDisabled={read.state !== "ready" || exportingFormat !== null}
-            onPress={() => void handleExport("xlsx")}
+            isDisabled={read.state !== "ready" || exportDisabled}
+            onPress={() => handleExport("xlsx")}
           >
             {exportingFormat === "xlsx" ? "Exportando Excel…" : "Exportar Excel"}
           </Button>
@@ -228,8 +225,8 @@ function SelectedJobCosts({
             variant="secondary"
             size="sm"
             className="min-h-11"
-            isDisabled={read.state !== "ready" || exportingFormat !== null}
-            onPress={() => void handleExport("pdf")}
+            isDisabled={read.state !== "ready" || exportDisabled}
+            onPress={() => handleExport("pdf")}
           >
             {exportingFormat === "pdf" ? "Exportando PDF…" : "Exportar PDF"}
           </Button>
