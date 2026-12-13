@@ -1,12 +1,15 @@
 import { Link, Navigate, useOutletContext, type MetaFunction } from "react-router";
 import type { SessionView } from "../features/auth/session";
-import { profiles } from "../features/navigation/role-navigation";
+import { destinations, profiles } from "../features/navigation/role-navigation";
 
 export const meta: MetaFunction = () => [{ title: "Inicio · Omega FYAG" }];
 
 export default function Index() {
   const session = useOutletContext<SessionView | undefined>();
-  if (session) return <Navigate replace to={`/panel/${profiles[session.user.role].sections[0]}`} />;
+  if (session) {
+    const landing = destinations(session.user.role)[0];
+    return <Navigate replace to={landing.target ?? `/panel/${landing.id}`} />;
+  }
   if (!import.meta.env.DEV) {
     return (
       <section>
