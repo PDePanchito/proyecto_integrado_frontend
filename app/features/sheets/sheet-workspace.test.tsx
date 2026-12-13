@@ -158,7 +158,7 @@ it("removes a confirmation portal during suspension while preserving the draft",
   open({ boundary: true }); await edit(); fill("Horas trabajadas", "2");
   await userEvent.click(screen.getByRole("button", { name: "Volver a las hojas" })); await screen.findByRole("alertdialog");
   await offline(); expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(); await online(); await form();
-  expect(screen.getByLabelText("Horas trabajadas")).toHaveValue("2"); expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  expect(screen.getByLabelText("Horas trabajadas")).toHaveValue("2"); expect(screen.getByRole("alertdialog")).toHaveAccessibleName("Conexión restablecida");
 });
 it("prevents duplicate creation clicks while a request is pending", async () => {
   const { create } = open(); let release!: (r: Response) => void; create.mockReturnValueOnce(new Promise(resolve => { release = resolve; }));

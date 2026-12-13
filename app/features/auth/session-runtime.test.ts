@@ -78,7 +78,8 @@ it("shares a pending foreground verification across resume events and checks aga
 
 it("aborts verification on disconnect and ignores its result after a fresh read starts", async () => {
   const online = vi.spyOn(navigator, "onLine", "get").mockReturnValue(true);
-  read.mockResolvedValueOnce(view("Initial user"));
+  const initial = view("Initial user");
+  read.mockResolvedValueOnce(initial);
   const { runtime, stop } = start();
 
   try {
@@ -102,10 +103,10 @@ it("aborts verification on disconnect and ignores its result after a fresh read 
     await interrupted.promise;
     expect(runtime.snapshot()).toMatchObject({ state: "active", suspended: "checking" });
 
-    const verified = view("Verified after reconnect");
+    const verified = { ...initial, user: { ...initial.user, displayName: "Verified after reconnect" } };
     reconnected.resolve(verified);
     await reconnected.promise;
-    expect(runtime.snapshot()).toEqual({ state: "active", session: verified, suspended: false });
+    expect(runtime.snapshot()).toEqual({ state: "active", session: verified, suspended: false, reconnection: 1 });
   } finally {
     stop();
   }

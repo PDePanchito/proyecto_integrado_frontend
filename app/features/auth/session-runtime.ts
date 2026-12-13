@@ -12,9 +12,14 @@ type SessionLookup = "verification" | "refresh" | "activity";
 
 type Access = typeof checking
   | { state: "anonymous"; message?: string }
-  | { state: "active"; session: SessionView; suspended: false | "checking" | "offline" }
+  | { state: "active"; session: SessionView; suspended: false | "checking" | "offline"; reconnection?: number }
+  | { state: "offline" }
   | { state: "unavailable"; message: string }
   | { state: "logout"; busy: boolean; message: string };
+
+export function sessionIdentity(session: SessionView) {
+  return [session.user.id, session.user.role, session.expiresAt].join(":");
+}
 
 function deadline(session: SessionView) {
   return Math.min(Date.parse(session.idleExpiresAt), Date.parse(session.expiresAt));
@@ -34,6 +39,8 @@ export class SessionRuntime {
   private loggingOut = false;
   private storageReady = false;
   private wasActive = false;
+  private disconnectedSession?: SessionView;
+  private reconnectionCount = 0;
 
   snapshot = () => this.access;
   subscribe = (listener: () => void) => {
@@ -48,6 +55,12 @@ export class SessionRuntime {
       const remaining = deadline(access.session) - Date.now();
       if (remaining <= 0) return this.expire();
       this.timer = setTimeout(() => this.expire(), remaining);
+      if (access.suspended === "offline" && this.access.state === "active" &&
+          sessionIdentity(this.access.session) === sessionIdentity(access.session)) {
+        this.disconnectedSession ??= this.access.session;
+      }
+    } else {
+      this.disconnectedSession = undefined;
     }
     this.access = access;
     this.listeners.forEach(listener => listener());
@@ -65,7 +78,7 @@ export class SessionRuntime {
 
   private suspend = (reason: "checking" | "offline" = "checking") => {
     this.request?.controller.abort();
-    if (this.access.state === "active") this.show({ ...this.access, suspended: reason });
+    if (this.access.state === "active") this.show({ state: "active", session: this.access.session, suspended: reason });
   };
 
   private async lookup(kind: SessionLookup) {
@@ -77,7 +90,13 @@ export class SessionRuntime {
     try {
       const session = await (activity ? recordActivity : readSession)(controller.signal);
       if (controller.signal.aborted || this.pendingLogout()) return;
-      this.show({ state: "active", session, suspended: !navigator.onLine ? "offline" : document.hidden ? "checking" : false });
+      const suspended = !navigator.onLine ? "offline" : document.hidden ? "checking" : false;
+      const disconnected = this.disconnectedSession;
+      const sameSession = disconnected && sessionIdentity(disconnected) === sessionIdentity(session)
+        && deadline(disconnected) > Date.now();
+      const reconnection = !suspended && !activity && sameSession ? ++this.reconnectionCount : undefined;
+      if (!sameSession || !suspended) this.disconnectedSession = undefined;
+      this.show({ state: "active", session, suspended, ...(reconnection === undefined ? {} : { reconnection }) });
       if (activity) this.channel?.postMessage("changed");
     } catch (error) {
       if (controller.signal.aborted) return;
@@ -111,6 +130,7 @@ export class SessionRuntime {
     // Multiple browser events can describe the same return to the foreground.
     if (reusePending && this.request?.kind === "verification" && !this.request.controller.signal.aborted &&
         (this.access.state !== "active" || Date.now() < deadline(this.access.session))) return;
+    if (this.access.state === "offline") this.show(checking);
     this.suspend();
     await this.lookup("verification");
   }
@@ -122,8 +142,7 @@ export class SessionRuntime {
 
   private offline = () => {
     this.suspend("offline");
-    if (this.access.state !== "active" && this.access.state !== "anonymous" && this.access.state !== "logout")
-      this.show({ state: "unavailable", message: "Tu dispositivo está sin conexión. Conéctate a internet para verificar tu sesión." });
+    if (this.access.state === "checking" || this.access.state === "unavailable") this.show({ state: "offline" });
   };
 
   onNavigation() {
@@ -204,7 +223,7 @@ export class SessionRuntime {
     window.addEventListener("omega:session-required", () => this.expire(), options);
     window.addEventListener("offline", this.offline, options);
     window.addEventListener("online", resume, options);
-    const maskBeforeSnapshot = () => flushSync(this.suspend);
+    const maskBeforeSnapshot = () => flushSync(() => navigator.onLine ? this.suspend() : this.offline());
     window.addEventListener("pagehide", maskBeforeSnapshot, options);
     window.addEventListener("pageshow", event => { if (event.persisted) resume(); }, options);
     window.addEventListener("focus", resume, options);

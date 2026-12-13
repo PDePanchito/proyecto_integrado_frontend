@@ -67,7 +67,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
 export default function App() {
   const mode = useLoaderData<typeof loader>();
   return (
-    <DefaultLayout>
+    <DefaultLayout showConnectionNotice={mode !== "enabled"}>
       {mode === "enabled" && <SessionBoundary />}
       {mode === "disabled" && <Outlet />}
       {mode === "unavailable" && <h1>El acceso a Omega no está disponible. Contacta a la persona administradora.</h1>}

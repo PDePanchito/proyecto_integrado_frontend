@@ -124,7 +124,7 @@ it("keeps the original after a validation rejection without offering to edit sig
 it("hides the selector and correction portals until delayed sheet revalidation finishes", async () => {
   const context = start(), pending = deferred<Response>(); await open(); await userEvent.click(screen.getByRole("button", { name: "Crear corrección" }));
   await offline(); context.read.mockReturnValueOnce(pending.promise); await online(); await waitFor(() => expect(context.read).toHaveBeenCalledTimes(2));
-  expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(); expect(screen.queryByRole("button", { name: /Versión a consultar/ })).not.toBeInTheDocument();
+  expect(screen.getByRole("alertdialog")).toHaveAccessibleName("Conexión restablecida"); expect(screen.queryByRole("button", { name: /Versión a consultar/ })).not.toBeInTheDocument();
   await act(async () => pending.resolve(Response.json(context.value))); expect(await screen.findByRole("button", { name: "Crear corrección" })).toBeEnabled(); expect(context.correct).not.toHaveBeenCalled();
 });
 
