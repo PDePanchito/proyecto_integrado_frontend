@@ -56,7 +56,8 @@ it("lists items with preselected single warehouse stock for management and creat
 
   await userEvent.type(screen.getByRole("textbox", { name: /Código del artículo/ }), "art-002");
   await userEvent.type(screen.getByRole("textbox", { name: /Nombre del artículo/ }), "Filtro secador");
-  await userEvent.selectOptions(screen.getByLabelText(/Unidad de medida/), "M");
+  await userEvent.click(screen.getByRole("button", { name: /Unidad de medida/ }));
+  await userEvent.click(await screen.findByRole("option", { name: "Metros (M)" }));
   await userEvent.type(screen.getByRole("textbox", { name: /Precio de lista actual/ }), "6500");
   await userEvent.type(screen.getByRole("textbox", { name: "Descripción" }), "Cañería de prueba");
   await userEvent.click(screen.getByRole("button", { name: "Guardar artículo" }));
@@ -158,8 +159,9 @@ it("allows warehouse to read catalog and switch warehouses without exposing pric
   expect(screen.queryByRole("link", { name: "Nuevo artículo" })).toBeNull();
   expect(within(table).queryByText("Precio lista")).toBeNull();
 
-  const selector = await screen.findByLabelText("Bodega para consultar existencias");
-  await userEvent.selectOptions(selector, "8");
+  const selector = await screen.findByRole("button", { name: /Bodega para consultar existencias/ });
+  await userEvent.click(selector);
+  await userEvent.click(await screen.findByRole("option", { name: secondWarehouse.name }));
   expect(await within(table).findByText("12.000 UN")).toBeVisible();
 
   await userEvent.click(within(table).getByRole("link", { name: "ART-001" }));
@@ -370,8 +372,9 @@ it("keeps selected warehouse on detail refresh, refetches balance and thresholds
 
   open("/items/101", "management");
 
-  const selector = await screen.findByLabelText("Bodega para consultar existencias");
-  await userEvent.selectOptions(selector, "8");
+  const selector = await screen.findByRole("button", { name: /Bodega para consultar existencias/ });
+  await userEvent.click(selector);
+  await userEvent.click(await screen.findByRole("option", { name: secondWarehouse.name }));
 
   expect(await screen.findByText("12.000 UN")).toBeVisible();
   expect(screen.getByText("Normal")).toBeVisible();
@@ -380,7 +383,7 @@ it("keeps selected warehouse on detail refresh, refetches balance and thresholds
 
   expect(await screen.findByText("4.500 UN")).toBeVisible();
   expect(await screen.findByText("Crítico")).toBeVisible();
-  expect(screen.getByLabelText("Bodega para consultar existencias")).toHaveValue("8");
+  expect(screen.getByRole("button", { name: /Bodega para consultar existencias/ })).toHaveTextContent(secondWarehouse.name);
   expect(screen.getByText("15.000")).toBeVisible();
   expect(screen.getByText("5.000")).toBeVisible();
   expect(itemReads).toBe(2);
@@ -421,8 +424,9 @@ it("waits for both refreshed item thresholds and balance before displaying updat
 
   open("/items/101", "management");
 
-  const selector = await screen.findByLabelText("Bodega para consultar existencias");
-  await userEvent.selectOptions(selector, "8");
+  const selector = await screen.findByRole("button", { name: /Bodega para consultar existencias/ });
+  await userEvent.click(selector);
+  await userEvent.click(await screen.findByRole("option", { name: secondWarehouse.name }));
   expect(await screen.findByText("12.000 UN")).toBeVisible();
   expect(screen.getByText("Normal")).toBeVisible();
 
@@ -432,7 +436,7 @@ it("waits for both refreshed item thresholds and balance before displaying updat
   expect(await screen.findByText(/Actualizando datos y umbrales/)).toBeVisible();
   expect(screen.queryByText("Bajo")).toBeNull();
   expect(screen.queryByText("Normal")).toBeNull();
-  expect(screen.getByLabelText("Bodega para consultar existencias")).toHaveValue("8");
+  expect(screen.getByRole("button", { name: /Bodega para consultar existencias/ })).toHaveTextContent(secondWarehouse.name);
 
   await act(async () => {
     releaseItemRefresh(Response.json({ ...itemFixture, version: 2, minimumStock: "15.000", criticalStock: "5.000" }));
@@ -440,7 +444,7 @@ it("waits for both refreshed item thresholds and balance before displaying updat
 
   expect(await screen.findByText("4.500 UN")).toBeVisible();
   expect(screen.getByText("Crítico")).toBeVisible();
-  expect(screen.getByLabelText("Bodega para consultar existencias")).toHaveValue("8");
+  expect(screen.getByRole("button", { name: /Bodega para consultar existencias/ })).toHaveTextContent(secondWarehouse.name);
   expect(itemReads).toBe(2);
   expect(balanceReads).toBe(2);
 });

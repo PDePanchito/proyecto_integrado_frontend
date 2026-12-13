@@ -251,7 +251,7 @@ export default function ItemSearchRoute() {
 
               <QrScanner onDetected={handleQrScan} disabled={warehouseId === undefined} scopeKey={warehouseId} />
 
-              <form onSubmit={handleManualSubmit} className="grid gap-4 rounded-xl border border-separator p-4 sm:grid-cols-[1fr_auto] sm:items-end">
+              <form onSubmit={handleManualSubmit} className="grid gap-4 rounded-xl border border-separator p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-y-1 sm:[&>div]:row-[1/span_3] sm:[&>div]:grid sm:[&>div]:grid-rows-subgrid sm:[&_label]:self-end">
                 <LabeledField
                   name="itemCode"
                   label="Código del artículo (ingreso manual)"
@@ -265,7 +265,7 @@ export default function ItemSearchRoute() {
                   }}
                   autoComplete="off"
                 />
-                <Button type="submit" variant="secondary" className="min-h-11">
+                <Button type="submit" variant="secondary" className="min-h-11 w-full sm:w-auto sm:col-start-2 sm:row-start-2">
                   Buscar artículo
                 </Button>
               </form>

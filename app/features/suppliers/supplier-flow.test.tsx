@@ -340,7 +340,11 @@ it("commits the next page and starts its read while a root revalidation is pendi
   expect(rootLoader).toHaveBeenCalledTimes(2); expect(supplierCalls(fetcher)).toHaveLength(2);
 });
 const searchBox = () => screen.getByRole("textbox", { name: "Buscar por razón social, RUT o código" });
-const statusFilter = () => screen.getByRole("combobox", { name: "Estado" });
+const statusFilter = () => screen.getByRole("button", { name: /Estado$/ });
+async function chooseStatus(label: string) {
+  await userEvent.click(statusFilter());
+  await userEvent.click(await screen.findByRole("option", { name: label }));
+}
 const lastSearch = (fetcher: ReturnType<typeof vi.fn>) => Object.fromEntries(new URL(supplierCalls(fetcher).at(-1)![0]).searchParams);
 it("searches and filters by status, keeps both while paging and leaves the root loader alone", async () => {
   const rootLoader = vi.fn<LoaderFunction>().mockResolvedValue(null);
@@ -354,16 +358,16 @@ it("searches and filters by status, keeps both while paging and leaves the root 
   await userEvent.click(screen.getByRole("button", { name: "Buscar" }));
   await waitFor(() => expect(lastSearch(fetcher)).toEqual({ limit: "20", offset: "0", q: "66.666.666-6" }));
   expect(router.state.location.search).toBe("?q=66.666.666-6");
-  await userEvent.selectOptions(statusFilter(), "false");
+  await chooseStatus("Inactivos");
   await waitFor(() => expect(lastSearch(fetcher)).toEqual({ limit: "20", offset: "0", q: "66.666.666-6", isActive: "false" }));
   await userEvent.click(await screen.findByRole("button", { name: "Siguiente" }));
   expect(await screen.findByRole("link", { name: otherSupplier.legalName })).toBeVisible();
   expect(router.state.location.search).toBe("?q=66.666.666-6&isActive=false&page=2");
   expect(lastSearch(fetcher)).toEqual({ limit: "20", offset: "20", q: "66.666.666-6", isActive: "false" });
-  expect(searchBox()).toHaveValue("66.666.666-6"); expect(statusFilter()).toHaveValue("false");
+  expect(searchBox()).toHaveValue("66.666.666-6"); expect(statusFilter()).toHaveTextContent("Inactivos");
   await userEvent.click(screen.getByRole("button", { name: "Anterior" }));
   expect(router.state.location.search).toBe("?q=66.666.666-6&isActive=false");
-  await userEvent.selectOptions(statusFilter(), "all");
+  await chooseStatus("Todos");
   expect(router.state.location.search).toBe("?q=66.666.666-6");
   expect(rootLoader).toHaveBeenCalledOnce();
 });
@@ -373,11 +377,11 @@ it("applies typed text when the status changes and restores the field on history
   await screen.findByRole("link", { name: supplier.legalName });
   expect(searchBox()).toHaveValue("Refri");
   await userEvent.clear(searchBox()); await userEvent.type(searchBox(), "PRV");
-  await userEvent.selectOptions(statusFilter(), "true");
+  await chooseStatus("Activos");
   await waitFor(() => expect(lastSearch(fetcher)).toEqual({ limit: "20", offset: "0", q: "PRV", isActive: "true" }));
   expect(router.state.location.search).toBe("?q=PRV&isActive=true");
   await act(() => router.navigate(-1));
-  expect(searchBox()).toHaveValue("Refri"); expect(statusFilter()).toHaveValue("all");
+  expect(searchBox()).toHaveValue("Refri"); expect(statusFilter()).toHaveTextContent("Todos");
   await waitFor(() => expect(lastSearch(fetcher)).toEqual({ limit: "20", offset: "0", q: "Refri" }));
 });
 it("hides active suppliers under the Inactivos filter while its read is pending", async () => {
@@ -386,7 +390,7 @@ it("hides active suppliers under the Inactivos filter while its read is pending"
   const fetcher = serve((_, path) => path.includes("isActive=false") ? pending.promise : listOf([supplier]));
   open("/suppliers");
   expect(await screen.findByRole("link", { name: supplier.legalName })).toBeVisible();
-  await userEvent.selectOptions(statusFilter(), "false");
+  await chooseStatus("Inactivos");
   await waitFor(() => expect(lastSearch(fetcher)).toEqual({ limit: "20", offset: "0", isActive: "false" }));
   expect(screen.queryByRole("link", { name: supplier.legalName })).toBeNull();
   expect(screen.getByRole("status")).toHaveTextContent("Cargando proveedores…");

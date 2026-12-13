@@ -2,13 +2,13 @@ import { Button } from "@heroui/react";
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { Link } from "react-router";
 import { LabeledField } from "../../components/labeled-field";
+import { LabeledSelect } from "../../components/labeled-select";
 import { createItem, ItemFailure, itemError, updateItem } from "./item-api";
 import { itemDraft, itemUnitLabels, itemUnits, newItemDraft, type Item, type ItemDraft } from "./item";
 import { validateItemCreate, validateItemUpdate } from "./item-validation";
 
 export function ItemForm({ item, onSaved }: { item?: Item; onSaved: (saved: Item) => void }) {
   const editing = Boolean(item);
-  const unitId = useId();
   const descriptionId = useId();
   const [draft, setDraft] = useState<ItemDraft>(() => (item ? itemDraft(item) : newItemDraft()));
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -115,30 +115,17 @@ export function ItemForm({ item, onSaved }: { item?: Item; onSaved: (saved: Item
         {!editing && field("itemCode", "Código del artículo", true, "Letras mayúsculas, números, guion o guion bajo (ej. ART-001).")}
         {field("name", "Nombre del artículo")}
 
-        <div className="grid content-start gap-1">
-          <label htmlFor={unitId} className="text-sm font-medium">
-            Unidad de medida <span aria-hidden="true">*</span>
-          </label>
-          <select
-            id={unitId}
-            name="unit"
-            value={draft.unit}
-            aria-invalid={Boolean(errors.unit)}
-            onChange={event => {
-              const value = event.currentTarget.value as ItemDraft["unit"];
-              change(next => { next.unit = value; });
-            }}
-            className="min-h-11 rounded-lg border border-(--field-border) bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-focus"
-          >
-            {itemUnits.map(unit => (
-              <option key={unit} value={unit}>
-                {itemUnitLabels[unit]}
-              </option>
-            ))}
-          </select>
-          <p className="text-xs text-muted">No se puede cambiar si el artículo ya tiene movimientos o conteos.</p>
-          {errors.unit && <p role="alert" className="text-xs text-danger">{errors.unit}</p>}
-        </div>
+        <LabeledSelect
+          label="Unidad de medida"
+          name="unit"
+          value={draft.unit}
+          items={itemUnits.map(unit => ({ id: unit, label: itemUnitLabels[unit] }))}
+          isRequired
+          isDisabled={busy || stale}
+          hint="No se puede cambiar si el artículo ya tiene movimientos o conteos."
+          error={errors.unit}
+          onChange={unit => change(next => { next.unit = unit; })}
+        />
 
         {field("currentListPrice", "Precio de lista actual (CLP)", true, "Valor neto sin IVA. Permite 0 o hasta 2 decimales (ej. 12500.50).")}
         {field("location", "Ubicación en bodega", false, "Referencia física opcional dentro de la bodega (máximo 80 caracteres).")}
