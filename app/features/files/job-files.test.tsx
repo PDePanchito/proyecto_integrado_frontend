@@ -115,9 +115,9 @@ it("keeps immutable bytes, UUID and slot on retry after a lost response; blocks 
   expect(forms[0].get("slot")).toBe(forms[1].get("slot"));
   expect(await (forms[0].get("file") as Blob).text()).toBe(await (forms[1].get("file") as Blob).text());
 });
-it("lets the user discard a rejected upload only after confirmation and refreshes stored files", async () => {
+it("lets the user discard an unconfirmed upload only after confirmation and refreshes stored files", async () => {
   const { fetcher } = setup(); await screen.findByText("Sin archivos en esta página");
-  fetcher.mockResolvedValueOnce(Response.json({ code: "UNSUPPORTED_MEDIA_TYPE" }, { status: 415 })); select();
+  fetcher.mockResolvedValueOnce(Response.json({ code: "STORAGE_UNAVAILABLE" }, { status: 503 })); select();
   await userEvent.click(screen.getByRole("button", { name: "Subir archivo" }));
   await screen.findByRole("alert");
   await userEvent.click(screen.getByRole("button", { name: "Descartar este envío" }));

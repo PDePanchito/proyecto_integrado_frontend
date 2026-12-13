@@ -1,3 +1,4 @@
+import { ActionAlert } from "../../components/action-feedback";
 import { Button } from "@heroui/react";
 import { useEffect, useId, useLayoutEffect, useRef, useState, type PointerEvent } from "react";
 
@@ -80,7 +81,7 @@ export function SignaturePad({ disabled, onPrepare, onDirty }: {
       <Button className="min-h-11" variant="secondary" isDisabled={disabled || encoding || !dirty} onPress={clear}>Limpiar firma</Button>
       <Button className="min-h-11" isDisabled={disabled || encoding || !dirty} onPress={prepare}>{encoding ? "Preparando firma…" : "Almacenar firma"}</Button>
     </div>
-    {error && <p role="alert">{error}</p>}
+    {error && <ActionAlert status="danger">{error}</ActionAlert>}
     <p className="text-sm text-muted">El trazo permanece solo en esta pantalla hasta que pulses «Almacenar firma». Si no puedes dibujar, conserva la hoja como borrador.</p>
   </section>;
 }

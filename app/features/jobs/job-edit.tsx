@@ -1,6 +1,7 @@
 import { AlertDialog, Button } from "@heroui/react";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { useBlocker, useLocation, useNavigate } from "react-router";
+import { ActionAlert, useNotify } from "../../components/action-feedback";
 import { CollectionFeedback } from "../../components/collection-feedback";
 import { LabeledField } from "../../components/labeled-field";
 import { SessionReadContext } from "../auth/session-boundary";
@@ -8,7 +9,7 @@ import type { OperationalJobDetail, UpdateJobInput } from "./job";
 import { createJobsApi } from "./job-api";
 import { jobMetadataLabels as labels } from "./job-field-labels";
 import { jobError, jobValidationFailure, type JobFeedback } from "./job-errors";
-import { JobPicker, type PickedRecord } from "./job-picker";
+import { JobPicker, TechnicianAssignmentWarning, type PickedRecord } from "./job-picker";
 import { metadataFields, validateJobAssignments, validateUpdateJob } from "./job-validation";
 import { useJobRead } from "./use-job-read";
 
@@ -52,13 +53,14 @@ export function JobEdit({ id, mode }: { id: number; mode: JobEditMode }) {
   const { state } = useLocation();
   return <div className="mt-5 grid min-w-0 gap-5">
     {!job ? <LoadForEdit id={id} onLoad={setJob} /> : job.status === "finalizada"
-      ? <p role="status">Esta obra está finalizada. Sus datos y asignaciones no se pueden modificar.</p>
+      ? <ActionAlert status="default">Esta obra está finalizada. Sus datos y asignaciones no se pueden modificar.</ActionAlert>
       : <JobEditForm initial={job} mode={mode} onReload={() => setJob(undefined)} />}
     {!job || job.status === "finalizada" ? <Button variant="secondary" onPress={() => void navigate(`/jobs/${id}`, { state })}>Volver a la obra</Button> : null}
   </div>;
 }
 
 function JobEditForm({ initial, mode, onReload }: { initial: OperationalJobDetail; mode: JobEditMode; onReload: () => void }) {
+  const notify = useNotify();
   const [current, setCurrent] = useState(initial);
   const [draft, setDraft] = useState(() => draftFor(initial));
   const [client, setClient] = useState<PickedRecord[]>([{ id: initial.client.id, label: initial.client.name }]);
@@ -126,8 +128,12 @@ function JobEditForm({ initial, mode, onReload }: { initial: OperationalJobDetai
       setCurrent(result); setDraft(draftFor(result));
       setClient([{ id: result.client.id, label: result.client.name }]);
       setSupervisor([member(result.supervisor)]); setTechnicians(result.technicians.map(member)); setSaved("saved");
+      notify("success", mode === "edit" ? "Datos de la obra guardados" : "Equipo de la obra guardado");
     } catch (error) {
-      if (!controller.signal.aborted) setFeedback(jobError(error, "update"));
+      if (!controller.signal.aborted) {
+        setFeedback(jobError(error, "update"));
+        notify("danger", "No se pudo confirmar el guardado");
+      }
     } finally {
       if (!controller.signal.aborted) { pending.current = null; setBusy(false); }
     }
@@ -151,15 +157,18 @@ function JobEditForm({ initial, mode, onReload }: { initial: OperationalJobDetai
           <JobPicker kind="supervisor" selected={supervisor} onChange={setSupervisor} error={feedback?.fields.supervisorId} />
           <JobPicker kind="technician" selected={technicians} onChange={setTechnicians}
             error={feedback && Object.entries(feedback.fields).filter(([key]) => key.startsWith("technicianIds")).map(([, value]) => value).join(" ")} />
-          {inactive && <p role="alert">Reemplaza o quita las cuentas inactivas antes de guardar el equipo.</p>}
+          {inactive && <ActionAlert status="danger">Reemplaza o quita las cuentas inactivas antes de guardar el equipo.</ActionAlert>}
         </>}
       </fieldset>
     </>}
-    {feedback && <div role="alert" ref={notice} tabIndex={-1} className="grid gap-3 rounded-xl border border-danger p-4">
+    {feedback && <ActionAlert status="danger" ref={notice} tabIndex={-1}>
       <p>{feedback.message}</p>
       {mustReload && <Button type="button" variant="secondary" isDisabled={Boolean(access?.suspended)} onPress={() => setRefreshing(true)}>Recargar y revisar</Button>}
-    </div>}
-    {saved && !dirty && <p role="status">{saved === "unchanged" ? "No hay cambios para guardar." : mode === "edit" ? "Datos de la obra guardados." : "Equipo de la obra guardado."}</p>}
+    </ActionAlert>}
+    {saved && !dirty && <ActionAlert status={saved === "unchanged" ? "default" : "success"}>
+      {saved === "unchanged" ? "No hay cambios para guardar." : mode === "edit" ? "Datos de la obra guardados." : "Equipo de la obra guardado."}
+    </ActionAlert>}
+    {!terminal && mode === "team" && technicians.length === 0 && <TechnicianAssignmentWarning />}
     <div className="flex flex-wrap gap-3">
       {!terminal && <Button type="submit" isDisabled={locked || inactive || (mode === "edit" ? !client.length : !supervisor.length)}>{busy ? "Guardando…" : mode === "edit" ? "Guardar datos" : "Guardar equipo"}</Button>}
       <Button type="button" variant="secondary" onPress={() => void navigate(`/jobs/${current.id}`, { state })}>Volver a la obra</Button>

@@ -1,5 +1,6 @@
 import { Button } from "@heroui/react";
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { ActionAlert } from "../../components/action-feedback";
 import { LabeledField } from "../../components/labeled-field";
 import { login } from "./session";
 import { LoginFailure, required, sessionErrorMessage, type FieldErrors } from "./session-errors";
@@ -64,7 +65,7 @@ export function LoginForm({ confirm }: { confirm: () => Promise<void> }) {
         spellCheck="false" isDisabled={!ready} isReadOnly={busy} value={username} onChange={setUsername} error={fields.username} />
       <LabeledField isRequired validationBehavior="aria" label="Contraseña" name="password" type="password"
         autoComplete="current-password" isDisabled={!ready} isReadOnly={busy} value={password} onChange={setPassword} error={fields.password} />
-      {message && <p role="alert" className="text-danger">{message}</p>}
+      {message && <ActionAlert status="danger">{message}</ActionAlert>}
       <Button type="submit" className="min-h-11 w-full" isDisabled={!ready || busy}>{busy ? "Iniciando sesión…" : "Iniciar sesión"}</Button>
     </form>
   );

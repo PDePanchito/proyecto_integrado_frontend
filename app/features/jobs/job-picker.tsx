@@ -1,5 +1,6 @@
 import { Button } from "@heroui/react";
 import { useMemo, useState } from "react";
+import { ActionAlert } from "../../components/action-feedback";
 import { CollectionFeedback } from "../../components/collection-feedback";
 import { LabeledField } from "../../components/labeled-field";
 import { clientSelectorError, listClientsForSelector } from "../clients/client-api";
@@ -23,6 +24,12 @@ async function load(kind: Kind, page: number, q: string, signal: AbortSignal) {
   return { ...result, searchUnsupported: false, items: result.items.map(item => ({ id: item.id, label: item.displayName })) };
 }
 
+export function TechnicianAssignmentWarning() {
+  return <ActionAlert status="warning" title="Sin técnicos asignados">
+    La obra no aparecerá en Mi jornada hasta que le asignes al menos un técnico.
+  </ActionAlert>;
+}
+
 export function JobPicker({ kind, selected, onChange, error, label = labels[kind], multiple = kind === "technician" }: {
   kind: Kind; selected: PickedRecord[]; onChange: (value: PickedRecord[]) => void; error?: string;
   label?: string; multiple?: boolean;
@@ -37,17 +44,23 @@ export function JobPicker({ kind, selected, onChange, error, label = labels[kind
   }
   return <fieldset className="grid min-w-0 gap-3 rounded-xl border border-separator p-3">
     <legend className="font-semibold">{label}</legend>
-    {error && <p role="alert" className="text-danger">{error}</p>}
+    {error && <ActionAlert status="danger">{error}</ActionAlert>}
+    {(kind === "technician" || selected.length > 0) && <div className="grid min-w-0 gap-2 rounded-lg border border-separator bg-surface px-3 py-2">
+      {kind === "technician" && <p role="status" className="text-sm font-semibold">
+        {selected.length === 1 ? "1 técnico seleccionado" : `${selected.length} técnicos seleccionados`}
+      </p>}
+      {selected.length > 0 && <ul aria-label={`Selección de ${label.toLowerCase()}`} className="grid gap-2">
+        {selected.map(item => <li key={item.id} className="flex min-w-0 flex-wrap items-center justify-between gap-x-2">
+          <span className="min-w-0 wrap-break-word font-medium">{item.label}</span>
+          <Button type="button" variant="ghost" className="min-h-11"
+            aria-label={`Quitar ${item.label}`} onPress={() => onChange(selected.filter(record => record.id !== item.id))}>Quitar</Button>
+        </li>)}
+      </ul>}
+    </div>}
     <LabeledField label={`Buscar ${label.toLowerCase()}`} value={text} onChange={setText}
       error={invalid ? "Usa hasta 100 caracteres sin caracteres de control." : undefined}
       onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); search(); } }} />
     <Button type="button" variant="secondary" onPress={search}>Buscar {label.toLowerCase()}</Button>
-    {selected.length > 0 && <ul aria-label={`Selección de ${label.toLowerCase()}`} className="grid gap-2">
-      {selected.map(item => <li key={item.id} className="flex min-w-0 flex-wrap items-center gap-2">
-        <span className="break-words">{item.label}</span><Button type="button" variant="ghost"
-          aria-label={`Quitar ${item.label}`} onPress={() => onChange(selected.filter(record => record.id !== item.id))}>Quitar</Button>
-      </li>)}
-    </ul>}
     <PickerResults key={JSON.stringify(query)} kind={kind} label={label} multiple={multiple} query={query} selected={selected} onChange={onChange}
       onPage={page => setQuery(previous => ({ ...previous, page }))} />
   </fieldset>;

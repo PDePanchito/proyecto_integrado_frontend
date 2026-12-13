@@ -73,7 +73,12 @@ it("patches only changed metadata, clears description and chains the returned ve
 it("replaces the full team, removes all technicians and chains a metadata save", async () => {
   const { write } = open({ mode: "team" }); await editor("team");
   fireEvent.click(await screen.findByRole("button", { name: "Supervisor Demo Dos" }));
-  fireEvent.click(screen.getByRole("button", { name: "Quitar Técnica de prueba" })); submit("team"); await saved("team");
+  expect(screen.getByText("1 técnico seleccionado")).toBeVisible();
+  expect(screen.queryByText(/La obra no aparecerá en Mi jornada/)).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole("button", { name: "Quitar Técnica de prueba" }));
+  expect(screen.getByText(/La obra no aparecerá en Mi jornada/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Guardar equipo" })).toBeEnabled();
+  submit("team"); await saved("team");
   expect(payload(write)).toEqual({ version: 1, supervisorId: accountIds["supervisor2.demo"], technicianIds: [] });
   expect(new URL(String(write.mock.calls[0][0])).pathname).toBe(`/api/jobs/${jobId}/assignments`);
   await userEvent.click(screen.getByRole("button", { name: "Volver a la obra" }));

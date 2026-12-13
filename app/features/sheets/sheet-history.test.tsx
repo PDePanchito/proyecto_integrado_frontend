@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { setup, jobId } from "../../../tests/helpers/sheet-flow";
@@ -27,7 +27,7 @@ it("confirms correction, preserves approved data and opens a new draft requiring
   await userEvent.click(screen.getByRole("button", { name: "Consultar borrador actual" }));
   expect(await screen.findByRole("form")).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Revisar y enviar" })); expect(screen.getByRole("button", { name: "Enviar hoja" })).toBeDisabled();
-  expect(screen.getByText("Agrega y guarda al menos tres fotos válidas.")).toBeVisible(); expect(screen.getByText("Agrega y guarda la firma del cliente.")).toBeVisible();
+  expect(screen.getByText("Faltan 3 fotos. Guardaste 0 de 3.")).toBeVisible(); expect(screen.getByText("Agrega y guarda la firma del cliente.")).toBeVisible();
 });
 it.each(["management", "supervisor"] as const)("keeps %s history read-only", async role => {
   const context = start({ role }); await open(); expect(screen.queryByRole("button", { name: "Crear corrección" })).not.toBeInTheDocument();
@@ -73,7 +73,7 @@ it("retries an uncertain correction with the same key and never double-creates",
 });
 it.each(["VERSION_CONFLICT", "JOB_CLOSED", "SHEET_NOT_APPROVED", "IDEMPOTENCY_KEY_REUSED"])("requires confirmed readback after %s even on return", async code => {
   const context = start(); context.correct.mockResolvedValueOnce(Response.json({ code }, { status: 409 })); await open(); await confirm();
-  await userEvent.click(await screen.findByRole("button", { name: "Volver a la hoja" })); expect(screen.getByRole("alertdialog")).toBeVisible();
+  await userEvent.click(await screen.findByRole("button", { name: "Volver a la hoja" })); expect(screen.getByRole("alertdialog", { name: "¿Consultar la hoja guardada?" })).toBeVisible();
   await userEvent.click(screen.getByRole("button", { name: "Cancelar" })); expect(screen.getByRole("button", { name: "Crear corrección" })).toBeDisabled();
   const pending = deferred<Response>(); context.read.mockReturnValueOnce(pending.promise); await userEvent.click(screen.getByRole("button", { name: "Volver a la hoja" })); await userEvent.click(screen.getByRole("button", { name: "Consultar hoja actual" }));
   await waitFor(() => expect(context.read).toHaveBeenCalledTimes(2)); expect(screen.queryByRole("button", { name: "Crear corrección" })).not.toBeInTheDocument(); expect(context.correct).toHaveBeenCalledOnce();
@@ -118,7 +118,7 @@ it.each([401, 403, 404])("clears historical evidence when its read returns HTTP 
 });
 it("keeps the original after a validation rejection without offering to edit signed materials", async () => {
   const context = start(), original = structuredClone(context.value); context.correct.mockResolvedValueOnce(Response.json({ code: "VALIDATION_FAILED", details: [{ field: "materials.0.itemId", code: "OUT_OF_RANGE" }] }, { status: 400 }));
-  await open(); await confirm(); expect(await screen.findByRole("alert")).toHaveTextContent("materiales"); expect(context.value).toEqual(original);
+  await open(); await confirm(); expect(await within(screen.getByRole("region", { name: "Historial y correcciones" })).findByRole("alert")).toHaveTextContent("materiales"); expect(context.value).toEqual(original);
   expect(screen.queryByRole("form")).not.toBeInTheDocument(); await userEvent.click(screen.getByRole("button", { name: "Volver a la hoja" })); expect(screen.queryByRole("form")).not.toBeInTheDocument(); expect(context.write).not.toHaveBeenCalled();
 });
 it("hides the selector and correction portals until delayed sheet revalidation finishes", async () => {

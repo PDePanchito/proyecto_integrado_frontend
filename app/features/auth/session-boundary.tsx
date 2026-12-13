@@ -1,6 +1,7 @@
 import { Button, Spinner } from "@heroui/react";
 import { createContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Navigate, Outlet, useLocation } from "react-router";
+import { ActionAlert, ActionFeedback } from "../../components/action-feedback";
 import { LoginForm } from "./session-entry";
 import { SessionRuntime } from "./session-runtime";
 
@@ -31,11 +32,11 @@ export function SessionBoundary() {
     return <>
       <div hidden={Boolean(suspended)} key={session.user.id + ":" + session.user.role + ":" + session.expiresAt}>
         <SessionReadContext.Provider value={{ runtime, suspended: Boolean(suspended) }}>
-          <Outlet context={session} />
+          <ActionFeedback suspended={Boolean(suspended)}><Outlet context={session} /></ActionFeedback>
         </SessionReadContext.Provider>
       </div>
       {suspended === "checking" && <SessionLoading />}
-      {suspended === "offline" && <p role="status">Conéctate a internet para continuar.</p>}
+      {suspended === "offline" && <ActionAlert status="warning" title="Sin conexión">Conéctate a internet para continuar.</ActionAlert>}
       <Button data-logout className="mt-5 min-h-11" variant="secondary" onPress={() => void runtime.signOut()}>Cerrar sesión</Button>
     </>;
   }
@@ -48,7 +49,7 @@ export function SessionBoundary() {
   return <section className="mx-auto max-w-md rounded-2xl border border-separator bg-surface p-5 sm:p-8">
     <p className="mb-2 text-sm font-semibold text-muted">Frío y Agroindustria</p>
     <h1 className="text-3xl font-semibold tracking-tight" ref={heading} tabIndex={-1}>{title}</h1>
-    {"message" in access && access.message && <p className="mt-4" role="status">{access.message}</p>}
+    {"message" in access && access.message && <div className="mt-4"><ActionAlert status="warning">{access.message}</ActionAlert></div>}
     {access.state === "anonymous" && <LoginForm confirm={runtime.confirmLogin} />}
     {(access.state === "unavailable" || access.state === "logout") &&
       <Button className="mt-4 min-h-11" isDisabled={access.state === "logout" && access.busy}

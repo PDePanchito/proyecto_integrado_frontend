@@ -23,9 +23,13 @@ it.each(["missing", "false", "disabled", "version"])("blocks incomplete checklis
   if (mode === "version") value.currentVersion.checklistVersion = 99;
   expect(submissionIssues(value, sheetOptionsFixture())).toHaveLength(1);
 });
-it.each([0, 1, 2])("blocks %s stored photos", count => {
+it.each([
+  [0, "Faltan 3 fotos. Guardaste 0 de 3."],
+  [1, "Faltan 2 fotos. Guardaste 1 de 3."],
+  [2, "Falta 1 foto. Guardaste 2 de 3."],
+])("blocks %s stored photos", (count, message) => {
   const value = readySheetFixture(); value.currentVersion.photoFileIds = value.currentVersion.photoFileIds.slice(0, count);
-  expect(submissionIssues(value, sheetOptionsFixture())).toEqual(["Agrega y guarda al menos tres fotos válidas."]);
+  expect(submissionIssues(value, sheetOptionsFixture())).toEqual([message]);
 });
 it("freezes revision and scope and replays the same key/body without stock or job writes", async () => {
   const original = readySheetFixture(), captured = { ...scope }, { api, fetcher } = setup();

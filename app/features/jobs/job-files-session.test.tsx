@@ -270,7 +270,7 @@ it.each(["discard", "leave"] as const)("hides the %s dialog during suspension wi
   await screen.findByRole("button", { name: "Descartar este envío" });
   if (dialog === "discard") await userEvent.click(screen.getByRole("button", { name: "Descartar este envío" }));
   else await act(async () => { void router.navigate("/"); });
-  expect(screen.getByRole("alertdialog")).toBeVisible();
+  expect(screen.getByRole("alertdialog", { name: dialog === "discard" ? "¿Descartar el envío pendiente?" : "¿Salir de los archivos?" })).toBeVisible();
   await suspend("offline");
   expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   expect(URL.revokeObjectURL).not.toHaveBeenCalled();

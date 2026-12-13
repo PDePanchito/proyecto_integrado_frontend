@@ -1,3 +1,5 @@
+import { ActionAlert, useNotify } from "../../components/action-feedback";
+import { AppError } from "../../lib/http/errors";
 import { AlertDialog, Button, Label, Radio, RadioGroup } from "@heroui/react";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { FileTrigger } from "react-aria-components";
@@ -19,6 +21,7 @@ export function FileUpload({ jobId, onStored }: { jobId: number; onStored: () =>
   const [attempted, setAttempted] = useState(false);
   const [error, setError] = useState<string>();
   const [previewFailed, setPreviewFailed] = useState(false);
+  const notify = useNotify();
   const [notice, setNotice] = useState("");
   const action = useFileAction();
   const leaveDescription = useId();
@@ -44,6 +47,7 @@ export function FileUpload({ jobId, onStored }: { jobId: number; onStored: () =>
   function choose(files: FileList | null) {
     // Native mobile file/camera pickers suspend and resume the tab right as onChange fires.
     if (action.busy || attempted || !files?.length) return;
+    setNotice("");
     const file = files[0];
     const allowed = slot === "document" ? ["application/pdf"] : ["image/jpeg", "image/png", "image/webp"];
     if (files.length !== 1 || !file.size || file.size > maxFileBytes || !allowed.includes(file.type)) {
@@ -54,7 +58,7 @@ export function FileUpload({ jobId, onStored }: { jobId: number; onStored: () =>
     try {
       const operation = api.prepareUpload({ file, slot, jobId });
       const preview = slot === "document" ? undefined : URL.createObjectURL(file);
-      setPreviewFailed(false); setSelected({ file, operation, preview }); setError(undefined); setNotice("");
+      setPreviewFailed(false); setSelected({ file, operation, preview }); setError(undefined);
     } catch (error) { setError(fileMessage(error)); }
   }
   function clear(focus = true) {
@@ -65,13 +69,19 @@ export function FileUpload({ jobId, onStored }: { jobId: number; onStored: () =>
     if (!selected || action.disabled) return;
     setAttempted(true); setError(undefined); setNotice("");
     void action.run(selected.operation.send, () => {
+      notify("success", slot === "document" ? "Documento subido a la obra" : "Foto subida a la obra");
       setNotice("Archivo almacenado correctamente en la obra."); clear(); onStored();
-    }, error => setError(fileMessage(error)));
+    }, error => {
+      const rejected = error instanceof AppError && (error.code === "UNSUPPORTED_MEDIA_TYPE" || error.code === "PAYLOAD_TOO_LARGE");
+      if (rejected) clear(false);
+      setError(fileMessage(error));
+      notify("danger", rejected ? "Archivo rechazado. Selecciona otro" : "No se pudo confirmar la subida");
+    });
   }
   return <section aria-label="Subir evidencia" className="grid min-w-0 gap-4 rounded-2xl border border-separator bg-surface p-4">
     <h3 className="font-semibold">Agregar foto o documento</h3>
     <p className="text-sm text-muted">Fotos JPEG, PNG o WebP y documentos PDF, hasta 8 MiB. Se requiere conexión.</p>
-    <RadioGroup value={slot} onChange={value => { clear(false); setSlot(value as UploadSlot); }} isDisabled={action.disabled || attempted}>
+    <RadioGroup value={slot} onChange={value => { clear(false); setNotice(""); setSlot(value as UploadSlot); }} isDisabled={action.disabled || attempted}>
       <Label>Etapa o tipo de archivo</Label>
       <div className="flex flex-wrap gap-x-5 gap-y-2">
         {(["before", "during", "after", "document"] as const).map(value => <Radio key={value} value={value} className="min-h-11">
@@ -100,7 +110,8 @@ export function FileUpload({ jobId, onStored }: { jobId: number; onStored: () =>
         confirmLabel="Descartar y consultar archivos" onConfirm={() => { clear(); onStored(); }} />}
     </div>}
     {error && <div ref={feedback} tabIndex={-1}><CollectionFeedback state="error" message={error} /></div>}
-    <p role="status" className="text-sm">{action.busy ? "Subiendo el archivo. Espera la confirmación de almacenamiento." : notice}</p>
+    {action.busy && <p role="status" className="text-sm">Subiendo el archivo. Espera la confirmación de almacenamiento.</p>}
+    {notice && <ActionAlert status="success">{notice}</ActionAlert>}
     <AlertDialog.Backdrop isKeyboardDismissDisabled={false} isOpen={!action.suspended && blocker.state === "blocked"} onOpenChange={open => { if (!open && blocker.state === "blocked") blocker.reset(); }}>
       <AlertDialog.Container placement="center">
         <AlertDialog.Dialog aria-describedby={leaveDescription}>
