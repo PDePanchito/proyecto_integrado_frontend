@@ -20,12 +20,12 @@ export function readRegisterQuery(params: URLSearchParams, role: JobReadRole) {
   return { parsed, invalid };
 }
 
-export function registerHref(params: URLSearchParams, page = 1) {
+export function registerHref(params: URLSearchParams, page = 1, pathname = "/jobs") {
   const next = new URLSearchParams(params);
   next.delete("page");
   if (page > 1) next.set("page", String(page));
   const search = next.toString();
-  return search ? `/jobs?${search}` : "/jobs";
+  return search ? `${pathname}?${search}` : pathname;
 }
 
 export function withoutFilters(params: URLSearchParams, names: Iterable<string>) {
@@ -34,8 +34,8 @@ export function withoutFilters(params: URLSearchParams, names: Iterable<string>)
   return next;
 }
 
-export function statusHref(params: URLSearchParams, status?: JobStatus) {
+export function statusHref(params: URLSearchParams, status?: JobStatus, href = registerHref) {
   const next = withoutFilters(params, ["status"]);
   if (status) next.set("status", status);
-  return registerHref(next);
+  return href(next);
 }

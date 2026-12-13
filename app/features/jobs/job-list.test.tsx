@@ -10,7 +10,7 @@ import type { SessionView } from "../auth/session";
 import ProtectedSection from "../navigation/protected-route";
 import JobRoute, { loader, shouldRevalidate } from "./job-route";
 import type { JobsApi, JobPage, JobSummary } from "./job";
-import { accountIds, clientIds, createV1Seed, type JobMockSeed } from "./testing/job.fixtures";
+import { accountIds, clientIds, createV1Seed, jobIds, type JobMockSeed } from "./testing/job.fixtures";
 import { createJobsMockFetch, createJobsMockHandler } from "./testing/job-mock";
 import { createJobMockStore } from "./testing/job-store";
 
@@ -1141,5 +1141,53 @@ it("focuses the invalid date segment on iOS without issuing a query", async () =
   const segment = document.querySelector('[data-date-name="from"] [data-type="day"]');
   expect(segment).toHaveAttribute("role", "textbox");
   expect(segment).toHaveFocus();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it.each([
+  ["technician", "/panel/sheets", "Hojas de servicio"],
+  ["technician", "/panel/service", "Registrar servicio"],
+  ["supervisor", "/panel/sheets", "Hojas de servicio"],
+] as const)("opens the selected job sheets from %s's %s", async (role, path, heading) => {
+  const fetcher = mockFetch(role);
+  const fetchJob = fetcher.getMockImplementation()!;
+  fetcher.mockImplementation((input, init) => new URL(String(input)).pathname.endsWith("/service-sheets")
+    ? Promise.resolve(empty())
+    : fetchJob(input, init));
+  const { router } = open(path, role);
+  expect(screen.getByRole("heading", { level: 1, name: heading })).toBeVisible();
+  const jobs = await screen.findByRole("list", { name: "Obras con acceso a hojas de servicio" });
+  expect(within(jobs).queryByRole("link", { name: /OBR-002/ })).not.toBeInTheDocument();
+  const job = within(jobs).getByRole("link", { name: /OBR-001/ });
+  const sheetPath = `/jobs/${jobIds["OBR-001"]}/sheets`;
+  expect(job).toHaveAttribute("href", sheetPath);
+
+  await userEvent.click(job);
+
+  expect(router.state.location.pathname).toBe(sheetPath);
+  expect(await screen.findByRole("heading", { level: 1, name: "Hojas de servicio" })).toBeVisible();
+  expect(await screen.findByText("Sin hojas en esta página")).toBeVisible();
+  const create = screen.queryByRole("button", { name: "Crear borrador" });
+  if (role === "technician") expect(create).toBeEnabled();
+  else expect(create).not.toBeInTheDocument();
+  expect(fetcher.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
+});
+
+it("keeps filters in the technician sheet selector", async () => {
+  const fetcher = mockFetch("technician");
+  const { router } = open("/panel/sheets", "technician");
+  await screen.findByRole("list", { name: "Obras con acceso a hojas de servicio" });
+
+  await userEvent.click(screen.getByRole("link", { name: "Finalizadas" }));
+
+  expect(router.state.location).toMatchObject({ pathname: "/panel/sheets", search: "?status=finalizada" });
+  await waitFor(() => expect(lastQuery(fetcher)).toMatchObject({ status: "finalizada" }));
+  expect(screen.getByRole("link", { name: "Limpiar filtros" })).toHaveAttribute("href", "/panel/sheets");
+});
+
+it("keeps service registration unavailable to supervisors", () => {
+  const fetcher = mockFetch("supervisor");
+  open("/panel/service", "supervisor");
+  expect(screen.getByRole("heading", { level: 1, name: "Acceso restringido" })).toBeVisible();
   expect(fetcher).not.toHaveBeenCalled();
 });
