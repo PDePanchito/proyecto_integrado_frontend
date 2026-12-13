@@ -44,7 +44,10 @@ export function formatAmount(value: string) {
   return clp.format(whole) + (rest ? rest.padEnd(3, "0") : "");
 }
 
+// Stock deltas and count differences arrive signed; BigInt("-0") would drop the sign of "-0.500".
 export function formatQuantity(value: string) {
-  const { whole, rest } = split(value);
-  return groups.format(whole) + rest;
+  const sign = value.startsWith("-") || value.startsWith("+") ? value[0] : "";
+  const { whole, rest } = split(sign ? value.slice(1) : value);
+  const formatted = groups.format(whole) + rest;
+  return formatted === "0" ? formatted : sign + formatted;
 }

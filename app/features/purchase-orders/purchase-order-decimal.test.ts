@@ -35,4 +35,8 @@ it("multiplies exactly at scale five and formats Chilean pesos without losing de
   expect(formatAmount("0.00001")).toBe("$0,00001");
   expect(formatQuantity("1000.000")).toBe("1.000");
   expect(formatQuantity("12.500")).toBe("12,5");
+  expect(formatQuantity("-1500.250")).toBe("-1.500,25");
+  expect(formatQuantity("+2.000")).toBe("+2");
+  expect(formatQuantity("-0.500")).toBe("-0,5");
+  expect(formatQuantity("-0.000")).toBe("0");
 });

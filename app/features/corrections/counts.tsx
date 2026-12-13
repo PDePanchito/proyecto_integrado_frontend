@@ -8,6 +8,7 @@ import { itemError } from "../items/item-api";
 import type { WarehouseBalance } from "../items/item";
 import { WarehouseSelector } from "../items/warehouse-selector";
 import { useJobRead } from "../jobs/use-job-read";
+import { formatQuantity } from "../purchase-orders/purchase-order-decimal";
 import { useSheetWrite } from "../sheets/use-sheet-write";
 import {
   countPageSize, countQuantity, prepareCount, prepareCountDecision, readCountBalance, readCountItemLabel, readCounts,
@@ -102,9 +103,9 @@ function CountSubmissionFeedback({ submission }: { submission: Submission }) {
 
 function CountFacts({ count }: { count: Count }) {
   return <dl className="grid gap-2 @min-[32rem]:grid-cols-3">
-    <div><dt className="font-medium">Saldo al registrar</dt><dd>{count.expectedQuantity} {count.unit}</dd></div>
-    <div><dt className="font-medium">Cantidad contada</dt><dd>{count.countedQuantity} {count.unit}</dd></div>
-    <div><dt className="font-medium">Diferencia</dt><dd>{count.difference} {count.unit}</dd></div>
+    <div><dt className="font-medium">Saldo al registrar</dt><dd>{formatQuantity(count.expectedQuantity)} {count.unit}</dd></div>
+    <div><dt className="font-medium">Cantidad contada</dt><dd>{formatQuantity(count.countedQuantity)} {count.unit}</dd></div>
+    <div><dt className="font-medium">Diferencia</dt><dd>{formatQuantity(count.difference)} {count.unit}</dd></div>
   </dl>;
 }
 
@@ -209,7 +210,7 @@ function CountRegistration({ actorId }: { actorId: number }) {
     {balance && <form aria-label="Registrar conteo físico" noValidate onSubmit={register} className="grid gap-3 rounded-xl border border-separator p-4">
       <div role="status">
         <h3 className="break-words font-semibold">{balance.itemCode} · {balance.name}</h3>
-        <p>Saldo consultado: {balance.quantity} {balance.unit}</p>
+        <p>Saldo consultado: {formatQuantity(balance.quantity)} {balance.unit}</p>
       </div>
       <LabeledField label={`Cantidad física (${balance.unit})`} name="countedQuantity" value={quantity}
         onChange={value => { setQuantity(value); submission.setFeedback(undefined); }} isRequired
@@ -298,7 +299,7 @@ function CountDecision({ count, actorId, stale, onStale, onClose }: {
       <div className="flex flex-wrap gap-2">
         {validReason && !submission.locked && !stale
           ? <CountConfirmation countId={count.id} action="authorize" reason={cleaned}
-            impact={`${warehouse} · ${item}. Se aplicará una diferencia de ${count.difference} ${count.unit} y el saldo quedará en ${count.countedQuantity} ${count.unit}.`}
+            impact={`${warehouse} · ${item}. Se aplicará una diferencia de ${formatQuantity(count.difference)} ${count.unit} y el saldo quedará en ${formatQuantity(count.countedQuantity)} ${count.unit}.`}
             onConfirm={() => decide("authorize")} />
           : <Button type="button" variant="secondary" className="min-h-11" isDisabled>Autorizar conteo</Button>}
         {validReason && !submission.locked

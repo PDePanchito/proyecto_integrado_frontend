@@ -154,7 +154,7 @@ it("registers a multi-line purchase with catalog IDs and exact CLP decimals, the
   expect(proof.getByText(supplier)).toBeVisible();
   expect(proof.getByText("FAC-513")).toBeVisible();
   expect(proof.getByText("OC-40")).toBeVisible();
-  expect(proof.getByText(`${itemB} · 3.012 M`)).toBeVisible();
+  expect(proof.getByText(`${itemB} · 3,012 M`)).toBeVisible();
   expect(proof.queryByText(/85000|9007199254740993/)).not.toBeInTheDocument();
   expect(post).toHaveBeenCalledOnce();
   const [url, init] = post.mock.calls[0];
@@ -213,7 +213,7 @@ it("requires an open source job and confirms a return which restores stock and r
   const proof = within(await receipt());
   expect(proof.getByText(`MOV-410 · ${returnLabel}`)).toBeVisible();
   expect(proof.getByText(job)).toBeVisible();
-  expect(proof.getByText(`${itemB} · 1.250 M`)).toBeVisible();
+  expect(proof.getByText(`${itemB} · 1,25 M`)).toBeVisible();
   expect(JSON.parse(String(post.mock.calls[0][1]?.body))).toEqual({
     type: "devolucion_obra", warehouseId: 87, jobId: 13, occurredAt: new Date(occurredAt).toISOString(),
     lines: [{ itemId: 314, quantity: "1.250" }],

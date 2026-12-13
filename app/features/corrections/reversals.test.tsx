@@ -15,8 +15,8 @@ const requestReason = "Corrección de registro";
 const actorId = 49;
 const movement = (id = 401, manager = false) => ({
   id, folio: `MOV-${id}`, type: "egreso_obra", warehouseId: 7, jobId: 31, occurredAt: when, reversesId: null,
-  lines: [{ id: 501, itemId: 101, unit: "UN", quantity: "2.000", stockDelta: "-2.000", deliveredDelta: "2.000",
-    ...(manager && { unitCost: "6500.00", lineAmount: "13000.00000" }) }],
+  lines: [{ id: 501, itemId: 101, unit: "M", quantity: "1250.500", stockDelta: "-1250.500", deliveredDelta: "1250.500",
+    ...(manager && { unitCost: "6500.00", lineAmount: "8128250.00000" }) }],
 });
 
 function page(url: URL, items: unknown[]) {
@@ -112,7 +112,9 @@ it.each([
     return page(url, url.searchParams.has("status") ? [pending] : [result]);
   });
   await userEvent.click(await screen.findByRole("button", { name: "Revisar solicitud #61" }));
-  expect(await screen.findByRole("grid", { name: "Líneas del movimiento" })).toHaveTextContent("6500.00 CLP");
+  const lines = await screen.findByRole("grid", { name: "Líneas del movimiento" });
+  for (const value of ["1.250,5 M", "-1.250,5", "$6.500"]) expect(lines).toHaveTextContent(value);
+  expect(lines).not.toHaveTextContent(/1250\.500|6500\.00/);
   await userEvent.click(screen.getByRole("button", { name: button }));
   expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
   fillReason();
@@ -123,8 +125,8 @@ it.each([
   expect(post).not.toHaveBeenCalled();
   if (action === "authorize") {
     const effect = within(dialog).getByRole("grid", { name: "Cambios al autorizar la reversa" });
-    expect(effect).toHaveTextContent("+2.000");
-    expect(effect).toHaveTextContent("-2.000");
+    expect(effect).toHaveTextContent("+1.250,5");
+    expect(effect).toHaveTextContent("-1.250,5");
     expectBefore(effect, displayedReason);
     const scroll = within(dialog).getByRole("region", { name: "Cambios al autorizar la reversa" });
     expect(scroll).toHaveAttribute("tabindex", "0");
