@@ -6,6 +6,7 @@ const sections = {
   corrections: ["Correcciones", "Revisa reversas de inventario y conteos físicos de bodega."],
   users: ["Usuarios", "Consulta los accesos que puedes administrar."],
   office: ["Oficina", "Gestiona presupuestos y cobros de clientes."],
+  payables: ["Pagos a proveedores", "Revisa las cuentas por pagar y sus pagos."],
   collections: ["Cobros", "Revisa las cuentas por cobrar y sus pagos."],
   inventory: ["Inventario", "Consulta artículos y existencias en bodega."],
   movements: ["Movimientos", "Registra ingresos por compra, salidas a obra, devoluciones desde obra y mermas."],
@@ -26,7 +27,7 @@ type Profile = { label: string; sections: readonly [Section, ...Section[]] };
 
 export const profiles = {
   management: { label: "Gerencia", sections: ["summary", "clients", "suppliers", "inventory", "search", "jobs", "agenda", "corrections", "users", "audit"] },
-  finance: { label: "Administración y finanzas", sections: ["office", "clients", "suppliers", "jobs", "collections", "users"] },
+  finance: { label: "Administración y finanzas", sections: ["office", "clients", "suppliers", "jobs", "collections", "payables", "users"] },
   warehouse: { label: "Bodega", sections: ["inventory", "movements", "corrections", "search", "suppliers"] },
   supervisor: { label: "Supervisión", sections: ["team", "jobs", "agenda", "sheets"] },
   technician: { label: "Técnico", sections: ["day", "assigned", "sheets", "service"] },

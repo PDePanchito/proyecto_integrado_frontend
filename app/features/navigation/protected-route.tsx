@@ -55,10 +55,15 @@ export default function ProtectedSection() {
           <span className="font-semibold text-accent underline">Cuentas por cobrar</span>
           <p className="mt-2 text-sm">Registra documentos y abonos, consulta saldos y revisa vencimientos.</p>
         </Link>
+        <Link to="/panel/payables" className="rounded-xl border border-separator p-4 hover:bg-default focus-visible:outline-focus">
+          <span className="font-semibold text-accent underline">Cuentas por pagar</span>
+          <p className="mt-2 text-sm">Registra facturas de proveedores y consulta saldos, vencimientos y pagos.</p>
+        </Link>
       </div>}
-    {current?.id === "collections" && session.user.role === "finance" &&
-      <Suspense fallback={<p role="status">Cargando los cobros…</p>}>
-        <CollectionsWorkspace key={JSON.stringify([session.user.id, session.expiresAt])} />
+    {(current?.id === "payables" || current?.id === "collections") && session.user.role === "finance" &&
+      <Suspense fallback={<p role="status">{current.id === "payables" ? "Cargando las cuentas por pagar…" : "Cargando los cobros…"}</p>}>
+        <CollectionsWorkspace payable={current.id === "payables"}
+          key={JSON.stringify([current.id, session.user.id, session.expiresAt])} />
       </Suspense>}
   </WorkspaceLayout>;
 }
