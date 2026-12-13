@@ -86,7 +86,7 @@ function MetricCard({ title, value, detail }: { title: string; value: string; de
 
 function ClosureDetails({ closure }: { closure: JobCosts["closure"] }) {
   if (!closure) {
-    return <p className="text-sm text-muted">Cierre financiero: obra sin cierre registrado en D12.</p>;
+    return <p className="text-sm text-muted">Esta obra aún no tiene un cierre financiero registrado.</p>;
   }
   const { closedAt, closedBy, snapshot } = closure;
   return (
@@ -113,7 +113,7 @@ function ClosureDetails({ closure }: { closure: JobCosts["closure"] }) {
           <dd className="font-semibold">{formatClp(snapshot.budget.amount)}</dd>
         </div>
         <div className="min-w-0">
-          <dt className="text-sm text-muted">Hojas al cierre (D6)</dt>
+          <dt className="text-sm text-muted">Hojas de servicio al cierre</dt>
           <dd className="text-sm">
             {snapshot.sheetFacts.approvedSignedCount} aprobadas firmadas · {snapshot.sheetFacts.pendingCount} pendientes · {snapshot.sheetFacts.observedCount} observadas
           </dd>
@@ -280,7 +280,7 @@ function SelectedJobCosts({
               }
               detail={
                 read.result.estimatedMargin.status === "available"
-                  ? "Margen reportado por D12."
+                  ? "Presupuesto aprobado menos el costo real de la obra."
                   : "Requiere presupuesto aprobado y costo real completo para esta obra."
               }
             />
@@ -445,7 +445,7 @@ function AuthorizedManagementSummary() {
           <CollectionFeedback
             state="empty"
             title="Sin obra seleccionada"
-            message="Elige una obra del listado para consultar sus costos reales desde D12 y abrir su detalle o sus hojas de servicio."
+            message="Elige una obra del listado para consultar sus costos reales, ver su detalle o abrir sus hojas de servicio."
           />
         </section>
       )}

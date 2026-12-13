@@ -151,6 +151,7 @@ it("keeps account lock notice, paginates jobs without N+1 cost requests, and sho
   const table = await screen.findByRole("grid", { name: "Obras en resumen de gestión" });
   expect(within(table).getByText("OBR-003")).toBeVisible();
   expect(screen.getByText("Sin obra seleccionada")).toBeVisible();
+  expect(screen.getByText("Elige una obra del listado para consultar sus costos reales, ver su detalle o abrir sus hojas de servicio.")).toBeVisible();
 
   // No costs endpoint fetched while listing or paginating.
   await userEvent.click(screen.getByRole("button", { name: "Siguiente" }));
@@ -167,6 +168,7 @@ it("keeps account lock notice, paginates jobs without N+1 cost requests, and sho
   expect(await within(summary).findByText("$13.000 CLP")).toBeVisible();
   expect(within(summary).getByText("$72.000 CLP")).toBeVisible();
   expect(within(summary).getByText("4 h aprobadas.")).toBeVisible();
+  expect(within(summary).getByText("Esta obra aún no tiene un cierre financiero registrado.")).toBeVisible();
   expect(within(summary).getByText("$85.000 CLP")).toBeVisible();
   expect(within(summary).getAllByText("No disponible")).toHaveLength(3);
   expect(within(summary).getByRole("link", { name: "Ver detalle de la obra" })).toHaveAttribute("href", "/jobs/3");
@@ -226,6 +228,7 @@ it("displays Costo parcial and closure snapshot accurately without inventing tot
   expect(within(summary).getByText("Subtotal conocido: $20.000 CLP")).toBeVisible();
   expect(within(summary).getByText("Falta tarifa aplicable a las horas aprobadas.")).toBeVisible();
   expect(within(summary).getByText("Costos registrados al cierre")).toBeVisible();
+  expect(within(summary).getByText("Hojas de servicio al cierre")).toBeVisible();
   expect(within(summary).getByText("$56.000 CLP")).toBeVisible();
   expect(within(summary).getByText(/1 aprobadas firmadas · 0 pendientes · 0 observadas/)).toBeVisible();
 });
@@ -350,6 +353,7 @@ it("displays available budget, margin, and collected strings (including 0.00) wi
   expect(within(summary3).getByText("Presupuesto 42 · ID de versión 101")).toBeVisible();
   expect(within(summary3).queryByText(/^Versión 101$/)).toBeNull();
   expect(within(summary3).getByText("$65.000 CLP")).toBeVisible();
+  expect(within(summary3).getByText("Presupuesto aprobado menos el costo real de la obra.")).toBeVisible();
   expect(within(summary3).getByText("$0 CLP")).toBeVisible();
   expect(within(summary3).queryByText("No disponible")).toBeNull();
 
