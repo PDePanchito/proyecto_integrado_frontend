@@ -1,11 +1,12 @@
 import { lazy, Suspense } from "react";
-import { Link, Navigate, useOutletContext, useParams, useSearchParams } from "react-router";
+import { Link, Navigate, useLocation, useOutletContext, useParams, useSearchParams } from "react-router";
 import { AccountLockNotice } from "../audit/account-lock-notice";
 import { AuditHistory } from "../audit/audit-history";
 import { ManagementSummary } from "../costing/management-summary";
 import type { SessionView } from "../auth/session";
 import { Counts } from "../corrections/counts";
 import { Reversals } from "../corrections/reversals";
+import { JobList } from "../jobs/job-list";
 import { MovementForm } from "../movements/movement-form";
 import { destinations } from "./role-navigation";
 import { WorkspaceLayout } from "./workspace-layout";
@@ -19,16 +20,21 @@ const correctionLinkStyle = "inline-flex min-h-11 items-center rounded-lg px-3 t
 export default function ProtectedSection() {
   const session = useOutletContext<SessionView | undefined>();
   const { section } = useParams();
+  const { key } = useLocation();
   const [search] = useSearchParams();
   if (!session) throw new Response(null, { status: 404 });
   const current = destinations(session.user.role).find(item => item.id === section);
   if (current?.target && (current.id === "jobs" || current.id === "assigned" || current.id === "day" || current.id === "agenda")) {
     return <Navigate replace to={current.target} />;
   }
+  const { id, role } = session.user;
+  const sheetJobs = (current?.id === "sheets" && (role === "technician" || role === "supervisor")) ||
+    (current?.id === "service" && role === "technician");
   const lockNotices = search.get("bloqueos") === "1";
   const countsView = current?.id === "corrections" && search.get("view") === "counts";
   return <WorkspaceLayout session={session} focusKey={countsView ? "corrections:counts" : section}
     screen={current?.id === "register" ? undefined : current}>
+    {sheetJobs && <JobList key={JSON.stringify([id, role, session.expiresAt, key])} role={role} sheets />}
     {current?.id === "summary" && <>
       <AccountLockNotice />
       <ManagementSummary role={session.user.role} />

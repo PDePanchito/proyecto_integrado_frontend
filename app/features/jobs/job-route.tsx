@@ -51,7 +51,9 @@ export default function JobRoute() {
     {role === "finance" && id !== undefined && <JobBudget key={readKey} id={id} />}
   </WorkspaceLayout>;
   if (action === "sheets") return <WorkspaceLayout session={session} focusKey={readKey} focusHeading={outletVisible}
-    screen={canReadSheets(role) ? { label: "Hojas de servicio", description: "Consulta las hojas y conserva el trabajo en borradores." } : undefined}>
+    screen={canReadSheets(role) ? { label: "Hojas de servicio", description: role === "technician"
+      ? "Consulta tus hojas de servicio o crea un borrador si la obra está en proceso."
+      : "Consulta las hojas de servicio registradas para esta obra." } : undefined}>
     {canReadSheets(role) && <SheetWorkspace key={readKey} scope={sheetScope} />}
   </WorkspaceLayout>;
   if (action === "edit" || action === "team") return <WorkspaceLayout session={session} focusKey={readKey} focusHeading={outletVisible}

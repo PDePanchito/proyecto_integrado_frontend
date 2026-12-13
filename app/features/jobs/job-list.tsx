@@ -55,10 +55,12 @@ function registerError(error: unknown) {
   };
 }
 
-export function JobList({ role }: { role: JobReadRole }) {
+export function JobList({ role, sheets = false }: { role: JobReadRole; sheets?: boolean }) {
   const [params] = useSearchParams();
   const navigate = useNavigate();
-  const { search } = useLocation();
+  const { pathname, search } = useLocation();
+  const listPath = sheets ? pathname : "/jobs";
+  const listHref = (query: URLSearchParams, page?: number) => registerHref(query, page, listPath);
   const [{ parsed, invalid }] = useState(() => readRegisterQuery(params, role));
   const filters = invalid.size ? undefined : parsed.value;
   const request = useMemo(() => filters && ((signal: AbortSignal) => jobsApi.listJobs(filters, role, signal)), [filters, role]);
@@ -104,12 +106,12 @@ export function JobList({ role }: { role: JobReadRole }) {
       setSubmitted(undefined);
       return;
     }
-    void navigate(registerHref(draft));
+    void navigate(listHref(draft));
   }
 
   function results() {
     if (pending) return <CollectionFeedback state="loading" message="Cargando obras…" />;
-    if (invalidUrl) return <Link className={registerLinkStyle} to={registerHref(withoutFilters(params, invalid))}>
+    if (invalidUrl) return <Link className={registerLinkStyle} to={listHref(withoutFilters(params, invalid))}>
       Quitar filtros inválidos
     </Link>;
     if (read.state === "loading") return <CollectionFeedback state="loading"
@@ -121,7 +123,7 @@ export function JobList({ role }: { role: JobReadRole }) {
           resultRegion.current!.focus();
           retry();
         }} />
-        {forbidden && <Link className={registerLinkStyle} to={registerHref(withoutFilters(params, assignmentFields))}>
+        {forbidden && <Link className={registerLinkStyle} to={listHref(withoutFilters(params, assignmentFields))}>
           Quitar filtros de asignación
         </Link>}
       </>;
@@ -131,16 +133,25 @@ export function JobList({ role }: { role: JobReadRole }) {
       message={params.size > Number(params.has("page"))
         ? "No hay obras que coincidan con los filtros." : "No hay obras para mostrar."} />;
     return <>
-      {items.length > 0 && <RecordTable label="Registro de obras"
-        columns={role === "management" || role === "supervisor" ? supervisedColumns : columns}
-        rows={items.map(item => ({ ...item, id: String(item.id), registerSearch: search }))} />}
-      <JobPagination params={params} page={offset / jobPageSize + 1} total={total} limit={limit} pastEnd={!items.length} />
+      {items.length > 0 && (sheets
+        ? <ul aria-label="Obras con acceso a hojas de servicio" className="grid min-w-0 gap-2">
+          {items.map(item => <li key={item.id} className="min-w-0 rounded-lg border border-separator p-2">
+            <Link className={`${registerLinkStyle} max-w-full`} to={`/jobs/${item.id}/sheets`}>
+              <span className="min-w-0 break-words">{item.jobCode} · {item.name}</span>
+            </Link>
+            <p className="px-2 pb-1 text-sm text-muted">{item.status === "en_proceso" ? "En proceso" : "Finalizada"}</p>
+          </li>)}
+        </ul>
+        : <RecordTable label="Registro de obras"
+          columns={role === "management" || role === "supervisor" ? supervisedColumns : columns}
+          rows={items.map(item => ({ ...item, id: String(item.id), registerSearch: search }))} />)}
+      <JobPagination params={params} page={offset / jobPageSize + 1} total={total} limit={limit} pastEnd={!items.length} href={listHref} />
     </>;
   }
 
   return <div className="mt-5 grid min-w-0 gap-4">
     {!invalidUrl && <nav aria-label="Estado de las obras" className="flex flex-wrap gap-2">
-      {tabs.map((status: JobStatus | undefined) => <Link key={status ?? "all"} to={statusHref(params, status)}
+      {tabs.map((status: JobStatus | undefined) => <Link key={status ?? "all"} to={statusHref(params, status, listHref)}
         aria-current={active === status ? "page" : undefined}
         onClick={active === status && parsed.value?.offset === 0 ? event => event.preventDefault() : undefined}
         className={`${registerLinkStyle} aria-[current=page]:bg-accent aria-[current=page]:text-accent-foreground`}>
@@ -158,7 +169,7 @@ export function JobList({ role }: { role: JobReadRole }) {
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" className="min-h-11">Aplicar filtros</Button>
-        {!invalidUrl && params.size > 0 && <Link className={registerLinkStyle} to="/jobs">Limpiar filtros</Link>}
+        {!invalidUrl && params.size > 0 && <Link className={registerLinkStyle} to={listPath}>Limpiar filtros</Link>}
       </div>
     </form>
     {submitted
