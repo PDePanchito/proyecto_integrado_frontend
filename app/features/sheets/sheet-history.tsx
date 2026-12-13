@@ -6,14 +6,14 @@ import { ConfirmAction } from "../../components/confirm-action";
 import { useJobRead } from "../jobs/use-job-read";
 import { createSheetsApi, sheetFeedback, SheetFailure } from "./sheet-api";
 import type { ServiceSheet, SheetScope } from "./sheet";
-import type { SheetCatalog } from "./sheet-options";
+import type { SheetOptions } from "./sheet-options";
 import { SheetGuard } from "./sheet-guard";
 import { SheetVersionView } from "./sheet-version-view";
 import { useSheetWrite } from "./use-sheet-write";
 
 const api = createSheetsApi();
 function HistoricalVersion({ current, scope, id, catalog, onDenied }: {
-  current: ServiceSheet; scope: SheetScope; id: number; catalog?: SheetCatalog; onDenied: (message: string) => void;
+  current: ServiceSheet; scope: SheetScope; id: number; catalog?: SheetOptions; onDenied: (message: string) => void;
 }) {
   const request = useCallback((signal: AbortSignal) => api.history(scope, current, id, signal), [scope, current, id]);
   const { read, retry } = useJobRead(request, sheetFeedback);
@@ -23,7 +23,7 @@ function HistoricalVersion({ current, scope, id, catalog, onDenied }: {
     : <SheetVersionView value={read.result} catalog={catalog} />;
 }
 export function SheetHistory({ current, scope, catalog, closed, disabled, stale, onDenied, onReload, onBack }: {
-  current: ServiceSheet; scope: SheetScope; catalog?: SheetCatalog; closed: boolean; disabled: boolean; stale: boolean;
+  current: ServiceSheet; scope: SheetScope; catalog?: SheetOptions; closed: boolean; disabled: boolean; stale: boolean;
   onDenied: (message: string) => void; onReload: () => void; onBack: () => void;
 }) {
   const [selected, setSelected] = useState(current.currentVersionId);

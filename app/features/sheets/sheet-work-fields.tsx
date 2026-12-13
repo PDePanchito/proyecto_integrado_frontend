@@ -4,6 +4,7 @@ import { CollectionFeedback } from "../../components/collection-feedback";
 import { ConfirmAction } from "../../components/confirm-action";
 import { LabeledField } from "../../components/labeled-field";
 import { useJobRead } from "../jobs/use-job-read";
+import { formatQuantity } from "../purchase-orders/purchase-order-decimal";
 import { createSheetsApi, sheetFeedback } from "./sheet-api";
 import type { SheetScope } from "./sheet";
 import { SheetCheckboxRow } from "./sheet-checkbox-row";
@@ -81,7 +82,7 @@ export function SheetWorkFields({ value, onChange, options, scope, editable, loc
             hint="Mayor que cero, con punto y hasta tres decimales." /></div>
           <Button type="button" variant="secondary" className="min-h-11" isDisabled={locked} aria-label={`Quitar material ${line.itemId}`}
             onPress={() => onChange({ ...value, materials: value.materials.filter(item => item.itemId !== line.itemId) })}>Quitar</Button>
-        </div> : <p>Cantidad: {line.quantity}</p>}
+        </div> : <p>Cantidad: {formatQuantity(line.quantity)}</p>}
       </li>)}</ul>
       {editable && <>
         <div className="flex flex-wrap items-end gap-3"><div className="min-w-0 basis-full sm:flex-1 sm:basis-auto"><LabeledField label="Buscar materiales" value={text} onChange={setText}

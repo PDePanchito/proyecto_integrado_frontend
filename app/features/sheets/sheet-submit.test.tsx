@@ -30,7 +30,13 @@ it.each(["photos", "signature", "hours", "description", "checklist", "type"])("k
   if (field === "checklist") version.answers = []; if (field === "type") { version.serviceTypeId = null; version.checklistVersion = null; version.answers = []; }
   await review(); expect(screen.getByRole("button", { name: "Enviar hoja" })).toBeDisabled(); expect(screen.getByRole("alert")).toHaveTextContent("Requisitos pendientes"); expect(context.submit).not.toHaveBeenCalled();
 });
-it("requires work changes to be saved before reviewing submission", async () => {
+it("shows hours and declared materials in Chilean format with their catalog names", async () => {
+  const context = setup();
+  Object.assign(context.value.currentVersion, { hours: "2.500", materials: [{ itemId: 102, unit: "M", quantity: "1250.500" }, { itemId: 999, unit: "UN", quantity: "3.000" }] });
+  await review(); const summary = within(screen.getByRole("region", { name: "Revisar y enviar hoja" }));
+  expect(summary.getByText("2,5")).toBeVisible(); expect(summary.queryByText("2.500")).not.toBeInTheDocument();
+  expect(summary.getByText("Tubo de prueba · DEMO-002: 1.250,5 M")).toBeVisible(); expect(summary.getByText("Material #999: 3 UN")).toBeVisible();
+});it("requires work changes to be saved before reviewing submission", async () => {
   setup(); await userEvent.click(await screen.findByRole("button", { name: "Abrir hoja 71" }));
   fireEvent.change(screen.getByLabelText("Horas trabajadas"), { target: { value: "2" } });
   expect(screen.getByRole("button", { name: "Revisar y enviar" })).toBeDisabled();

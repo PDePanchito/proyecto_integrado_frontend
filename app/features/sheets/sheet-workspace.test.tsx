@@ -319,7 +319,7 @@ it("reads historical answers and material lines without reinterpreting a newer c
   Object.assign(context.value.currentVersion, { serviceTypeId: "demo-service", checklistVersion: 9, answers: [{ itemId: "historical", checked: true }], materials: [{ itemId: 999, unit: "M", quantity: "1.123" }] });
   context.options.mockImplementation(async () => Response.json(sheetOptionsFixture())); await userEvent.click(await screen.findByRole("button", { name: "Abrir hoja 71" }));
   await screen.findByText("historical: Marcado"); await screen.findByText("Material #999");
-  expect(screen.getByText("Cantidad: 1.123")).toBeVisible(); expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
+  expect(screen.getByText("Cantidad: 1,123")).toBeVisible(); expect(screen.queryByRole("checkbox")).not.toBeInTheDocument();
   expect(screen.queryByLabelText("Buscar materiales")).not.toBeInTheDocument(); expect(context.write).not.toHaveBeenCalled();
 });
 it("preserves checklist/material edits through offline session revalidation", async () => {

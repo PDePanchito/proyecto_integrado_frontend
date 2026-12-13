@@ -5,6 +5,7 @@ import { CollectionFeedback } from "../../components/collection-feedback";
 import { ConfirmAction } from "../../components/confirm-action";
 import { LabeledField } from "../../components/labeled-field";
 import { createSheetsApi, sheetBasics, sheetFeedback } from "./sheet-api";
+import { sheetHours } from "./sheet-display";
 import { SheetHistory } from "./sheet-history";
 import { SheetSubmit } from "./sheet-submit";
 import { SheetEvidenceEditor } from "./sheet-evidence-editor";
@@ -101,7 +102,7 @@ export function SheetEditor({ initial, latest, scope, closed, onBack, onReload, 
       <Button type="submit" className="min-h-11 w-fit" isDisabled={locked}>{action.busy ? "Guardando…" : "Guardar borrador"}</Button>
     </form> : <dl className="grid min-w-0 gap-3">
       <div><dt className="font-semibold">Descripción del trabajo</dt><dd className="whitespace-pre-wrap break-words">{current.currentVersion.description ?? "Sin informar"}</dd></div>
-      <div><dt className="font-semibold">Horas trabajadas</dt><dd>{current.currentVersion.hours ?? "Sin informar"}</dd></div>
+      <div><dt className="font-semibold">Horas trabajadas</dt><dd>{sheetHours(current.currentVersion.hours)}</dd></div>
     </dl>}
     {!editable && fields}
     <Button variant="secondary" className="min-h-11 w-fit" isDisabled={locked || dirty} onPress={() => setShowEvidence(true)}>Fotos y firma</Button>
