@@ -22,6 +22,7 @@ function messageFor(error: unknown, mutation = false) {
 }
 
 const actionName = (account: DirectoryAccount) => account.isActive ? "Desactivar" : "Reactivar";
+const accountLabel = (account: DirectoryAccount) => `${account.displayName} (${account.username})`;
 
 export function AccountDirectory({ actorId }: { actorId: number }) {
   const [request, setRequest] = useState({ offset: 0 });
@@ -61,8 +62,8 @@ export function AccountDirectory({ actorId }: { actorId: number }) {
       await updateAccountStatus(account, controller.signal);
       if (!controller.signal.aborted) {
         setNotice({ message: account.isActive
-          ? `Se desactivó la cuenta de ${account.displayName}.`
-          : `Se reactivó la cuenta de ${account.displayName}.` });
+          ? `Se desactivó la cuenta de ${accountLabel(account)}.`
+          : `Se reactivó la cuenta de ${accountLabel(account)}.` });
       }
     } catch (error) {
       if (!controller.signal.aborted) setNotice({ message: messageFor(error, true), failed: true });
@@ -93,6 +94,7 @@ export function AccountDirectory({ actorId }: { actorId: number }) {
           className="grid gap-3 rounded-lg border border-separator p-3 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
           <div className="min-w-0">
             <p className="font-medium wrap-break-word">{account.displayName}</p>
+            <p className="text-sm text-muted wrap-break-word">{account.username}</p>
             <div className="mt-1 flex flex-wrap items-center gap-2 text-sm">
               <span>{profiles[account.role].label}</span>
               <Chip size="sm" variant="soft" color={account.isActive ? "success" : "default"}>
@@ -102,7 +104,7 @@ export function AccountDirectory({ actorId }: { actorId: number }) {
           </div>
           {account.id === actorId ? <span className="text-sm text-muted">Tu cuenta</span> :
             <Button variant="secondary" className="min-h-11"
-              aria-label={`${actionName(account)} cuenta de ${account.displayName}`}
+              aria-label={`${actionName(account)} cuenta de ${accountLabel(account)}`}
               onPress={() => setSelected(account)}>{actionName(account)}</Button>}
         </li>)}
       </ul>
@@ -123,9 +125,10 @@ export function AccountDirectory({ actorId }: { actorId: number }) {
               <AlertDialog.Heading>{actionName(selected)} cuenta</AlertDialog.Heading>
             </AlertDialog.Header>
             <AlertDialog.Body>
+              <p className="font-medium wrap-break-word">{accountLabel(selected)}</p>
               <p>{selected.isActive
-                ? `${selected.displayName} perderá el acceso a Omega y sus sesiones se cerrarán.`
-                : `${selected.displayName} podrá volver a iniciar sesión en Omega.`}</p>
+                ? "Esta cuenta perderá el acceso a Omega y sus sesiones se cerrarán."
+                : "Esta cuenta podrá volver a iniciar sesión en Omega."}</p>
             </AlertDialog.Body>
             <AlertDialog.Footer>
               <Button slot="close" variant="secondary" isDisabled={saving}>Cancelar</Button>

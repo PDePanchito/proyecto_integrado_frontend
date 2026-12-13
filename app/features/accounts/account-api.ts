@@ -9,11 +9,11 @@ export const accountPageSize = 20;
 
 function decodeAccount(value: unknown) {
   if (!isObject(value)) throw new Error("Invalid account");
-  const { id, displayName, role, isActive } = value;
+  const { id, username, displayName, role, isActive } = value;
   if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 1 ||
-      typeof displayName !== "string" || typeof role !== "string" ||
+      typeof username !== "string" || !username.trim() || typeof displayName !== "string" || typeof role !== "string" ||
       !isNavigationRole(role) || typeof isActive !== "boolean") throw new Error("Invalid account");
-  return { id, displayName, role, isActive };
+  return { id, username, displayName, role, isActive };
 }
 
 export type DirectoryAccount = ReturnType<typeof decodeAccount>;
