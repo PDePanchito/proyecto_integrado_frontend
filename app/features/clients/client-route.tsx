@@ -4,7 +4,7 @@ import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from 
 import { CollectionFeedback } from "../../components/collection-feedback";
 import { RecordTable } from "../../components/record-table";
 import type { SessionView } from "../auth/session";
-import { WorkspaceNavigation } from "../navigation/workspace-navigation";
+import { WorkspaceSidebar } from "../navigation/workspace-sidebar";
 import { ClientForm } from "./client-form";
 import { ClientDetail } from "./client-detail";
 import { clientError, getClient, listClients } from "./client-api";
@@ -77,7 +77,7 @@ export default function ClientRoute() {
   return <>
     <title>{`${title} · Omega FYAG`}</title>
     <div className="grid gap-6 md:grid-cols-[15rem_1fr]">
-      <aside>{role && <WorkspaceNavigation role={role} basePath="/panel" />}</aside>
+      <WorkspaceSidebar user={session?.user} />
       <section className="min-w-0 space-y-5 rounded-2xl border border-separator bg-surface p-4 sm:p-6">
         <h1 ref={heading} tabIndex={-1} className="rounded text-3xl font-semibold focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus">{title}</h1>
         {clientId || !valid ? <Link className="inline-flex min-h-11 items-center text-accent underline" to="/clients">Volver a clientes</Link> :

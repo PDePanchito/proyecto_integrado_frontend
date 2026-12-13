@@ -644,7 +644,7 @@ it.each(["replacement", "same", "rejected", "unavailable"] as const)(
     old.resolve(problem(401, "SESSION_REQUIRED"));
     await old.promise;
   });
-  expect(screen.getByRole("status")).toHaveTextContent(/^Cargando…$/);
+  expect(screen.getByRole("status")).toHaveTextContent(/^Verificando tu sesión…$/);
   expect(fetcher.mock.calls[2][1]?.signal?.aborted).toBe(false);
   expect(dispatch.mock.calls.some(([event]) => event.type === "omega:session-required")).toBe(false);
   expect(fetcher).toHaveBeenCalledTimes(3);

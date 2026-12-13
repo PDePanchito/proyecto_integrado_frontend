@@ -8,7 +8,7 @@ import { AppError } from "../../lib/http/errors";
 import type { SessionView } from "../auth/session";
 import { maxInteger, pageSize } from "../clients/client";
 import { useJobRead } from "../jobs/use-job-read";
-import { WorkspaceNavigation } from "../navigation/workspace-navigation";
+import { WorkspaceSidebar } from "../navigation/workspace-sidebar";
 import { getSupplier, listSuppliers, supplierError } from "./supplier-api";
 import { paymentDaysLabel, SupplierDetail } from "./supplier-detail";
 import { SupplierForm } from "./supplier-form";
@@ -120,7 +120,7 @@ export default function SupplierRoute() {
   return <>
     <title>{`${title} · Omega FYAG`}</title>
     <div className="grid gap-6 md:grid-cols-[15rem_1fr]">
-      <aside>{role && <WorkspaceNavigation role={role} basePath="/panel" />}</aside>
+      <WorkspaceSidebar user={session?.user} />
       <section className="min-w-0 space-y-5 rounded-2xl border border-separator bg-surface p-4 sm:p-6">
         <h1 ref={heading} tabIndex={-1} className="rounded text-3xl font-semibold focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus">{title}</h1>
         {supplierId || !valid ? <Link className="inline-flex min-h-11 items-center text-accent underline" to="/suppliers">Volver a proveedores</Link> :

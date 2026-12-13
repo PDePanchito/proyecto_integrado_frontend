@@ -4,25 +4,30 @@ import { Navigate, Outlet, useLocation } from "react-router";
 import { ActionAlert, ActionFeedback } from "../../components/action-feedback";
 import { LoginForm } from "./session-entry";
 import { SessionRuntime } from "./session-runtime";
+import { useResumeScroll } from "./use-resume-scroll";
 
 export const SessionReadContext = createContext<{ runtime: SessionRuntime; suspended: boolean } | null>(null);
 
-function SessionLoading() {
+function SessionLoading({ checking = false }: { checking?: boolean }) {
   return <div role="status" className="flex min-h-64 flex-col items-center justify-center gap-4 rounded-2xl border border-separator bg-surface p-6">
     <Spinner aria-hidden="true" className="motion-reduce:animate-none" />
-    <p className="text-sm font-medium text-muted">Cargando…</p>
+    <p className="text-sm font-medium text-muted">{checking ? "Verificando tu sesión…" : "Cargando…"}</p>
   </div>;
 }
 
 export function SessionBoundary() {
   const [runtime] = useState(() => new SessionRuntime());
   const access = useSyncExternalStore(runtime.subscribe, runtime.snapshot, runtime.snapshot);
-  const { pathname } = useLocation();
+  const { pathname, key } = useLocation();
   const previousPath = useRef(pathname);
   useEffect(() => {
     if (previousPath.current !== pathname && previousPath.current !== "/") runtime.onNavigation();
     previousPath.current = pathname;
   }, [pathname, runtime]);
+  const sessionKey = access.state === "active"
+    ? [access.session.user.id, access.session.user.role, access.session.expiresAt].join(":") : undefined;
+  const workspace = useResumeScroll(runtime, sessionKey && sessionKey + ":" + key,
+    access.state !== "active" || Boolean(access.suspended));
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => runtime.start(), [runtime]);
   useEffect(() => { heading.current?.focus(); }, [access.state]);
@@ -30,12 +35,12 @@ export function SessionBoundary() {
   if (access.state === "active") {
     const { session, suspended } = access;
     return <>
-      <div hidden={Boolean(suspended)} key={session.user.id + ":" + session.user.role + ":" + session.expiresAt}>
+      <div ref={workspace} hidden={Boolean(suspended)} key={sessionKey}>
         <SessionReadContext.Provider value={{ runtime, suspended: Boolean(suspended) }}>
           <ActionFeedback suspended={Boolean(suspended)}><Outlet context={session} /></ActionFeedback>
         </SessionReadContext.Provider>
       </div>
-      {suspended === "checking" && <SessionLoading />}
+      {suspended === "checking" && <SessionLoading checking />}
       {suspended === "offline" && <ActionAlert status="warning" title="Sin conexión">Conéctate a internet para continuar.</ActionAlert>}
       <Button data-logout className="mt-5 min-h-11" variant="secondary" onPress={() => void runtime.signOut()}>Cerrar sesión</Button>
     </>;

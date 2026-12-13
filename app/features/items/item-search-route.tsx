@@ -5,7 +5,7 @@ import { CollectionFeedback } from "../../components/collection-feedback";
 import { LabeledField } from "../../components/labeled-field";
 import { AppError } from "../../lib/http/errors";
 import type { SessionView } from "../auth/session";
-import { WorkspaceNavigation } from "../navigation/workspace-navigation";
+import { WorkspaceSidebar } from "../navigation/workspace-sidebar";
 import {
   evaluateStockAlert,
   normalizeManualItemCode,
@@ -227,7 +227,7 @@ export default function ItemSearchRoute() {
     <>
       <title>Búsqueda por QR · Omega FYAG</title>
       <div className="grid gap-6 md:grid-cols-[15rem_1fr]">
-        <aside>{role && <WorkspaceNavigation role={role} basePath="/panel" />}</aside>
+        <WorkspaceSidebar user={session?.user} />
         <section className="min-w-0 space-y-5 rounded-2xl border border-separator bg-surface p-4 sm:p-6">
           <h1
             ref={heading}

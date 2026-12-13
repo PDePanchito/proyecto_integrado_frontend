@@ -8,6 +8,8 @@ const activityKey = "omega.lastActivityRequest";
 const ended = "Tu sesión terminó. Inicia sesión de nuevo para continuar.";
 const checking = { state: "checking" } as const;
 
+type SessionLookup = "verification" | "refresh" | "activity";
+
 type Access = typeof checking
   | { state: "anonymous"; message?: string }
   | { state: "active"; session: SessionView; suspended: false | "checking" | "offline" }
@@ -26,7 +28,7 @@ function exclusive<T>(name: string, action: () => Promise<T>) {
 export class SessionRuntime {
   private access: Access = checking;
   private listeners = new Set<() => void>();
-  private request?: AbortController;
+  private request?: { controller: AbortController; kind: SessionLookup };
   private timer?: ReturnType<typeof setTimeout>;
   private channel?: BroadcastChannel;
   private loggingOut = false;
@@ -52,7 +54,7 @@ export class SessionRuntime {
   }
 
   private expire(): void {
-    this.request?.abort();
+    this.request?.controller.abort();
     this.show({ state: "anonymous", message: ended });
   }
 
@@ -62,14 +64,16 @@ export class SessionRuntime {
   }
 
   private suspend = (reason: "checking" | "offline" = "checking") => {
-    this.request?.abort();
+    this.request?.controller.abort();
     if (this.access.state === "active") this.show({ ...this.access, suspended: reason });
   };
 
-  private async lookup(activity: boolean) {
-    this.request?.abort();
+  private async lookup(kind: SessionLookup) {
+    this.request?.controller.abort();
     const controller = new AbortController();
-    this.request = controller;
+    const request = { controller, kind };
+    this.request = request;
+    const activity = kind === "activity";
     try {
       const session = await (activity ? recordActivity : readSession)(controller.signal);
       if (controller.signal.aborted || this.pendingLogout()) return;
@@ -83,11 +87,13 @@ export class SessionRuntime {
         this.show({ state: "unavailable", message: sessionErrorMessage(error, "browser") });
       }
     } finally {
-      if (this.request === controller) this.request = undefined;
+      if (this.request === request) this.request = undefined;
     }
   }
 
-  verify = async () => {
+  verify = () => this.verifySession();
+
+  private async verifySession(reusePending = false) {
     // Opening a private workspace requires reliable logout coordination, even after a reload.
     if (!this.storageReady) {
       try {
@@ -102,9 +108,12 @@ export class SessionRuntime {
     if (this.pendingLogout()) return this.finishLogout();
     if (!navigator.onLine) return this.offline();
     if (document.hidden) return this.suspend();
+    // Multiple browser events can describe the same return to the foreground.
+    if (reusePending && this.request?.kind === "verification" && !this.request.controller.signal.aborted &&
+        (this.access.state !== "active" || Date.now() < deadline(this.access.session))) return;
     this.suspend();
-    await this.lookup(false);
-  };
+    await this.lookup("verification");
+  }
 
   confirmLogin = async () => {
     await this.verify();
@@ -132,7 +141,7 @@ export class SessionRuntime {
       if (recent() || this.access.state !== "active" || this.access.suspended || document.hidden || this.pendingLogout()) return;
       if (deadline(this.access.session) <= Date.now()) return this.expire();
       localStorage.setItem(activityKey, String(Date.now()));
-      await this.lookup(true);
+      await this.lookup("activity");
     });
   };
 
@@ -143,7 +152,7 @@ export class SessionRuntime {
   };
 
   private holdLogout(busy: boolean) {
-    this.request?.abort();
+    this.request?.controller.abort();
     this.show({ state: "logout", busy, message: busy ? "Cerrando sesión…" :
       "No se ha confirmado el cierre de sesión. Vuelve a intentarlo. Si estás sin conexión, Omega lo intentará al reconectarse." });
   }
@@ -171,14 +180,14 @@ export class SessionRuntime {
   start() {
     const events = new AbortController();
     const options = { signal: events.signal };
-    const resume = () => { void this.verify(); };
+    const resume = () => { void this.verifySession(true); };
     if (typeof BroadcastChannel !== "undefined") {
       this.channel = new BroadcastChannel("omega.session");
       this.channel.onmessage = event => {
         if (!this.storageReady || this.pendingLogout()) return;
-        if (event.data === "login") resume();
+        if (event.data === "login") void this.verify();
         else if (event.data === "changed" && !document.hidden && navigator.onLine && this.access.state === "active")
-          void this.lookup(false);
+          void this.lookup("refresh");
       };
     }
     window.addEventListener("storage", event => {
@@ -186,7 +195,7 @@ export class SessionRuntime {
       if (this.pendingLogout()) this.holdLogout(false);
       else {
         this.wasActive = false;
-        this.request?.abort();
+        this.request?.controller.abort();
         this.show({ state: "anonymous", message: "Cerraste sesión." });
       }
     }, options);
@@ -204,7 +213,7 @@ export class SessionRuntime {
     return () => {
       events.abort();
       this.channel?.close();
-      this.request?.abort();
+      this.request?.controller.abort();
       clearTimeout(this.timer);
     };
   }

@@ -18,3 +18,18 @@ only persistent coordination values are a pending logout flag and an activity
 request timestamp. Reopening a tab after an unconfirmed logout retries the
 idempotent POST before reading a session. The service worker does not cache
 protected data. Enable the hosted feature for users after joint API acceptance.
+
+## Mobile navigation and returning to the app
+
+Below 48rem, the header menu opens a left drawer with the current user's name,
+role and permitted destinations. Larger screens retain the sidebar. The drawer
+closes on navigation or suspension. A session check removes both the drawer and
+its trigger until the protected outlet is available again.
+
+A single return to the foreground can emit several browser events. They share
+a pending session check. A subsequent return still checks the session, and
+the workspace remains hidden until verification succeeds. The app rechecks
+protected records before showing them. While the tab remains alive, the same
+session and history entry can recover their scroll position as data arrives.
+User input stops scroll restoration. Reloading or discarding the tab clears
+in-memory edits. Save drafts before closing the app.

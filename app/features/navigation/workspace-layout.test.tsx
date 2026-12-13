@@ -79,3 +79,23 @@ it("uses the browser's intrinsic width and remeasures when the probe resizes", (
     vi.unstubAllGlobals();
   }
 });
+
+it("restores heading focus without scrolling when the same screen resumes", () => {
+  const focus = vi.spyOn(HTMLElement.prototype, "focus");
+  const workspace = (focusKey: string, focusHeading: boolean) => <MemoryRouter>
+    <WorkspaceLayout session={session} focusKey={focusKey} focusHeading={focusHeading}
+      screen={{ label: "Obra", description: "Descripción" }} />
+  </MemoryRouter>;
+  const { rerender } = render(workspace("/jobs/1", true));
+  expect(focus).toHaveBeenLastCalledWith({ preventScroll: false });
+  expect(screen.getByRole("heading", { level: 1, name: "Obra" })).toHaveFocus();
+
+  focus.mockClear();
+  rerender(workspace("/jobs/1", false));
+  expect(focus).not.toHaveBeenCalled();
+  rerender(workspace("/jobs/1", true));
+  expect(focus).toHaveBeenLastCalledWith({ preventScroll: true });
+
+  rerender(workspace("/jobs/2", true));
+  expect(focus).toHaveBeenLastCalledWith({ preventScroll: false });
+});

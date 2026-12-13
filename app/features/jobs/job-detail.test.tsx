@@ -86,7 +86,7 @@ function mockSessionChecks(fetcher: ReturnType<typeof mockJobs>, ...checks: Prom
 }
 
 async function expectOutletHidden() {
-  expect(await screen.findByText("Cargando…")).toBeVisible();
+  expect(await screen.findByText("Verificando tu sesión…")).toBeVisible();
   expect(screen.queryByRole("heading", { level: 1 })).not.toBeInTheDocument();
   // Browsers drop focus when its target is hidden. jsdom doesn't model that.
   (document.activeElement as HTMLElement).blur();

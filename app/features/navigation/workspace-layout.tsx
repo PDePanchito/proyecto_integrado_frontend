@@ -1,9 +1,9 @@
-import { useEffect, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { Link } from "react-router";
+import { SessionReadContext } from "../auth/session-boundary";
 import type { SessionView } from "../auth/session";
 import { estimateLongestWordEm } from "./heading-width";
-import { profiles } from "./role-navigation";
-import { WorkspaceNavigation } from "./workspace-navigation";
+import { WorkspaceSidebar } from "./workspace-sidebar";
 
 type Screen = { label: string; description: string };
 type HeadingStyle = CSSProperties & { "--longest-word-em": number };
@@ -12,10 +12,18 @@ const headingTypography = "hyphens-manual break-normal font-semibold tracking-ti
 export function WorkspaceLayout({ session, focusKey, focusHeading = true, screen, children }: {
   session: SessionView; focusKey: string | undefined; focusHeading?: boolean; screen: Screen | undefined; children?: ReactNode;
 }) {
-  const { id, displayName, role } = session.user;
+  const { id } = session.user;
   const heading = useRef<HTMLHeadingElement>(null);
   const sizingProbe = useRef<HTMLSpanElement>(null);
-  useEffect(() => { if (focusHeading) heading.current?.focus(); }, [focusHeading, focusKey, id]);
+  const suspended = useContext(SessionReadContext)?.suspended;
+  const canFocus = focusHeading && !suspended;
+  const lastFocused = useRef<{ id: number; focusKey: string | undefined } | null>(null);
+  useEffect(() => {
+    if (!canFocus) return;
+    const previous = lastFocused.current;
+    heading.current?.focus({ preventScroll: previous?.id === id && previous.focusKey === focusKey });
+    lastFocused.current = { id, focusKey };
+  }, [canFocus, focusKey, id]);
   const title = screen?.label ?? "Acceso restringido";
   useLayoutEffect(() => {
     const probe = sizingProbe.current!;
@@ -39,11 +47,7 @@ export function WorkspaceLayout({ session, focusKey, focusHeading = true, screen
     <title>{`${title} · Omega FYAG`}</title>
     {/* Leave room for the card as well as the sidebar when the root font grows. */}
     <div className="grid gap-6 md:@min-[36rem]/workspace:grid-cols-[15rem_minmax(0,1fr)]">
-      <aside className="min-w-0 space-y-3">
-        <p className="break-words font-semibold">{displayName}</p>
-        <p className="text-sm text-muted">{profiles[role].label}</p>
-        <WorkspaceNavigation role={role} basePath="/panel" />
-      </aside>
+      <WorkspaceSidebar user={session.user} showDesktopProfile />
       <section className="@container min-w-0 rounded-2xl border border-separator bg-surface px-[min(1.5rem,2.5vw)] py-6 sm:px-6 md:@min-[36rem]/workspace:p-10">
         {/* Min-content measures the widest unbreakable segment at full size. */}
         <div aria-hidden="true" className="invisible h-0 overflow-hidden">
