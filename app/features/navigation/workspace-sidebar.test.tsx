@@ -34,7 +34,7 @@ it("overlays one role menu outside the header and closes with Escape, the close 
   render(<RouterProvider router={router} />);
   const user = userEvent.setup();
   const header = within(screen.getByRole("banner"));
-  expect(header.getByRole("link", { name: "Omega FYAG, inicio" })).toBeInTheDocument();
+  expect(menuButton()).toAppearBefore(header.getByRole("link", { name: "Omega FYAG, inicio" }));
   expect(header.getByRole("button", { name: "Elegir tema" })).toBeInTheDocument();
   expect(header.getByRole("button", { name: "Menú" })).toBe(menuButton());
   expect(menuButton()).toHaveAttribute("aria-haspopup", "dialog");
@@ -47,6 +47,7 @@ it("overlays one role menu outside the header and closes with Escape, the close 
   const trigger = menuButton();
   await user.click(trigger);
   const drawer = await screen.findByRole("dialog", { name: "Menú" });
+  expect(drawer).toHaveAttribute("data-placement", "left");
   const navigation = within(drawer).getByRole("navigation", { name: "Navegación de Técnico" });
   expect(trigger).toHaveAttribute("aria-expanded", "true");
   expect(header.queryByText(userProfile.displayName)).not.toBeInTheDocument();

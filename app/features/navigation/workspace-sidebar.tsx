@@ -32,10 +32,10 @@ function MobileWorkspaceMenu({ user }: { user: User }) {
     <Drawer state={state}>
       <MobileMenuToggle />
       <Drawer.Backdrop>
-        <Drawer.Content placement="right">
+        <Drawer.Content placement="left">
           <Drawer.Dialog
             aria-label="Menú"
-            className="border-l border-separator bg-surface pt-[max(1rem,env(safe-area-inset-top))] pr-[max(1rem,env(safe-area-inset-right))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] shadow-none"
+            className="border-r border-separator bg-surface pt-[max(1rem,env(safe-area-inset-top))] pr-[max(1rem,env(safe-area-inset-right))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] shadow-none"
           >
             <Drawer.Header className="flex-row items-start justify-between border-b border-separator pb-3">
               <div className="min-w-0 space-y-1 pl-3">
