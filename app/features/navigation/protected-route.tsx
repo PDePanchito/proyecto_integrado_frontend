@@ -8,6 +8,7 @@ import { Counts } from "../corrections/counts";
 import { Reversals } from "../corrections/reversals";
 import { JobList } from "../jobs/job-list";
 import { MovementForm } from "../movements/movement-form";
+import { AccountDirectory } from "../accounts/account-directory";
 import { destinations } from "./role-navigation";
 import { WorkspaceLayout } from "./workspace-layout";
 
@@ -40,6 +41,8 @@ export default function ProtectedSection() {
       <ManagementSummary role={session.user.role} />
     </>}
     {current?.id === "audit" && <AuditHistory key={lockNotices ? "locks" : "all"} lockNotices={lockNotices} />}
+    {current?.id === "users" && role === "management" &&
+      <AccountDirectory key={JSON.stringify([id, session.expiresAt])} actorId={id} />}
     {current?.id === "movements" && <MovementForm actorId={session.user.id} />}
     {current?.id === "corrections" && (session.user.role === "warehouse" || session.user.role === "management") && <>
       <nav aria-label="Vistas de correcciones" className="mt-4 flex flex-wrap gap-2">
