@@ -1,13 +1,14 @@
 import { Button } from "@heroui/react";
 import { useContext, useEffect, useLayoutEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useBlocker } from "react-router";
+import { ActionAlert, useNotify } from "../../components/action-feedback";
 import { LabeledField } from "../../components/labeled-field";
 import { SessionReadContext } from "../auth/session-boundary";
 import { createJobsApi } from "./job-api";
 import { jobCreateLabels as labels } from "./job-field-labels";
 import { jobError, jobValidationFailure, type JobFeedback } from "./job-errors";
 import type { CreateJobInput } from "./job";
-import { JobPicker, type PickedRecord } from "./job-picker";
+import { JobPicker, TechnicianAssignmentWarning, type PickedRecord } from "./job-picker";
 import { registerLinkStyle } from "./job-pagination";
 import { validateCreateJob } from "./job-validation";
 
@@ -15,6 +16,7 @@ const api = createJobsApi();
 const empty = { jobCode: "", name: "", location: "", startDate: "", endDate: "", description: "" };
 
 export function JobCreate() {
+  const notify = useNotify();
   const [draft, setDraft] = useState(empty);
   const [client, setClient] = useState<PickedRecord[]>([]);
   const [supervisor, setSupervisor] = useState<PickedRecord[]>([]);
@@ -67,11 +69,15 @@ export function JobCreate() {
     pending.current = controller; setBusy(true); setFeedback(undefined);
     try {
       const result = await api.createJob(attempt.current.input, attempt.current.key, controller.signal);
-      if (!controller.signal.aborted) { setSaved(result.id); setUncertain(false); attempt.current = null; }
+      if (!controller.signal.aborted) {
+        setSaved(result.id); setUncertain(false); attempt.current = null;
+        notify("success", "Obra creada");
+      }
     } catch (error) {
       if (controller.signal.aborted) return;
       const failure = jobError(error, "create");
       setFeedback(failure); setUncertain(failure.recovery === "retry-same-create");
+      notify("danger", "No se pudo confirmar el guardado");
       if (failure.recovery !== "retry-same-create") attempt.current = null;
     } finally {
       if (!controller.signal.aborted) { pending.current = null; setBusy(false); }
@@ -93,13 +99,15 @@ export function JobCreate() {
       <JobPicker kind="technician" selected={technicians} onChange={setTechnicians}
         error={feedback && Object.entries(feedback.fields).filter(([key]) => key.startsWith("technicianIds")).map(([, value]) => value).join(" ")} />
     </fieldset>
-    {feedback && <div role="alert" ref={notice} tabIndex={-1} className="grid gap-2 rounded-xl border border-danger p-4">
+    {feedback && <ActionAlert status="danger" ref={notice} tabIndex={-1}>
       <p>{uncertain ? "No pudimos confirmar si se creó la obra. Reintenta el envío original sin cambiar sus datos." : feedback.message}</p>
       {feedback.recovery === "find-existing-job" && <Link className={registerLinkStyle}
         to={`/jobs?q=${encodeURIComponent(draft.jobCode.trim())}`}>Buscar obra existente</Link>}
-    </div>}
-    {saved ? <div role="status" className="grid gap-2"><p>Obra creada correctamente.</p>
-      <Link className={registerLinkStyle} to={`/jobs/${saved}`}>Ver obra creada</Link></div> :
+    </ActionAlert>}
+    {technicians.length === 0 && <TechnicianAssignmentWarning />}
+    {saved ? <ActionAlert status="success" title="Obra creada correctamente.">
+      <Link className={registerLinkStyle} to={`/jobs/${saved}`}>Ver obra creada</Link>
+    </ActionAlert> :
       <Button type="submit" isDisabled={busy || Boolean(access?.suspended) || !client.length || !supervisor.length}>
         {busy ? "Guardando…" : uncertain ? "Reintentar envío original" : "Crear obra"}
       </Button>}

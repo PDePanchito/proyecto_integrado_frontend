@@ -264,7 +264,10 @@ async function addMaterial() { await userEvent.click(await screen.findByRole("bu
 it("edits enabled checklist and materials in one save without touching inventory", async () => {
   const context = open(); context.options.mockImplementation(async () => Response.json(sheetOptionsFixture()));
   await edit(); await selectService();
-  await userEvent.click(screen.getByRole("checkbox", { name: /Revisé la seguridad/ }));
+  const checkbox = screen.getByRole("checkbox", { name: /Revisé la seguridad/ });
+  checkbox.focus();
+  await userEvent.keyboard("[Space]");
+  expect(checkbox).toBeChecked();
   await addMaterial(); fill("Cantidad del material 102", "0002.5"); fill("Descripción del trabajo", "Trabajo con materiales");
   await save(); await screen.findByText("Borrador guardado.");
   expect(JSON.parse(String(context.write.mock.calls[0][1]?.body))).toEqual({ expectedVersion: 1, description: "Trabajo con materiales", hours: null,

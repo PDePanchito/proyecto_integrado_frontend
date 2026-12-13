@@ -1,3 +1,4 @@
+import { ActionAlert, useNotify } from "../../components/action-feedback";
 import { Button, Description, Label, TextArea, TextField } from "@heroui/react";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { CollectionFeedback } from "../../components/collection-feedback";
@@ -46,6 +47,7 @@ export function SheetEditor({ initial, latest, scope, closed, onBack, onReload, 
   const [notice, setNotice] = useState("");
   const heading = useRef<HTMLHeadingElement>(null);
   useLayoutEffect(() => { heading.current?.focus(); }, [showEvidence, showSubmit, showHistory]);
+  const notify = useNotify();
   const action = useSheetWrite(); const status = useRef<HTMLDivElement>(null);
   const workDirty = JSON.stringify(work) !== JSON.stringify(sheetWork(current.currentVersion));
   const dirty = workDirty || description !== (current.currentVersion.description ?? "") || hours !== (current.currentVersion.hours ?? "");
@@ -62,8 +64,10 @@ export function SheetEditor({ initial, latest, scope, closed, onBack, onReload, 
     setFeedback(undefined); setNotice("");
     void action.run(signal => api.updateDraft(scope, current, description, hours, work, options, signal), result => {
       setWork(sheetWork(result.currentVersion)); setCurrent(result); setDescription(result.currentVersion.description ?? ""); setHours(result.currentVersion.hours ?? "");
+      if (result.version !== current.version) notify("success", "Se guardó el borrador");
       setNotice(result.version === current.version ? "No hay cambios para guardar." : "Borrador guardado.");
     }, error => {
+      notify("danger", "No se pudo confirmar el guardado");
       const failure = sheetFeedback(error, true);
       if (failure.recovery === "terminal") onDenied(failure.message); else setFeedback(failure);
     }, () => setFeedback(sheetFeedback(undefined, true)));
@@ -73,7 +77,8 @@ export function SheetEditor({ initial, latest, scope, closed, onBack, onReload, 
   if (showEvidence) return <SheetEvidenceEditor current={current} scope={scope} editable={editable}
     disabled={locked} stale={mustReload} onSaved={setCurrent} onDenied={onDenied} onReload={onReload} onBack={() => setShowEvidence(false)} />;
   if (showSubmit) return <SheetSubmit current={current} scope={scope} catalog={options} closed={closed} disabled={locked} stale={mustReload}
-    onApproved={setCurrent} onDenied={onDenied} onReload={onReload} onBack={() => setShowSubmit(false)} />;
+    onApproved={setCurrent} onDenied={onDenied} onReload={onReload} onBack={() => setShowSubmit(false)}
+    onOpenEvidence={() => { setShowSubmit(false); setShowEvidence(true); }} />;
   const fields = <>
     {optionsRead.state === "loading" && <CollectionFeedback state="loading" message="Cargando opciones de la hoja…" />}
     {optionsRead.state === "error" && <CollectionFeedback state="error" message={optionsRead.message} onRetry={optionsRead.recovery !== "terminal" ? retryOptions : undefined} />}
@@ -106,7 +111,7 @@ export function SheetEditor({ initial, latest, scope, closed, onBack, onReload, 
     {dirty && <p className="text-sm text-muted">Guarda los cambios del borrador antes de abrir fotos y firma.</p>}
     <div ref={status} tabIndex={-1} className="grid gap-3">
       {(feedback || stale) && <CollectionFeedback state="error" message={stale ? "La hoja cambió desde que la abriste. Recarga y revisa antes de guardar." : feedback!.message} />}
-      {notice && <p role="status">{notice}</p>}
+      {notice && !feedback && !stale && <ActionAlert status={notice === "Borrador guardado." ? "success" : "default"}>{notice}</ActionAlert>}
       {mustReload && !action.suspended && <ConfirmAction trigger="Recargar y revisar" title="¿Recargar la hoja?"
         description="Se descartarán los cambios locales y se leerá la hoja guardada. Revísala antes de volver a guardar."
         confirmLabel="Descartar cambios y recargar" onConfirm={onReload} />}

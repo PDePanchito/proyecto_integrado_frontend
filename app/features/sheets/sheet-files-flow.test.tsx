@@ -46,10 +46,10 @@ it("uploads job photos, binds a drawn signature, replays approval and starts a c
   expect(flow.context.submit).toHaveBeenCalledOnce(); expect(flow.context.value.version).toBe(3);
   await button("Ver hoja aprobada"); await userEvent.click(screen.getByRole("link", { name: "Volver a la obra" })); await files();
   await screen.findByText("Antes · Archivo 801"); expect(screen.queryByRole("button", { name: /Eliminar archivo/ })).not.toBeInTheDocument();
-  await sheet(/3 fotos disponibles · 3 registradas en la hoja/); expect(await screen.findByText("Firma guardada en la hoja.")).toBeVisible(); expect(screen.queryByRole("button", { name: "Guardar selección de evidencias" })).not.toBeInTheDocument();
+  await sheet(/3 fotos disponibles/); expect(screen.getByText("3 fotos guardadas en la hoja")).toBeVisible(); expect(await screen.findByText("Firma guardada en la hoja.")).toBeVisible(); expect(screen.queryByRole("button", { name: "Guardar selección de evidencias" })).not.toBeInTheDocument();
   await button("Volver a la hoja"); await button("Historial y correcciones"); await button("Crear corrección"); await button("Crear borrador de corrección");
   await userEvent.click(await screen.findByRole("button", { name: "Consultar borrador actual" }));
-  await userEvent.click(await screen.findByRole("button", { name: "Fotos y firma" })); await screen.findByText(/0 fotos seleccionadas · 0 guardadas/);
+  await userEvent.click(await screen.findByRole("button", { name: "Fotos y firma" })); await screen.findByText(/0 fotos seleccionadas/);
   expect(screen.queryByRole("checkbox", { name: /Foto/ })).not.toBeInTheDocument(); expect(flow.context.value.currentVersion.signatureFileId).toBeNull();
   expect(flow.files.every(file => file.sheetId === 501 && file.immutableAt !== null)).toBe(true);
   expect(flow.fetcher.mock.calls.some(([input]) => /inventory|movements|closure/.test(String(input)))).toBe(false);
@@ -60,6 +60,11 @@ it("does not count a stored PDF as a third photo or allow approval with two boun
   await userEvent.click(screen.getByRole("radio", { name: "Documento" })); await upload(true);
   await sheet(); await pick(801); await pick(802); expect(screen.getAllByRole("checkbox")).toHaveLength(2);
   await signAndSave(); await review(); expect(screen.getByRole("button", { name: "Enviar hoja" })).toBeDisabled();
+  expect(within(screen.getByRole("region", { name: "Revisar y enviar hoja" })).getByRole("alert")).toHaveTextContent("Falta 1 foto. Guardaste 2 de 3.");
+  await button("Ir a Fotos y firma");
+  expect(await screen.findByRole("heading", { name: /Fotos y firma/ })).toHaveFocus();
+  expect(await screen.findByRole("checkbox", { name: "Foto 801 · Antes" })).toBeChecked();
+  expect(screen.getByText("Firma guardada en la hoja.")).toBeVisible();
   expect(flow.context.submit).not.toHaveBeenCalled(); expect(flow.context.value.currentVersion.photoFileIds).toEqual([801, 802]);
 });
 it("guards departure from an unuploaded selection and preserves it when navigation is cancelled", async () => {
@@ -89,8 +94,8 @@ it("CP-47 rejects a disguised JPEG and an oversized photo without adding draft e
   selectFile(new File(["plain text"], "texto.jpg", { type: "image/jpeg" }));
   await button("Subir archivo");
   expect(await screen.findByText(/El formato no está permitido/)).toBeVisible();
-  await button("Descartar este envío");
-  await button("Descartar y consultar archivos");
+  expect(screen.queryByRole("button", { name: "Reintentar misma subida" })).not.toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Seleccionar foto" })).toBeEnabled();
   await screen.findByText("Sin archivos en esta página");
 
   selectFile(new File([new Uint8Array(8 * 1024 * 1024 + 1)], "grande.png", { type: "image/png" }));
@@ -98,7 +103,7 @@ it("CP-47 rejects a disguised JPEG and an oversized photo without adding draft e
   expect(screen.queryByRole("button", { name: "Subir archivo" })).not.toBeInTheDocument();
   expect(flow.fetcher.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
 
-  await sheet(/0 fotos seleccionadas · 0 guardadas/);
+  await sheet(/0 fotos seleccionadas/);
   expect(screen.queryByRole("checkbox", { name: /Foto/ })).not.toBeInTheDocument();
   expect(flow.files).toHaveLength(0);
   expect(flow.context.value.currentVersion).toMatchObject({ status: "draft", photoFileIds: [], signatureFileId: null });
@@ -127,7 +132,7 @@ it("CP-49 preserves saved draft evidence after a failed upload and approves once
   await button("Subir archivo");
   expect(await screen.findByRole("button", { name: "Subiendo…" })).toBeDisabled();
   await act(async () => interruptUpload(new TypeError("Connection lost during upload")));
-  expect(await screen.findByRole("alert")).toHaveTextContent(/no se pudo establecer conexión/i);
+  expect(await within(screen.getByRole("region", { name: "Subir evidencia" })).findByRole("alert")).toHaveTextContent(/no se pudo establecer conexión/i);
   expect(screen.getByRole("button", { name: "Reintentar misma subida" })).toBeEnabled();
   expect(flow.files.map(file => file.id)).toEqual([801, 802, 803]);
 
@@ -147,7 +152,8 @@ it("CP-49 preserves saved draft evidence after a failed upload and approves once
   selectFile(thirdPhoto);
   await button("Subir archivo");
   await screen.findByText("Archivo almacenado correctamente en la obra.");
-  await sheet(/2 fotos seleccionadas · 2 guardadas/);
+  await sheet(/2 fotos seleccionadas/);
+  expect(screen.getByText("2 fotos guardadas en la hoja")).toBeVisible();
   expect(await screen.findByText("Firma guardada en la hoja.")).toBeVisible();
   await pick(804);
   await button("Guardar selección de evidencias");
@@ -162,7 +168,8 @@ it("CP-49 preserves saved draft evidence after a failed upload and approves once
 
   await button("Ver hoja aprobada");
   await userEvent.click(await screen.findByRole("button", { name: "Fotos y firma" }));
-  await screen.findByText("3 fotos disponibles · 3 registradas en la hoja");
+  await screen.findByText("3 fotos disponibles");
+  expect(screen.getByText("3 fotos guardadas en la hoja")).toBeVisible();
   const photos = within(screen.getByRole("list", { name: "Fotos disponibles" })).getAllByRole("link");
   expect(photos.map(photo => photo.getAttribute("href"))).toEqual([801, 802, 804].map(id => `/api/files/${id}/content`));
 });

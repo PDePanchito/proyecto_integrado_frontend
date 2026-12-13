@@ -65,11 +65,21 @@ beforeEach(stubSignatureCanvas);
 afterEach(() => { vi.unstubAllGlobals(); localStorage.clear(); });
 
 it("offers only compatible photos and saves incomplete selections with the logical revision", async () => {
-  const { write } = setup(); await open(); await pick();
-  expect(screen.getAllByRole("checkbox")).toHaveLength(3); expect(screen.getByText(/1 fotos seleccionadas · 0 guardadas/)).toBeVisible();
+  const { write } = setup(); await open();
+  const checkbox = await screen.findByRole("checkbox", { name: "Foto 801 · Antes" });
+  const row = checkbox.closest("li")!;
+  const preview = within(row).getByRole("link", { name: /Ver foto 801/ });
+  expect(preview).toHaveAttribute("target", "_blank");
+  expect(preview.closest("label")).toBeNull();
+  await userEvent.click(within(row).getByText("Foto 801 · Antes"));
+  expect(checkbox).toBeChecked();
+  expect(screen.getAllByRole("checkbox")).toHaveLength(3);
+  expect(screen.getByText("1 foto seleccionada")).toBeVisible();
+  expect(screen.getByText("0 fotos guardadas en la hoja")).toBeVisible();
   await save(); await screen.findByText(/Selección de evidencias guardada/);
   expect(JSON.parse(String(write.mock.calls[0][0]?.body))).toEqual({ expectedVersion: 1, photoFileIds: [801], signatureFileId: null });
-  await screen.findByText(/1 fotos seleccionadas · 1 guardadas/);
+  expect(await screen.findByText("1 foto guardada en la hoja")).toBeVisible();
+  expect(screen.getByText("1 foto seleccionada")).toBeVisible();
 });
 it("retains selection across file pages and can remove a previously selected photo", async () => {
   const context = setup(); context.records = Array.from({ length: 21 }, (_, i) => photo(801 + i)); await open(); await pick();
@@ -107,11 +117,11 @@ it.each(["VERSION_CONFLICT", "FILE_IMMUTABLE", "JOB_CLOSED"])("locks writes unti
   const context = setup(); context.write.mockResolvedValueOnce(Response.json({ code }, { status: 409 })); await open(); await pick(); await save();
   await screen.findByRole("button", { name: "Recargar y revisar" }); expect(screen.getByRole("button", { name: "Guardar selección de evidencias" })).toBeDisabled();
   await userEvent.click(screen.getByRole("button", { name: "Recargar y revisar" })); await userEvent.click(screen.getByRole("button", { name: "Cancelar" }));
-  expect(screen.getByText(/1 fotos seleccionadas/)).toBeVisible(); expect(context.write).toHaveBeenCalledOnce();
+  expect(screen.getByText(/1 foto seleccionada/)).toBeVisible(); expect(context.write).toHaveBeenCalledOnce();
 });
 it("retains selection but requires readback after a lost PATCH response", async () => {
   const context = setup(); context.write.mockRejectedValueOnce(new TypeError("lost")); await open(); await pick(); await save();
-  await screen.findByRole("button", { name: "Recargar y revisar" }); expect(context.write).toHaveBeenCalledOnce(); expect(screen.getByText(/1 fotos seleccionadas/)).toBeVisible();
+  await screen.findByRole("button", { name: "Recargar y revisar" }); expect(context.write).toHaveBeenCalledOnce(); expect(screen.getByText(/1 foto seleccionada/)).toBeVisible();
 });
 it.each([403, 404])("clears protected evidence after PATCH %s", async status => {
   const context = setup(); context.write.mockResolvedValueOnce(Response.json({ code: status === 403 ? "FORBIDDEN" : "NOT_FOUND" }, { status })); await open(); await pick(); await save();
@@ -141,7 +151,8 @@ it("shows available approved evidence and returns management to the sheet withou
   expect(evidence.getByRole("link", { name: /Ver firma 804/ })).toHaveAttribute("href", "/api/files/804/content");
   expect(evidence.getByRole("button", { name: "Volver a la hoja" })).toBeEnabled();
   expect(evidence.getByText("Versión 1 · Solo lectura")).toBeVisible();
-  expect(evidence.getByRole("status")).toHaveTextContent("2 fotos disponibles · 3 registradas en la hoja");
+  expect(evidence.getByText("2 fotos disponibles")).toBeVisible();
+  expect(evidence.getByText("3 fotos guardadas en la hoja")).toBeVisible();
   expect(evidence.getByRole("list", { name: "Fotos disponibles" })).toBeVisible();
   expect(evidence.getByRole("alert")).toHaveTextContent("Fotos faltantes: 802.");
   expect(evidence.queryByRole("checkbox")).not.toBeInTheDocument();
@@ -158,7 +169,7 @@ it("shows available approved evidence and returns management to the sheet withou
 it("keeps selections across suspension and hides an open discard dialog until revalidated", async () => {
   setup(); await open(); await pick(); await userEvent.click(screen.getByRole("button", { name: "Volver al borrador" }));
   await offline(); expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument(); await online();
-  await screen.findByText(/1 fotos seleccionadas/); expect(screen.getByRole("checkbox", { name: "Foto 801 · Antes" })).toBeChecked();
+  await screen.findByText(/1 foto seleccionada/); expect(screen.getByRole("checkbox", { name: "Foto 801 · Antes" })).toBeChecked();
 });
 it("aborts an upload on suspension, ignores its late 401, and preserves its explicit retry", async () => {
   const context = setup(), pending = deferred<Response>(); context.upload.mockReturnValueOnce(pending.promise); await open(); draw();

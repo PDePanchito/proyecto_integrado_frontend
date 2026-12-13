@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import { approvedSheetFixture } from "./testing/sheet-fixtures";
@@ -28,7 +28,7 @@ it.each(["photos", "signature", "hours", "description", "checklist", "type"])("k
   if (field === "photos") version.photoFileIds = [801, 802]; if (field === "signature") version.signatureFileId = null;
   if (field === "hours") version.hours = null; if (field === "description") version.description = null;
   if (field === "checklist") version.answers = []; if (field === "type") { version.serviceTypeId = null; version.checklistVersion = null; version.answers = []; }
-  await review(); expect(screen.getByRole("button", { name: "Enviar hoja" })).toBeDisabled(); expect(screen.getByRole("region", { name: "Requisitos pendientes" })).toBeVisible(); expect(context.submit).not.toHaveBeenCalled();
+  await review(); expect(screen.getByRole("button", { name: "Enviar hoja" })).toBeDisabled(); expect(screen.getByRole("alert")).toHaveTextContent("Requisitos pendientes"); expect(context.submit).not.toHaveBeenCalled();
 });
 it("requires work changes to be saved before reviewing submission", async () => {
   setup(); await userEvent.click(await screen.findByRole("button", { name: "Abrir hoja 71" }));
@@ -45,7 +45,7 @@ it("retries an uncertain receipt using the same key and revision and never doubl
 });
 it.each(["VALIDATION_FAILED", "LABOR_RATE_NOT_CONFIGURED"])("preserves rejected draft after %s and lets the user return", async code => {
   const context = setup(); context.submit.mockResolvedValueOnce(Response.json({ code, details: [{ field: "signatureFileId", code: "REQUIRED" }] }, { status: code === "VALIDATION_FAILED" ? 400 : 409 }));
-  await review(); await confirm(); expect(await screen.findByRole("alert")).toHaveTextContent(code === "VALIDATION_FAILED" ? "firma del cliente" : "Gerencia");
+  await review(); await confirm(); expect(await within(screen.getByRole("region", { name: "Revisar y enviar hoja" })).findByRole("alert")).toHaveTextContent(code === "VALIDATION_FAILED" ? "firma del cliente" : "Gerencia");
   expect(context.value.currentVersion.status).toBe("draft"); await userEvent.click(screen.getByRole("button", { name: "Volver al borrador" })); expect(await screen.findByRole("form")).toBeVisible();
 });
 it.each(["VERSION_CONFLICT", "JOB_CLOSED", "SHEET_IMMUTABLE", "IDEMPOTENCY_KEY_REUSED"])("requires readback after %s", async code => {

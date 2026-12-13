@@ -1,4 +1,5 @@
-import { Alert, Button, EmptyState, Spinner } from "@heroui/react";
+import { ActionAlert } from "./action-feedback";
+import { Button, EmptyState, Spinner } from "@heroui/react";
 
 type Props =
   | { state: "loading"; message: string }
@@ -23,10 +24,7 @@ export function CollectionFeedback(props: Props) {
   }
   return (
     <div className="grid justify-items-start gap-3">
-      <Alert status="danger" role="alert">
-        <Alert.Indicator />
-        <Alert.Content><Alert.Description>{props.message}</Alert.Description></Alert.Content>
-      </Alert>
+      <ActionAlert status="danger">{props.message}</ActionAlert>
       {props.onRetry && (
         <Button variant="secondary" className="min-h-11" onPress={props.onRetry}>Reintentar</Button>
       )}

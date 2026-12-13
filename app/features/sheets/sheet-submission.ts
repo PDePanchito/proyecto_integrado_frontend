@@ -12,7 +12,12 @@ export function submissionIssues(sheet: ServiceSheet, catalog?: SheetCatalog): s
   }
   if (!value.description?.trim()) issues.push("Agrega y guarda la descripción del trabajo.");
   if (value.hours === null) issues.push("Informa y guarda las horas trabajadas.");
-  if (value.photoFileIds.length < 3) issues.push("Agrega y guarda al menos tres fotos válidas.");
+  const savedPhotos = value.photoFileIds.length;
+  const missingPhotos = 3 - savedPhotos;
+  if (missingPhotos > 0) {
+    const requirement = missingPhotos === 1 ? "Falta 1 foto." : `Faltan ${missingPhotos} fotos.`;
+    issues.push(`${requirement} Guardaste ${savedPhotos} de 3.`);
+  }
   if (!value.signatureFileId) issues.push("Agrega y guarda la firma del cliente.");
   return issues;
 }

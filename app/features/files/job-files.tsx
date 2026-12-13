@@ -1,3 +1,4 @@
+import { ActionAlert, useNotify } from "../../components/action-feedback";
 import { Button, Link } from "@heroui/react";
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
 import { CollectionFeedback } from "../../components/collection-feedback";
@@ -19,6 +20,7 @@ export function JobFiles({ jobId, userId, role, closed }: { jobId: number; userI
   const request = useMemo(() => async (signal: AbortSignal) => ({ ...await api.listFiles(jobId, offset, signal), jobId, offset }), [jobId, offset]);
   const { read, retry } = useJobRead(request, describe);
   const page = read.state === "ready" && read.result.jobId === jobId && read.result.offset === offset ? read.result : undefined;
+  const notify = useNotify();
   const action = useFileAction();
   const feedback = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => { if (error) feedback.current?.focus(); }, [error]);
@@ -27,8 +29,9 @@ export function JobFiles({ jobId, userId, role, closed }: { jobId: number; userI
   function remove(id: number) {
     setMessage(""); setError(undefined);
     void action.run(signal => api.deleteFile(id, signal), () => {
+      notify("success", "Archivo eliminado");
       setMessage("Archivo eliminado de la obra."); heading.current?.focus(); refresh();
-    }, error => setError(fileMessage(error)));
+    }, error => { setError(fileMessage(error)); notify("danger", "No se pudo confirmar la eliminación"); });
   }
   return <section aria-labelledby="job-files-heading" className="grid min-w-0 gap-4 border-t border-separator pt-5">
     <div className="flex flex-wrap items-center justify-between gap-3">
@@ -39,7 +42,8 @@ export function JobFiles({ jobId, userId, role, closed }: { jobId: number; userI
     {role === "technician" && !closed && <FileUpload jobId={jobId} onStored={refresh} />}
     {closed && <p>La obra está finalizada: puedes consultar sus archivos, pero no agregar nuevos.</p>}
     {error && <div ref={feedback} tabIndex={-1}><CollectionFeedback state="error" message={error} onRetry={() => { setError(undefined); refresh(); }} /></div>}
-    <p role="status">{action.busy ? "Eliminando archivo…" : message}</p>
+    {action.busy && <p role="status">Eliminando archivo…</p>}
+    {message && <ActionAlert status="success">{message}</ActionAlert>}
     {read.state === "error" ? <CollectionFeedback state="error" message={read.message} onRetry={retry} />
       : !page ? <CollectionFeedback state="loading" message={read.state === "loading" && read.slow ? "Omega está tardando en responder…" : "Cargando archivos…"} />
       : <>

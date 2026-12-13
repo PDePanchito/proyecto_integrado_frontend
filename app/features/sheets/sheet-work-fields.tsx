@@ -1,4 +1,4 @@
-import { Button, Checkbox, Label, ListBox, Select } from "@heroui/react";
+import { Button, Label, ListBox, Select } from "@heroui/react";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { CollectionFeedback } from "../../components/collection-feedback";
 import { ConfirmAction } from "../../components/confirm-action";
@@ -6,6 +6,7 @@ import { LabeledField } from "../../components/labeled-field";
 import { useJobRead } from "../jobs/use-job-read";
 import { createSheetsApi, sheetFeedback } from "./sheet-api";
 import type { SheetScope } from "./sheet";
+import { SheetCheckboxRow } from "./sheet-checkbox-row";
 import { catalogFingerprint, type MaterialOption, type SheetOptions } from "./sheet-options";
 import type { SheetWork } from "./sheet-work";
 
@@ -45,13 +46,11 @@ export function SheetWorkFields({ value, onChange, options, scope, editable, loc
       <h3 ref={checklistHeading} tabIndex={-1} className="font-semibold">Tipo de servicio y checklist</h3>
       {value.serviceTypeId ? <>
         <p className="break-words">{type?.label ?? `Servicio ${value.serviceTypeId}`} · Checklist versión {value.checklistVersion}</p>
-        {editable && type?.enabledInProduction ? type.checklist.map(item => <Checkbox key={item.id}
-          isSelected={value.answers.some(answer => answer.itemId === item.id && answer.checked)} isDisabled={disabled}
+        {editable && type?.enabledInProduction ? type.checklist.map(item => <SheetCheckboxRow key={item.id}
+          label={`${item.label} ${item.required ? "(requerido al enviar)" : "(opcional)"}`}
+          selected={value.answers.some(answer => answer.itemId === item.id && answer.checked)} disabled={disabled}
           onChange={checked => onChange({ ...value, answers: [...value.answers.filter(answer => answer.itemId !== item.id), { itemId: item.id, checked }] })}
-          className="min-h-11 items-start">
-          <Checkbox.Content className="min-h-11 items-center"><Checkbox.Control className="border border-(--field-border)"><Checkbox.Indicator /></Checkbox.Control>
-          <Label className="min-w-0 break-words">{item.label}{item.required ? " (requerido al enviar)" : " (opcional)"}</Label></Checkbox.Content>
-        </Checkbox>) : <>
+        />) : <>
           {!type && <p className="text-sm text-muted">La definición de este checklist no está disponible. Se conservan las respuestas originales.</p>}
           <ul className="grid gap-2">{value.answers.map(answer => <li key={answer.itemId} className="break-words">
             {type?.checklist.find(item => item.id === answer.itemId)?.label ?? answer.itemId}: {answer.checked ? "Marcado" : "Sin marcar"}

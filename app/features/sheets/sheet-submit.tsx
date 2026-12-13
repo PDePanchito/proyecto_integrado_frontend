@@ -1,5 +1,6 @@
+import { ActionAlert, useNotify } from "../../components/action-feedback";
 import { Button, Link } from "@heroui/react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { ConfirmAction } from "../../components/confirm-action";
 import { AppError } from "../../lib/http/errors";
 import { createSheetsApi, sheetFeedback, SheetFailure } from "./sheet-api";
@@ -11,25 +12,36 @@ import { useSheetWrite } from "./use-sheet-write";
 
 const api = createSheetsApi();
 const date = new Intl.DateTimeFormat("es-CL", { dateStyle: "long", timeStyle: "short", timeZone: "America/Santiago" });
-export function SheetSubmit({ current, scope, catalog, closed, disabled, stale, onApproved, onDenied, onReload, onBack }: {
+export function SheetSubmit({ current, scope, catalog, closed, disabled, stale, onApproved, onDenied, onReload, onBack, onOpenEvidence }: {
   current: ServiceSheet; scope: SheetScope; catalog?: SheetCatalog; closed: boolean; disabled: boolean; stale: boolean;
-  onApproved: (value: ServiceSheet) => void; onDenied: (message: string) => void; onReload: () => void; onBack: () => void;
+  onApproved: (value: ServiceSheet) => void; onDenied: (message: string) => void; onReload: () => void; onBack: () => void; onOpenEvidence: () => void;
 }) {
   const [operation, setOperation] = useState<ReturnType<typeof api.prepareSubmit>>();
   const [feedback, setFeedback] = useState<ReturnType<typeof sheetFeedback>>();
   const [abandoned, setAbandoned] = useState(false);
   const action = useSheetWrite(), heading = useRef<HTMLHeadingElement>(null), status = useRef<HTMLDivElement>(null);
+  const notify = useNotify();
+  const requirementsId = useId();
   const version = current.currentVersion, approved = version.status === "approved";
   const issues = submissionIssues(current, catalog);
   const reload = stale || feedback?.recovery === "reload";
   const locked = action.disabled || disabled || closed || reload || scope.role !== "technician";
   const guarded = Boolean(operation) || action.busy || reload;
+  const reasons = [...new Set([
+    ...(operation ? [] : issues),
+    ...(closed ? ["La obra está finalizada. No se puede iniciar un envío nuevo."] : []),
+    ...(stale && feedback?.recovery !== "reload" ? ["La hoja cambió. Consulta la versión guardada antes de continuar."] : []),
+    ...(feedback ? [feedback.message] : []),
+  ])];
+  const warningTitle = feedback ? (operation ? "Envío sin confirmar" : "No se pudo enviar la hoja")
+    : closed || stale ? "Envío bloqueado" : "Requisitos pendientes";
   useLayoutEffect(() => { heading.current?.focus(); }, []);
   useLayoutEffect(() => { if (feedback || approved) status.current?.focus(); }, [feedback, approved]);
   function submit() {
     if (action.disabled || (!operation && (locked || approved || issues.length))) return;
     const attempt = operation ?? api.prepareSubmit(scope, current); setOperation(attempt); setFeedback(undefined);
-    void action.run(attempt.send, value => { setOperation(undefined); onApproved(value); }, error => {
+    void action.run(attempt.send, value => { setOperation(undefined); notify("success", "Hoja enviada y aprobada"); onApproved(value); }, error => {
+      notify("danger", "No se pudo confirmar el envío");
       if (error instanceof AppError && [401, 403, 404].includes(error.status ?? 0)) { onDenied(error.message); return; }
       if (error instanceof SheetFailure && error.recovery !== "retry") { setOperation(undefined); setFeedback(sheetFeedback(error)); }
       else setFeedback({ recovery: "retry", message: error instanceof SheetFailure ? error.message : "No pudimos confirmar el envío. Reintenta el mismo envío o consulta la hoja guardada antes de modificarla." });
@@ -53,24 +65,26 @@ export function SheetSubmit({ current, scope, catalog, closed, disabled, stale, 
     <div className="flex flex-wrap gap-3" aria-label="Consultar evidencias antes de enviar">{version.photoFileIds.map(id => <Link key={id} href={`/api/files/${id}/content`} target="_blank" rel="noopener noreferrer" className="min-h-11 py-3">Foto {id}<span className="sr-only"> en otra pestaña</span></Link>)}
       {version.signatureFileId && <Link href={`/api/files/${version.signatureFileId}/content`} target="_blank" rel="noopener noreferrer" className="min-h-11 py-3">Firma del cliente<span className="sr-only"> en otra pestaña</span></Link>}
     </div>
-    <div ref={status} tabIndex={-1} className="grid gap-3">
-      {approved ? <><p role="status">El servidor confirmó la aprobación automática. Esta versión y sus evidencias están protegidas.</p>
+    {!approved && <p className="text-sm text-muted">Al enviar, el servidor comprobará los campos, archivos y la tarifa aplicable. Si cumple los requisitos, aprobará y protegerá esta versión automáticamente. La obra seguirá abierta y no se descontará stock.</p>}
+    {(approved || reasons.length > 0 || action.busy) && <div ref={status} tabIndex={-1} className="grid gap-3">
+      {approved ? <>
+        <ActionAlert status="success">El servidor confirmó la aprobación automática. Esta versión y sus evidencias están protegidas.</ActionAlert>
         <p>Origen: sistema · <time dateTime={version.approvedAt!}>{date.format(new Date(version.approvedAt!))}</time></p>
-        <p>La aprobación no cierra la obra ni descuenta stock.</p></> : <>
-        {issues.length > 0 && <section aria-label="Requisitos pendientes"><h3 className="font-semibold">Antes de enviar</h3><ul className="list-disc space-y-2 pl-5">{issues.map(issue => <li key={issue}>{issue}</li>)}</ul></section>}
-        {closed && <p role="alert">La obra está finalizada. No se puede iniciar un envío nuevo.</p>}
-        {stale && <p role="alert">La hoja cambió. Consulta la versión guardada antes de continuar.</p>}
-        {feedback && <p role="alert">{feedback.message}</p>}
+        <p>La aprobación no cierra la obra ni descuenta stock.</p>
+      </> : <>
+        {reasons.length > 0 && <ActionAlert id={requirementsId} status={feedback ? "danger" : "warning"} role="alert" title={warningTitle}>
+          {reasons.map(reason => <p key={reason}>{reason}</p>)}
+        </ActionAlert>}
         {action.busy && <p role="status">Enviando y comprobando la aprobación…</p>}
       </>}
-    </div>
-    {!approved && <p className="text-sm text-muted">Al enviar, el servidor comprobará los campos, archivos y la tarifa aplicable. Si cumple los requisitos, aprobará y protegerá esta versión automáticamente. La obra seguirá abierta y no se descontará stock.</p>}
-    {!approved && !operation && (locked || issues.length > 0 ? <Button className="min-h-11 w-fit" isDisabled>Enviar hoja</Button>
+    </div>}
+    {!approved && !operation && (locked || issues.length > 0 ? <Button className="min-h-11 w-fit" aria-describedby={reasons.length ? requirementsId : undefined} isDisabled>Enviar hoja</Button>
       : <ConfirmAction trigger="Enviar hoja" title="¿Enviar y proteger esta versión?"
         description="Se enviarán los datos y evidencias guardados. Si la validación es correcta, la aprobación será automática y esta versión no podrá editarse."
         confirmLabel="Enviar y aprobar automáticamente" onConfirm={submit} />)}
+    {!approved && !locked && !guarded && (version.photoFileIds.length < 3 || !version.signatureFileId) && <Button className="min-h-11 w-fit" variant="secondary" onPress={onOpenEvidence}>Ir a Fotos y firma</Button>}
     {operation && !action.busy && <Button className="min-h-11 w-fit" isDisabled={action.suspended} onPress={submit}>Reintentar mismo envío</Button>}
-    {approved && stale && <p role="alert">El envío fue confirmado, pero hay una versión más reciente. Consulta la hoja guardada.</p>}
+    {approved && stale && <ActionAlert status="warning" role="alert">El envío fue confirmado, pero hay una versión más reciente. Consulta la hoja guardada.</ActionAlert>}
     {(operation || reload) && !action.suspended && <ConfirmAction trigger="Consultar hoja guardada" title="¿Consultar el resultado guardado?"
       description="La solicitud puede haberse completado. Se descartará el intento local y se leerá el estado del servidor antes de hacer cambios."
       confirmLabel="Consultar el resultado" onConfirm={() => { action.cancel(); onReload(); }} />}

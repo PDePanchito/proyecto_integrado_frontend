@@ -1,3 +1,4 @@
+import { ActionAlert, useNotify } from "../../components/action-feedback";
 import { Button, Label, ListBox, Select } from "@heroui/react";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { CollectionFeedback } from "../../components/collection-feedback";
@@ -30,6 +31,7 @@ export function SheetHistory({ current, scope, catalog, closed, disabled, stale,
   const [feedback, setFeedback] = useState<ReturnType<typeof sheetFeedback>>();
   const [receipt, setReceipt] = useState<ServiceSheet>();
   const [abandoned, setAbandoned] = useState(false);
+  const notify = useNotify();
   const action = useSheetWrite(), heading = useRef<HTMLHeadingElement>(null), status = useRef<HTMLDivElement>(null);
   const reload = stale || feedback?.recovery === "reload", guarded = Boolean(operation) || action.busy || reload;
   const allowed = scope.role === "technician" && current.currentVersion.status === "approved";
@@ -39,7 +41,8 @@ export function SheetHistory({ current, scope, catalog, closed, disabled, stale,
   function correct() {
     if (action.disabled || receipt || (!operation && locked)) return;
     const attempt = operation ?? api.prepareCorrection(scope, current); setOperation(attempt); setFeedback(undefined);
-    void action.run(attempt.send, result => { setOperation(undefined); setReceipt(result); }, error => {
+    void action.run(attempt.send, result => { setOperation(undefined); setReceipt(result); notify("success", "Nuevo borrador de corrección creado"); }, error => {
+      notify("danger", "No se pudo confirmar la corrección");
       const failure = sheetFeedback(error);
       if (failure.recovery === "terminal") { onDenied(failure.message); return; }
       if (error instanceof SheetFailure && error.recovery !== "retry") { setOperation(undefined); setFeedback(failure); }
@@ -59,9 +62,9 @@ export function SheetHistory({ current, scope, catalog, closed, disabled, stale,
     {selected === current.currentVersionId ? <SheetVersionView value={current.currentVersion} catalog={catalog} />
       : <HistoricalVersion key={selected} current={current} scope={scope} id={selected} catalog={catalog} onDenied={onDenied} />}
     <div ref={status} tabIndex={-1} className="grid gap-3">
-      {receipt && <p role="status">Corrección creada: versión {receipt.currentVersion.number}. La original sigue protegida. Consulta el borrador actual para continuar y agregar fotos y firma nuevas.</p>}
-      {feedback && <p role="alert">{feedback.message}</p>}
-      {stale && <p role="alert">La hoja cambió. Consulta la versión actual antes de continuar.</p>}
+      {receipt && <ActionAlert status="success">Corrección creada: versión {receipt.currentVersion.number}. La original sigue protegida. Consulta el borrador actual para continuar y agregar fotos y firma nuevas.</ActionAlert>}
+      {feedback && <ActionAlert status="danger">{feedback.message}</ActionAlert>}
+      {stale && <ActionAlert status="danger">La hoja cambió. Consulta la versión actual antes de continuar.</ActionAlert>}
       {action.busy && <p role="status">Creando corrección…</p>}
     </div>
     {!receipt && allowed && selected === current.currentVersionId && <>

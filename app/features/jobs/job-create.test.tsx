@@ -51,7 +51,11 @@ it.each(["finance", "warehouse", "supervisor", "technician", "reader"] as const)
 
 it("creates with named client/team selections and reloads the saved detail", async () => {
   const { post, router, mock } = open(); await valid();
+  expect(screen.getByText(/La obra no aparecerá en Mi jornada/)).toBeVisible();
   fireEvent.click(screen.getByRole("button", { name: "Técnica de prueba" }));
+  expect(screen.getByText("1 técnico seleccionado")).toBeVisible();
+  expect(screen.getByRole("list", { name: "Selección de técnicos (opcional)" })).toHaveTextContent("Técnica de prueba");
+  expect(screen.queryByText(/La obra no aparecerá en Mi jornada/)).not.toBeInTheDocument();
   submit(); await created();
   const [url, init] = post.mock.calls[0];
   expect(new URL(String(url)).pathname).toBe("/api/jobs");
@@ -232,6 +236,9 @@ it("removes selections and does not submit duplicate or removed technicians", as
   expect(screen.getByRole("button", { name: "Técnica de prueba" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Quitar Técnica de prueba" }));
   expect(screen.getByRole("button", { name: "Técnica de prueba" })).toBeEnabled();
+  expect(screen.getByText("0 técnicos seleccionados")).toBeVisible();
+  expect(screen.getByText(/La obra no aparecerá en Mi jornada/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Crear obra" })).toBeEnabled();
   fireEvent.click(screen.getByRole("button", { name: "Quitar Supervisora Demo Uno" }));
   expect(screen.getByRole("button", { name: "Crear obra" })).toBeDisabled();
   fireEvent.click(screen.getByRole("button", { name: "Supervisor Demo Dos" }));

@@ -1,3 +1,4 @@
+import { useNotify } from "../../components/action-feedback";
 import { Button } from "@heroui/react";
 import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
@@ -28,6 +29,7 @@ function ProtectedRead({ ready, children }: { ready: boolean; children: ReactNod
 function CreateDraft({ scope, closed, onCreated, onPending, onDiscard, onDenied, onRefreshJob }: { scope: SheetScope; closed: boolean; onCreated: (id: number) => void; onPending: (value: boolean) => void; onDiscard: () => void; onDenied: (message: string) => void; onRefreshJob: () => void }) {
   const [operation, setOperation] = useState<ReturnType<typeof api.prepareCreate>>();
   const [error, setError] = useState("");
+  const notify = useNotify();
   const action = useSheetWrite();
   useEffect(() => { onPending(Boolean(operation)); }, [operation, onPending]);
   const feedback = useRef<HTMLDivElement>(null);
@@ -35,8 +37,9 @@ function CreateDraft({ scope, closed, onCreated, onPending, onDiscard, onDenied,
   function create() {
     if (action.disabled || closed) return;
     const attempt = operation ?? api.prepareCreate(scope); setOperation(attempt); setError("");
-    void action.run(attempt.send, sheet => { setOperation(undefined); onCreated(sheet.id); },
+    void action.run(attempt.send, sheet => { setOperation(undefined); notify("success", "Borrador creado"); onCreated(sheet.id); },
       failure => {
+        notify("danger", "No se pudo confirmar la creación del borrador");
         const feedback = sheetFeedback(failure);
         if (feedback.recovery === "terminal") onDenied(feedback.message);
         else {
