@@ -29,6 +29,10 @@ revision used for management readback.
 
 Before a later delivery session, record its actual deployed revisions and date in
 #29; this dated checkpoint is not a promise that deployments remain unchanged.
+Later on December 12, the team verified the finance screens on
+[`bace20c`](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/29#issuecomment-7660542511)
+and published the mobile corrections in
+[`af5701c`](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/21#issuecomment-7661889406).
 See [deployment and API proxy](cloudflare-deployment.md) for publishing and verification.
 The separate prototype is a historical reference, not the delivery environment.
 
@@ -115,6 +119,29 @@ confirmed both versions and CLP 72,000 of labor after reload. Check for later di
 before comparing the total job cost with the rehearsal.
 This rehearsal used no declared materials. Inventory movements are a separate workflow.
 
+## Finance rehearsal on job 4
+
+Use these existing synthetic records in read-only mode. Leave job 3 open for the
+service-sheet walkthrough. If a value differs, record the observed value and check
+the history before proceeding. Do not create another invoice, decision or payment.
+
+1. **Finanzas** · Open [job 4](https://fyag-omega-frontend.wellness-pilot.workers.dev/jobs/4)
+   and confirm the code `QA-FIN-20261212-01`. In [Presupuestos](quote-drafts.md),
+   inspect budget 1, version 1, and reload. The linked version has a simulated
+   approval, CLP 84,033.61 net, CLP 15,966.39 VAT and CLP 100,000 gross.
+   [Published D8 evidence](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/23#issuecomment-7660458901)
+2. **Finanzas** · Open [Cobros](https://fyag-omega-frontend.wellness-pilot.workers.dev/panel/collections),
+   choose **Vencido** and inspect `QA-FIN-DOC-20261212-01`. Reload and check the
+   [history](receivables.md). The single payment of CLP 30,000 on December 12,
+   reference `QA-FIN-ABONO-20261212-01`, leaves CLP 70,000 outstanding.
+   [Published D10 evidence](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/25#issuecomment-7660511749)
+3. **Gerencia** · Sign in separately. Search for the same job code in
+   [Resumen](https://fyag-omega-frontend.wellness-pilot.workers.dev/panel/summary)
+   and select **Ver costos**. Check CLP 84,033.61 for the linked net budget
+   and CLP 30,000 collected. Direct visits to `/jobs/4/budget` and
+   `/panel/collections` should show **Acceso restringido**.
+   [Published management evidence](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/29#issuecomment-7660542511)
+
 ## Isolated service-sheet demonstration
 
 For a local review of the component states, use the existing
@@ -134,17 +161,19 @@ their integration does not enable the production service catalog.
 ## Remaining delivery gates
 
 - **D6 / [frontend #21](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/21):**
-  verify the mobile interface and evidence display on a phone, test a sheet with declared materials
-  against stock before and after submission, and confirm the final business checklists.
-  Keep API results and device results separate.
-- **D8 / [frontend #23](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/23):**
-  [Quote drafts](quote-drafts.md) covers local line editing.
-  The production create/decision contract remains outstanding, including roles, backend VAT/rounding,
-  versioning and commercial prices. Coordinate delivery with Francisco; do not invent endpoints.
-- **D10 / [frontend #25](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/25):**
-  [Receivables](receivables.md) covers a local history and filter preview.
-  The production receivables/payment contract remains outstanding and depends on D8.
-  Agree authorized roles, duplicate-payment handling and overpayments before implementation.
+  the [local iPhone run](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/21#issuecomment-7661889406)
+  covered gallery selection and signature. Verify direct camera capture and reload
+  on the published site with a phone. Use a separate test job to compare stock
+  before and after declaring materials. The [CI stock check](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/21#issuecomment-7655688774)
+  ran on a disposable database. Confirm the final service checklists with FYAG.
+- **Purchases and payments** · Check [D9](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/24)
+  and [D11](https://github.com/PDePanchito/proyecto_integrado_frontend/issues/26)
+  before presenting either flow. Verify the order after reload, compare stock before
+  and after creation, and check that retrying a supplier payment leaves one entry.
+  Keep supplier payments separate from job 4 customer collections.
+- **Exports** · Check [D14](https://github.com/PDePanchito/proyecto_integrado_backend/issues/17)
+  before promising downloads. Compare both files against the same selected job
+  and verify that unauthorized roles cannot download them.
 - **Full MVP:** use the dependency list and criteria in #29 to verify materials, costs/closure,
   budgets, purchases, payments, audit and exports. Existing screens, health responses and
   merged PRs do not by themselves satisfy those flows. Link real evidence to each story.
