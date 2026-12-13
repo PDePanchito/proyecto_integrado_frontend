@@ -18,6 +18,7 @@ export type PaymentSubmissionResult =
 type Props = {
   documentId: string;
   documentLabel: string;
+  payable?: boolean;
   remainingBalance: string;
   isDisabled?: boolean;
   onSubmit: (payment: PaymentSubmission) => Promise<PaymentSubmissionResult>;
@@ -27,7 +28,8 @@ type Props = {
 const emptyDraft = { date: "", amount: "", reference: "" };
 type FieldErrors = Partial<Record<keyof typeof emptyDraft, string>>;
 
-export function PaymentEntry({ documentId, documentLabel, remainingBalance, isDisabled, onSubmit, onLockedChange }: Props) {
+export function PaymentEntry({ documentId, documentLabel, remainingBalance, isDisabled, onSubmit, onLockedChange, payable = false }: Props) {
+  const payment = payable ? "pago" : "abono";
   const headingId = useId();
   const [draft, setDraft] = useState(emptyDraft);
   const [errors, setErrors] = useState<FieldErrors>({});
@@ -61,12 +63,12 @@ export function PaymentEntry({ documentId, documentLabel, remainingBalance, isDi
       if (!draft.date || draft.date === "incomplete") nextErrors.date = "Ingresa una fecha válida.";
       if (!amount) nextErrors.amount = "Ingresa un monto mayor que cero, sin separador de miles y con hasta dos decimales.";
       else if (exceedsClpBalance(amount, remainingBalance)) nextErrors.amount = "El monto debe quedar dentro del saldo pendiente.";
-      if (!reference) nextErrors.reference = "Ingresa la referencia del abono.";
+      if (!reference) nextErrors.reference = `Ingresa la referencia del ${payment}.`;
       else if (Array.from(reference).length > 200) nextErrors.reference = "Ingresa hasta 200 caracteres.";
 
       setErrors(nextErrors);
       if (!amount || Object.keys(nextErrors).length) {
-        setFeedback("Revisa los campos señalados antes de registrar el abono.");
+        setFeedback(`Revisa los campos señalados antes de registrar el ${payment}.`);
         return;
       }
       attempt.current = { documentId, date: draft.date, amount, reference, idempotencyKey: crypto.randomUUID() };
@@ -87,7 +89,7 @@ export function PaymentEntry({ documentId, documentLabel, remainingBalance, isDi
 
     if (result.status === "uncertain") {
       setPhase("uncertain");
-      setFeedback("El abono pudo haberse registrado. Reintenta el mismo envío para confirmar el resultado.");
+      setFeedback(`El ${payment} pudo haberse registrado. Reintenta el mismo envío para confirmar el resultado.`);
       return;
     }
 
@@ -105,9 +107,9 @@ export function PaymentEntry({ documentId, documentLabel, remainingBalance, isDi
     <form aria-labelledby={headingId} className="grid min-w-0 gap-4 rounded-xl border border-separator bg-surface p-4"
       noValidate onSubmit={submit}>
       <h2 id={headingId} className="font-semibold wrap-anywhere">{documentLabel}</h2>
-      <LabeledField label="Fecha del abono" name="date" type="date" value={draft.date}
+      <LabeledField label={`Fecha del ${payment}`} name="date" type="date" value={draft.date}
         onChange={value => update("date", value)} isDisabled={locked} isRequired error={errors.date} />
-      <LabeledField label="Monto del abono (CLP)" name="amount" inputMode="decimal" value={draft.amount}
+      <LabeledField label={`Monto del ${payment} (CLP)`} name="amount" inputMode="decimal" value={draft.amount}
         onChange={value => update("amount", value)} isDisabled={locked} isRequired error={errors.amount}
         validationBehavior="aria" hint="Hasta dos decimales, sin separador de miles." />
       <LabeledField label="Referencia" name="reference" value={draft.reference}
@@ -115,11 +117,11 @@ export function PaymentEntry({ documentId, documentLabel, remainingBalance, isDi
         validationBehavior="aria" />
       {feedback && <p role="alert" ref={notice} tabIndex={-1} className="text-sm text-danger">{feedback}</p>}
       {phase === "confirmed"
-        ? <p role="status" ref={notice} tabIndex={-1} className="text-sm text-success">Abono registrado.</p>
+        ? <p role="status" ref={notice} tabIndex={-1} className="text-sm text-success">{payable ? "Pago registrado." : "Abono registrado."}</p>
         : <Button type="submit" className="min-h-11 justify-self-start" isDisabled={phase === "sending" || (phase === "editing" && isDisabled)}>
-          {phase === "sending" ? "Registrando…" : phase === "uncertain" ? "Reintentar el mismo envío" : "Registrar abono"}
+          {phase === "sending" ? "Registrando…" : phase === "uncertain" ? "Reintentar el mismo envío" : `Registrar ${payment}`}
         </Button>}
-      {phase === "sending" && <p className="sr-only" role="status">Registrando abono…</p>}
+      {phase === "sending" && <p className="sr-only" role="status">Registrando {payment}…</p>}
     </form>
   );
 }

@@ -5,7 +5,7 @@ export type ReceivableDocument = {
   id: string;
   documentNumber?: string;
   client: string;
-  job: string;
+  job?: string;
   amount: string;
   balance: string;
   dueDate: string;
@@ -25,9 +25,9 @@ const filters = ["all", "pending", "overdue", "paid"] as const;
 export type ReceivableStatusFilter = (typeof filters)[number];
 type RenderHistory = (id: string) => ReactNode;
 
-export function PaymentHistoryItems({ payments }: { payments: PaymentHistoryItem[] }) {
+export function PaymentHistoryItems({ payments, payable }: { payments: PaymentHistoryItem[]; payable?: boolean }) {
   if (!payments.length) {
-    return <p className="px-4 py-3 text-sm text-muted">Sin abonos registrados.</p>;
+    return <p className="px-4 py-3 text-sm text-muted">{payable ? "Sin pagos registrados." : "Sin abonos registrados."}</p>;
   }
 
   return (
@@ -40,7 +40,7 @@ export function PaymentHistoryItems({ payments }: { payments: PaymentHistoryItem
               <dd>{payment.date}</dd>
             </div>
             <div className="min-w-0 wrap-anywhere">
-              <dt className="text-xs text-muted">Monto del abono</dt>
+              <dt className="text-xs text-muted">Monto del {payable ? "pago" : "abono"}</dt>
               <dd className="font-semibold tabular-nums">{payment.amount}</dd>
             </div>
             <div className="min-w-0 wrap-anywhere">
@@ -58,26 +58,26 @@ export function PaymentHistoryItems({ payments }: { payments: PaymentHistoryItem
   );
 }
 
-function PaymentHistory({ document, renderHistory }: { document: ReceivableDocument; renderHistory?: RenderHistory }) {
+function PaymentHistory({ document, renderHistory, payable }: { document: ReceivableDocument; renderHistory?: RenderHistory; payable?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const count = document.paymentCount ?? document.payments?.length ?? 0;
   if (!renderHistory && count === 0) {
-    return <div className="border-t border-separator"><PaymentHistoryItems payments={[]} /></div>;
+    return <div className="border-t border-separator"><PaymentHistoryItems payable={payable} payments={[]} /></div>;
   }
 
-  const label = `Abonos (${count})`;
+  const label = `${payable ? "Pagos" : "Abonos"} (${count})`;
   return (
     <Disclosure className="min-w-0 border-t border-separator" isExpanded={expanded} onExpandedChange={setExpanded}>
       <Disclosure.Heading level={4}>
         <Disclosure.Trigger
-          aria-label={`${label} del documento ${document.documentNumber ?? document.id}`}
+          aria-label={`${label} ${payable ? "de la factura" : "del documento"} ${document.documentNumber ?? document.id}`}
           className="flex min-h-11 w-full items-center gap-2 px-4 py-2 text-left text-sm font-semibold text-accent hover:bg-default/50"
         >
           {label} <Disclosure.Indicator />
         </Disclosure.Trigger>
       </Disclosure.Heading>
       <Disclosure.Content>
-        {renderHistory ? expanded && renderHistory(document.id) : <PaymentHistoryItems payments={document.payments ?? []} />}
+        {renderHistory ? expanded && renderHistory(document.id) : <PaymentHistoryItems payable={payable} payments={document.payments ?? []} />}
       </Disclosure.Content>
     </Disclosure>
   );
@@ -85,8 +85,8 @@ function PaymentHistory({ document, renderHistory }: { document: ReceivableDocum
 
 type PaymentAction = { onAddPayment?: (id: string) => void };
 
-function ReceivableCard({ document, onAddPayment, renderHistory }: PaymentAction & {
-  document: ReceivableDocument; renderHistory?: RenderHistory;
+function ReceivableCard({ document, onAddPayment, renderHistory, payable }: PaymentAction & {
+  document: ReceivableDocument; renderHistory?: RenderHistory; payable?: boolean;
 }) {
   const headingId = useId();
   const { label, color } = statusView[document.status];
@@ -96,14 +96,16 @@ function ReceivableCard({ document, onAddPayment, renderHistory }: PaymentAction
       <div className="grid min-w-0 gap-4 p-4 @min-[50rem]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] @min-[50rem]:items-center">
         <div className="grid min-w-0 gap-2">
           <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
-            <h3 id={headingId} className="min-w-0 font-semibold wrap-anywhere">Documento {document.documentNumber ?? document.id}</h3>
+            <h3 id={headingId} className="min-w-0 font-semibold wrap-anywhere">{payable ? "Factura" : "Documento"} {document.documentNumber ?? document.id}</h3>
             <Chip color={color} variant="soft" size="sm">{label}</Chip>
           </div>
           <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 text-sm">
-            <dt className="text-muted">Cliente</dt>
+            <dt className="text-muted">{payable ? "Proveedor" : "Cliente"}</dt>
             <dd className="min-w-0 wrap-anywhere">{document.client}</dd>
-            <dt className="text-muted">Obra</dt>
-            <dd className="min-w-0 wrap-anywhere">{document.job}</dd>
+            {!payable && <>
+              <dt className="text-muted">Obra</dt>
+              <dd className="min-w-0 wrap-anywhere">{document.job}</dd>
+            </>}
           </dl>
         </div>
         <dl className="grid min-w-0 grid-cols-2 gap-3 rounded-lg bg-background px-3 py-2.5 @min-[32rem]:grid-cols-3">
@@ -123,15 +125,16 @@ function ReceivableCard({ document, onAddPayment, renderHistory }: PaymentAction
       </div>
       {onAddPayment && document.status !== "paid" && (
         <Button className="mx-4 mb-4 min-h-11" variant="secondary"
-          aria-label={`Registrar abono · ${document.documentNumber ?? document.id} · ${document.client}`}
-          onPress={() => onAddPayment(document.id)}>Registrar abono</Button>
+          aria-label={`Registrar ${payable ? "pago" : "abono"} · ${document.documentNumber ?? document.id} · ${document.client}`}
+          onPress={() => onAddPayment(document.id)}>Registrar {payable ? "pago" : "abono"}</Button>
       )}
-      <PaymentHistory document={document} renderHistory={renderHistory} />
+      <PaymentHistory payable={payable} document={document} renderHistory={renderHistory} />
     </article>
   );
 }
 
-export function ReceivableList({ documents, onAddPayment, renderHistory, server }: PaymentAction & {
+export function ReceivableList({ documents, onAddPayment, renderHistory, server, payable }: PaymentAction & {
+  payable?: boolean;
   documents: ReceivableDocument[];
   renderHistory?: RenderHistory;
   server?: { filter: ReceivableStatusFilter; onFilterChange: (value: ReceivableStatusFilter) => void; total: number; feedback?: ReactNode };
@@ -142,13 +145,15 @@ export function ReceivableList({ documents, onAddPayment, renderHistory, server 
   const visible = server || filter === "all" ? documents : documents.filter(document => document.status === filter);
   const count = server?.total ?? visible.length;
   const status = count > 0
-    ? `${count} ${count === 1 ? "documento" : "documentos"}.`
-    : filter === "all" ? "Aún no hay documentos por cobrar." : "No hay documentos con el estado seleccionado.";
+    ? `${count} ${payable ? (count === 1 ? "factura" : "facturas") : (count === 1 ? "documento" : "documentos")}.`
+    : filter === "all"
+      ? (payable ? "Aún no hay facturas por pagar." : "Aún no hay documentos por cobrar.")
+      : (payable ? "No hay facturas con el estado seleccionado." : "No hay documentos con el estado seleccionado.");
 
   return (
     <section aria-labelledby={headingId} className="@container grid min-w-0 gap-4">
       <div className="flex min-w-0 flex-col gap-3 @min-[30rem]:flex-row @min-[30rem]:items-end @min-[30rem]:justify-between">
-        <h2 id={headingId} className="text-lg font-semibold">Documentos de cobro</h2>
+        <h2 id={headingId} className="text-lg font-semibold">{payable ? "Facturas por pagar" : "Documentos de cobro"}</h2>
         <Select
           fullWidth
           className="@min-[30rem]:max-w-56"
@@ -158,7 +163,7 @@ export function ReceivableList({ documents, onAddPayment, renderHistory, server 
             if (selected) (server?.onFilterChange ?? setFilter)(selected);
           }}
         >
-          <Label>Estado del documento</Label>
+          <Label>{payable ? "Estado de la factura" : "Estado del documento"}</Label>
           <Select.Trigger className="min-h-11 border border-(--field-border)">
             <Select.Value />
             <Select.Indicator />
@@ -183,7 +188,7 @@ export function ReceivableList({ documents, onAddPayment, renderHistory, server 
       </p>}
       {visible.length > 0 && (
         <ul className="grid min-w-0 gap-3">
-          {visible.map(document => <li key={document.id}><ReceivableCard document={document} onAddPayment={onAddPayment} renderHistory={renderHistory} /></li>)}
+          {visible.map(document => <li key={document.id}><ReceivableCard payable={payable} document={document} onAddPayment={onAddPayment} renderHistory={renderHistory} /></li>)}
         </ul>
       )}
     </section>

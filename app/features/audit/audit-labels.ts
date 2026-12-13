@@ -4,12 +4,14 @@ export const moduleLabels = {
   inventory: "Inventario", items: "Artículos", clients: "Clientes", suppliers: "Proveedores", jobs: "Obras", costing: "Costeo",
   files: "Archivos", service_sheets: "Hojas de servicio", auth: "Accesos", budgets: "Presupuestos",
   receivables: "Cobros", purchase_orders: "Órdenes de compra",
+  payables: "Cuentas por pagar",
 } as const;
 export const entityLabels = {
   warehouse: "Bodega", movement: "Movimiento", reversal_request: "Solicitud de reversa", count: "Conteo", item: "Artículo",
   client: "Cliente", supplier: "Proveedor", job: "Obra", labor_rate: "Tarifa de mano de obra", file: "Archivo",
   service_sheet: "Hoja de servicio", account: "Cuenta", budget: "Presupuesto",
   receivable: "Documento por cobrar", purchase_order: "Orden de compra",
+  payable: "Factura por pagar",
 } as const;
 export const actionLabels = {
   "warehouse.create": "Creación de bodega",
@@ -52,6 +54,8 @@ export const actionLabels = {
   "receivable.create": "Documento por cobrar registrado",
   "receivable.payment": "Pago de cliente registrado",
   "purchase_order.create": "Orden de compra registrada",
+  "payable.create": "Factura por pagar registrada",
+  "payable.payment": "Pago a proveedor registrado",
   "auth.login_succeeded": "Inicio de sesión",
   "auth.login_failed": "Inicio de sesión rechazado",
   "auth.logout": "Cierre de sesión",
@@ -126,8 +130,8 @@ const fileSize = (bytes: number) => bytes < 1024 * 1024
 
 // Callers always show the record type next to this text, so the fallback is just the number.
 export function referenceText(reference: AuditReference) {
-  // Receivables are identified by ID in audit history, regardless of any incoming label.
-  if (reference.kind === "receivable") return `N.º ${reference.id}`;
+  // Financial documents are identified by ID in audit history, regardless of any incoming label.
+  if (reference.kind === "receivable" || reference.kind === "payable") return `N.º ${reference.id}`;
   return reference.label ?? `N.º ${reference.id}`;
 }
 
@@ -308,6 +312,11 @@ export function describeEvent(event: AuditEvent): EventDescription {
     case "service_sheet.approve":
       jobVersion();
       add("Origen", "Automática al enviar la hoja");
+      break;
+    case "payable.create":
+    case "payable.payment":
+      add("Proveedor", reference("supplier", data.supplierId));
+      if (event.action === "payable.payment" && positive(data.paymentId)) add("ID de pago", String(data.paymentId));
       break;
     case "receivable.create":
     case "receivable.payment":

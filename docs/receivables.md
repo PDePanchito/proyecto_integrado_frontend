@@ -44,7 +44,28 @@ All changes, including retry receipts, are in memory and disappear on reload.
 4. Check that zero and amounts above the balance cannot be submitted. Pay the exact
    remainder and filter by **Pagado**. Reopen the payment history.
 
-## Reuse for supplier payables (MVP-D11)
+## Supplier payables (MVP-D11)
+
+Check that the [payables API](https://github.com/PDePanchito/proyecto_integrado_backend/pull/72)
+is available on the target environment before testing. Only Finanzas can open
+**Pagos a proveedores** at `/panel/payables`. Keep this workflow separate from
+customer collections and job income.
+
+1. In a fresh test environment, identify an active supplier with an existing
+   D4 purchase receipt, for example PRV-02 and FAC-DEMO-2001 from V1.
+   At least one receipt for that invoice must still be valid. A purchase order
+   number alone is insufficient. Multiple receipts for one supplier invoice
+   correspond to one payable.
+2. Choose **Nueva factura**, select the supplier and enter the invoice number,
+   amount (CLP 80,000) and due date. Register once and reload the list.
+3. Use **Registrar pago** to enter CLP 20,000 with a date and test reference.
+   Reload and verify CLP 60,000 remaining, one payment and the correct actor.
+   If interrupted, retry the original submission from the same form. After a
+   reload, check the history before attempting another payment.
+4. Verify that a missing invoice, a negative amount and a payment above the
+   balance leave the history unchanged. Check direct access as Bodega.
+
+### Implementation notes
 
 Keep the amount and outstanding balance separate, including for documents with no
 payments. Pass a canonical two-decimal balance to `PaymentEntry`. Keep the component
@@ -52,4 +73,3 @@ mounted for one document and use `onLockedChange` to prevent abandoning an uncer
 operation. Map `PaymentSubmission` through an adapter. Confirm only after a matching
 receipt. An uncertain result must retain the original fields and key. After confirmation
 refresh the current balance, status and dated payment history with actor and reference.
-D11 needs its own supplier and document rules.

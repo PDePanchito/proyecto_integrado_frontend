@@ -23,7 +23,7 @@ const roles = [
     ["office", "Oficina", "/panel/office"], ["clients", "Clientes", "/clients"], ["suppliers", "Proveedores", "/suppliers"],
     ["purchases", "Órdenes de compra", "/panel/purchases"],
     ["jobs", "Obras", "/jobs?status=en_proceso"],
-    ["collections", "Cobros", "/panel/collections"], ["users", "Usuarios", "/panel/users"],
+    ["collections", "Cobros", "/panel/collections"], ["payables", "Pagos a proveedores", "/panel/payables"], ["users", "Usuarios", "/panel/users"],
   ] },
   { role: "warehouse", profile: "Bodega", register: undefined, agenda: undefined, menu: [
     ["inventory", "Inventario", "/items"], ["movements", "Movimientos", "/panel/movements"],
