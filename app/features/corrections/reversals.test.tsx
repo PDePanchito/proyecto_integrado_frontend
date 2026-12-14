@@ -162,11 +162,14 @@ it("shows the existing pending request after a known conflict", async () => {
     if (url.pathname.endsWith("/movements")) return page(url, [movement()]);
     return page(url, conflicted ? [pending] : []);
   });
-  await userEvent.click(await screen.findByRole("button", { name: "Ver MOV-401" }));
+  expect(await screen.findByRole("button", { name: "Ver MOV-401" })).toHaveClass("min-h-11");
+  await userEvent.click(screen.getByRole("button", { name: "Ver MOV-401" }));
   await screen.findByRole("textbox", { name: "Motivo" });
   fillReason();
+  expect(screen.getByRole("button", { name: "Solicitar reversa" })).toHaveClass("min-h-11");
   await userEvent.click(screen.getByRole("button", { name: "Solicitar reversa" }));
   expect(await screen.findByRole("button", { name: "Revisar solicitud #61" })).toBeVisible();
+  expect(screen.getByRole("button", { name: "Revisar solicitud #61" })).toHaveClass("min-h-11");
   expect(screen.getByRole("alert")).toHaveTextContent("solicitud de reversa pendiente");
   expect(screen.queryByText("Private diagnostics")).not.toBeInTheDocument();
   expect(screen.queryByRole("button", { name: "Reintentar envío original" })).not.toBeInTheDocument();

@@ -30,8 +30,8 @@ function EditConfirmation({ isOpen, title, message, confirmLabel, onConfirm, onC
         <AlertDialog.Header><AlertDialog.Heading>{title}</AlertDialog.Heading></AlertDialog.Header>
         <AlertDialog.Body>{message}</AlertDialog.Body>
         <AlertDialog.Footer>
-          <Button variant="secondary" onPress={onCancel}>Seguir aquí</Button>
-          <Button variant="danger" onPress={onConfirm}>{confirmLabel}</Button>
+          <Button variant="secondary" className="min-h-11" onPress={onCancel}>Seguir aquí</Button>
+          <Button variant="danger" className="min-h-11" onPress={onConfirm}>{confirmLabel}</Button>
         </AlertDialog.Footer>
       </AlertDialog.Dialog>
     </AlertDialog.Container>
@@ -55,7 +55,7 @@ export function JobEdit({ id, mode }: { id: number; mode: JobEditMode }) {
     {!job ? <LoadForEdit id={id} onLoad={setJob} /> : job.status === "finalizada"
       ? <ActionAlert status="default">Esta obra está finalizada. Sus datos y asignaciones no se pueden modificar.</ActionAlert>
       : <JobEditForm initial={job} mode={mode} onReload={() => setJob(undefined)} />}
-    {!job || job.status === "finalizada" ? <Button variant="secondary" onPress={() => void navigate(`/jobs/${id}`, { state })}>Volver a la obra</Button> : null}
+    {!job || job.status === "finalizada" ? <Button variant="secondary" className="min-h-11" onPress={() => void navigate(`/jobs/${id}`, { state })}>Volver a la obra</Button> : null}
   </div>;
 }
 
@@ -163,15 +163,15 @@ function JobEditForm({ initial, mode, onReload }: { initial: OperationalJobDetai
     </>}
     {feedback && <ActionAlert status="danger" ref={notice} tabIndex={-1}>
       <p>{feedback.message}</p>
-      {mustReload && <Button type="button" variant="secondary" isDisabled={Boolean(access?.suspended)} onPress={() => setRefreshing(true)}>Recargar y revisar</Button>}
+      {mustReload && <Button type="button" variant="secondary" className="min-h-11" isDisabled={Boolean(access?.suspended)} onPress={() => setRefreshing(true)}>Recargar y revisar</Button>}
     </ActionAlert>}
     {saved && !dirty && <ActionAlert status={saved === "unchanged" ? "default" : "success"}>
       {saved === "unchanged" ? "No hay cambios para guardar." : mode === "edit" ? "Datos de la obra guardados." : "Equipo de la obra guardado."}
     </ActionAlert>}
     {!terminal && mode === "team" && technicians.length === 0 && <TechnicianAssignmentWarning />}
     <div className="flex flex-wrap gap-3">
-      {!terminal && <Button type="submit" isDisabled={locked || inactive || (mode === "edit" ? !client.length : !supervisor.length)}>{busy ? "Guardando…" : mode === "edit" ? "Guardar datos" : "Guardar equipo"}</Button>}
-      <Button type="button" variant="secondary" onPress={() => void navigate(`/jobs/${current.id}`, { state })}>Volver a la obra</Button>
+      {!terminal && <Button type="submit" className="min-h-11" isDisabled={locked || inactive || (mode === "edit" ? !client.length : !supervisor.length)}>{busy ? "Guardando…" : mode === "edit" ? "Guardar datos" : "Guardar equipo"}</Button>}
+      <Button type="button" variant="secondary" className="min-h-11" onPress={() => void navigate(`/jobs/${current.id}`, { state })}>Volver a la obra</Button>
     </div>
     <EditConfirmation isOpen={!access?.suspended && refreshing} title="Recargar la obra" message="Se descartará el borrador y se cargarán los datos actuales. Revísalos antes de volver a guardar."
       confirmLabel="Descartar borrador y recargar" onCancel={() => setRefreshing(false)} onConfirm={onReload} />

@@ -59,7 +59,7 @@ function RequestSummary({ request, onViewMovement }: { request: ReversalRequest;
   return <div className="grid min-w-0 gap-1 wrap-anywhere text-sm">
     {resultId !== null && <div className="flex flex-wrap items-center gap-2">
       <p>Movimiento resultante MOV-{resultId}</p>
-      {onViewMovement && <Button variant="secondary" onPress={() => onViewMovement(resultId)}>Ver MOV-{resultId}</Button>}
+      {onViewMovement && <Button variant="secondary" className="min-h-11" onPress={() => onViewMovement(resultId)}>Ver MOV-{resultId}</Button>}
     </div>}
     <p>Solicitud #{request.id} · {statusLabels[request.status]} · {formatDate(request.requestedAt)}</p>
     <p>Solicitada por cuenta #{request.requestedBy}</p>
@@ -176,10 +176,10 @@ function ReversalWorkspace({ role, actorId }: Props) {
 
   return <section aria-label="Reversas de inventario" className="mt-5 grid min-w-0 gap-4">
     <div className="flex flex-wrap gap-2">
-      <Button aria-pressed={!history} isDisabled={locked} variant="secondary" onPress={() => changeView(false)}>
+      <Button aria-pressed={!history} isDisabled={locked} variant="secondary" className="min-h-11" onPress={() => changeView(false)}>
         {warehouse ? "Movimientos" : "Solicitudes pendientes"}
       </Button>
-      <Button aria-pressed={history} isDisabled={locked} variant="secondary" onPress={() => changeView(true)}>Historial de reversas</Button>
+      <Button aria-pressed={history} isDisabled={locked} variant="secondary" className="min-h-11" onPress={() => changeView(true)}>Historial de reversas</Button>
     </div>
     {historyMovementId && <p>Historial de MOV-{historyMovementId}</p>}
     {list.read.state === "loading" && <CollectionFeedback state="loading" message="Cargando registros…" />}
@@ -189,18 +189,18 @@ function ReversalWorkspace({ role, actorId }: Props) {
         message="No hay registros en esta página." />}
       <ul className="grid gap-2">
         {list.read.result.kind === "movements" ? list.read.result.page.items.map(row => <li key={row.id} className="flex flex-wrap items-center gap-2">
-          <Button variant="ghost" aria-pressed={selected?.id === row.id} isDisabled={locked} onPress={() => select({ id: row.id })}>Ver {row.folio}</Button>
+          <Button variant="ghost" className="min-h-11" aria-pressed={selected?.id === row.id} isDisabled={locked} onPress={() => select({ id: row.id })}>Ver {row.folio}</Button>
           <span>{movementLabels[row.type]} · {formatDate(row.occurredAt)}</span>
         </li>) : list.read.result.page.items.map(row => <li key={row.id} className="flex flex-wrap items-center gap-2">
-          <Button variant="ghost" aria-pressed={selected?.request?.id === row.id} isDisabled={locked}
+          <Button variant="ghost" className="min-h-11" aria-pressed={selected?.request?.id === row.id} isDisabled={locked}
             onPress={() => select({ id: row.movementId, request: row })}>Revisar solicitud #{row.id}</Button>
           <span>MOV-{row.movementId} · {statusLabels[row.status]} · {formatDate(row.requestedAt)}</span>
         </li>)}
       </ul>
       {(offset > 0 || list.read.result.page.total > reversalPageSize) && <nav aria-label="Páginas de reversas" className="flex flex-wrap items-center gap-2">
-        <Button variant="secondary" isDisabled={locked || offset === 0} onPress={() => { select(undefined); setOffset(offset - reversalPageSize); }}>Anterior</Button>
+        <Button variant="secondary" className="min-h-11" isDisabled={locked || offset === 0} onPress={() => { select(undefined); setOffset(offset - reversalPageSize); }}>Anterior</Button>
         <span>Página {offset / reversalPageSize + 1}</span>
-        <Button variant="secondary" isDisabled={locked || offset + reversalPageSize >= list.read.result.page.total}
+        <Button variant="secondary" className="min-h-11" isDisabled={locked || offset + reversalPageSize >= list.read.result.page.total}
           onPress={() => { select(undefined); setOffset(offset + reversalPageSize); }}>Siguiente</Button>
       </nav>}
     </>}
@@ -215,19 +215,19 @@ function ReversalWorkspace({ role, actorId }: Props) {
       {canAct && <div className="grid max-w-xl gap-2">
         <LabeledField label="Motivo" name="reason" value={reason} isRequired validationBehavior="aria" error={fieldError}
           isReadOnly={locked} onChange={value => { setReason(value); setFieldError(undefined); }} />
-        {warehouse ? <Button className="justify-self-start" isDisabled={locked} onPress={() => prepare()}>Solicitar reversa</Button>
+        {warehouse ? <Button className="min-h-11 justify-self-start" isDisabled={locked} onPress={() => prepare()}>Solicitar reversa</Button>
           : <div className="flex flex-wrap gap-2">
-            <Button variant="danger" isDisabled={locked} onPress={() => prepare("authorize")}>Autorizar reversa</Button>
-            <Button variant="secondary" isDisabled={locked} onPress={() => prepare("reject")}>Rechazar solicitud</Button>
+            <Button variant="danger" className="min-h-11" isDisabled={locked} onPress={() => prepare("authorize")}>Autorizar reversa</Button>
+            <Button variant="secondary" className="min-h-11" isDisabled={locked} onPress={() => prepare("reject")}>Rechazar solicitud</Button>
           </div>}
       </div>}
     </section>}
     {write.busy && <CollectionFeedback state="loading" message="Enviando solicitud…" />}
-    {uncertain && <Button className="justify-self-start" isDisabled={write.disabled} onPress={() => send()}>Reintentar envío original</Button>}
+    {uncertain && <Button className="min-h-11 justify-self-start" isDisabled={write.disabled} onPress={() => send()}>Reintentar envío original</Button>}
     {receipt && <section aria-label="Comprobante de reversa" className="grid gap-2 rounded-xl border border-separator p-4">
       <h2 className="font-semibold" role="status">{receipt.status === "pending" ? "Solicitud registrada" : `Reversa ${statusLabels[receipt.status].toLowerCase()}`}</h2>
       <RequestSummary request={receipt} onViewMovement={id => select({ id })} />
-      <Button variant="secondary" className="justify-self-start" onPress={() => changeView(true, receipt.movementId)}>Ver historial del movimiento</Button>
+      <Button variant="secondary" className="min-h-11 justify-self-start" onPress={() => changeView(true, receipt.movementId)}>Ver historial del movimiento</Button>
     </section>}
     <AlertDialog.Backdrop isOpen={Boolean(decision)} onOpenChange={open => { if (!open) setDecision(undefined); }}>
       <AlertDialog.Container placement="center" className="max-h-full p-4">
@@ -245,8 +245,8 @@ function ReversalWorkspace({ role, actorId }: Props) {
             </div>}
           </AlertDialog.Body>
           <AlertDialog.Footer>
-            <Button variant="secondary" onPress={() => setDecision(undefined)}>Cancelar</Button>
-            <Button variant="danger" isDisabled={!canConfirm} onPress={() => {
+            <Button variant="secondary" className="min-h-11" onPress={() => setDecision(undefined)}>Cancelar</Button>
+            <Button variant="danger" className="min-h-11" isDisabled={!canConfirm} onPress={() => {
               if (canConfirm && currentRequest) send(prepareReversalDecision(currentRequest, decision.action, decision.reason, actorId));
             }}>{decision?.action === "authorize" ? "Confirmar autorización" : "Confirmar rechazo"}</Button>
           </AlertDialog.Footer>
@@ -259,8 +259,8 @@ function ReversalWorkspace({ role, actorId }: Props) {
           <AlertDialog.Header><AlertDialog.Heading>Hay un envío por confirmar</AlertDialog.Heading></AlertDialog.Header>
           <AlertDialog.Body>Si sales, el envío puede completarse. Consulta el historial antes de iniciar otro.</AlertDialog.Body>
           <AlertDialog.Footer>
-            <Button variant="secondary" onPress={() => blocker.reset?.()}>Seguir aquí</Button>
-            <Button variant="danger" onPress={() => blocker.proceed?.()}>Salir del flujo</Button>
+            <Button variant="secondary" className="min-h-11" onPress={() => blocker.reset?.()}>Seguir aquí</Button>
+            <Button variant="danger" className="min-h-11" onPress={() => blocker.proceed?.()}>Salir del flujo</Button>
           </AlertDialog.Footer>
         </AlertDialog.Dialog>
       </AlertDialog.Container>

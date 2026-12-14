@@ -127,8 +127,8 @@ export function JobDetail({ id, userId, role, outletVisible }: { id: number; use
           {canReadSheets(role) &&
             <Link className={`${registerLinkStyle} w-fit`} to={`/jobs/${id}/sheets`}>Hojas de servicio</Link>}
           {role === "management" && read.result.status === "en_proceso" && <div className="flex flex-wrap gap-3">
-            <Button variant="secondary" onPress={() => void navigate(`/jobs/${id}/edit`, { state })}>Editar datos</Button>
-            <Button variant="secondary" onPress={() => void navigate(`/jobs/${id}/team`, { state })}>Cambiar equipo</Button>
+            <Button variant="secondary" className="min-h-11" onPress={() => void navigate(`/jobs/${id}/edit`, { state })}>Editar datos</Button>
+            <Button variant="secondary" className="min-h-11" onPress={() => void navigate(`/jobs/${id}/team`, { state })}>Cambiar equipo</Button>
           </div>}
           {role === "management" && !showCosts &&
             <Button variant="secondary" className="min-h-11 w-fit" onPress={() => setShowCosts(true)}>Ver costos de la obra</Button>}
