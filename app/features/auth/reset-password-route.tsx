@@ -44,13 +44,27 @@ export default function ResetPasswordRoute() {
   const pending = useRef<AbortController | null>(null);
 
   useEffect(() => {
-    if (!checkedLink.current) {
-      checkedLink.current = true;
+    function readLink() {
       const fragment = window.location.hash.slice(1);
+      if (checkedLink.current && (!fragment || fragment === "contenido")) return;
+      checkedLink.current = true;
+      pending.current?.abort();
+      pending.current = null;
       setToken(recoveryTokenPattern.test(fragment) ? fragment : null);
-      if (fragment) window.history.replaceState(window.history.state, "", passwordRecoveryPath);
+      setPassword("");
+      setConfirmation("");
+      setError("");
+      setInvalidField(undefined);
+      setBusy(false);
+      setComplete(false);
+      if (fragment && fragment !== "contenido") window.history.replaceState(window.history.state, "", passwordRecoveryPath);
     }
-    return () => pending.current?.abort();
+    readLink();
+    window.addEventListener("hashchange", readLink);
+    return () => {
+      window.removeEventListener("hashchange", readLink);
+      pending.current?.abort();
+    };
   }, []);
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -88,7 +102,7 @@ export default function ResetPasswordRoute() {
         setError("No pudimos confirmar el cambio. Revisa tu conexión e intenta iniciar sesión con la nueva contraseña antes de volver a usar el enlace.");
       }
     } finally {
-      pending.current = null;
+      if (pending.current === controller) pending.current = null;
       if (!controller.signal.aborted) setBusy(false);
     }
   }
@@ -101,7 +115,7 @@ export default function ResetPasswordRoute() {
     {token === null && !complete && <p className="mt-3" role="alert">
       Este enlace no está vigente. Abre el enlace desde WhatsApp o solicita uno nuevo a Gerencia.
     </p>}
-    {token && <form noValidate className="mt-5 grid gap-4" onSubmit={submit}>
+    {token && <form method="post" noValidate className="mt-5 grid gap-4" onSubmit={submit}>
       <LabeledField label="Nueva contraseña" name="password" type="password" autoComplete="new-password"
         isRequired isReadOnly={busy} value={password} onChange={setPassword} hint="Usa entre 15 y 128 caracteres."
         error={invalidField === "password" ? "Ingresa entre 15 y 128 caracteres." : undefined} />
