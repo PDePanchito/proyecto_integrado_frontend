@@ -33,7 +33,15 @@ it.each(["management", "supervisor"] as const)("keeps %s history read-only", asy
   const context = start({ role }); await open(); expect(screen.queryByRole("button", { name: "Crear corrección" })).not.toBeInTheDocument();
   expect(screen.getByRole("article", { name: "Detalle de versión 1" })).toBeVisible(); expect(context.correct).not.toHaveBeenCalled();
 });
-it("prevents a new correction on a closed job", async () => {
+it("shows read-only hours and materials in Chilean format for supervision", async () => {
+  const context = start({ role: "supervisor" });
+  Object.assign(context.value.currentVersion, { hours: "1000.250", materials: [{ itemId: 102, unit: "M", quantity: "12.500" }] });
+  await userEvent.click(await screen.findByRole("button", { name: "Abrir hoja 71" }));
+  expect(await screen.findByText("1.000,25")).toBeVisible(); expect(screen.getByText("Cantidad: 12,5")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Historial y correcciones" }));
+  const detail = within(await screen.findByRole("article", { name: "Detalle de versión 1" }));
+  expect(detail.getByText("1.000,25")).toBeVisible(); expect(detail.getByText("Tubo de prueba · DEMO-002: 12,5 M")).toBeVisible();
+});it("prevents a new correction on a closed job", async () => {
   const context = start({ closed: true }); await open(); expect(screen.getByRole("button", { name: "Crear corrección" })).toBeDisabled(); expect(context.correct).not.toHaveBeenCalled();
 });
 it("does not replace a current draft with another correction", async () => {

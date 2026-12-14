@@ -5,7 +5,8 @@ import { ConfirmAction } from "../../components/confirm-action";
 import { AppError } from "../../lib/http/errors";
 import { createSheetsApi, sheetFeedback, SheetFailure } from "./sheet-api";
 import type { ServiceSheet, SheetScope } from "./sheet";
-import type { SheetCatalog } from "./sheet-options";
+import { sheetHours, sheetMaterial } from "./sheet-display";
+import type { SheetOptions } from "./sheet-options";
 import { SheetGuard } from "./sheet-guard";
 import { submissionIssues } from "./sheet-submission";
 import { useSheetWrite } from "./use-sheet-write";
@@ -13,7 +14,7 @@ import { useSheetWrite } from "./use-sheet-write";
 const api = createSheetsApi();
 const date = new Intl.DateTimeFormat("es-CL", { dateStyle: "long", timeStyle: "short", timeZone: "America/Santiago" });
 export function SheetSubmit({ current, scope, catalog, closed, disabled, stale, onApproved, onDenied, onReload, onBack, onOpenEvidence }: {
-  current: ServiceSheet; scope: SheetScope; catalog?: SheetCatalog; closed: boolean; disabled: boolean; stale: boolean;
+  current: ServiceSheet; scope: SheetScope; catalog?: SheetOptions; closed: boolean; disabled: boolean; stale: boolean;
   onApproved: (value: ServiceSheet) => void; onDenied: (message: string) => void; onReload: () => void; onBack: () => void; onOpenEvidence: () => void;
 }) {
   const [operation, setOperation] = useState<ReturnType<typeof api.prepareSubmit>>();
@@ -54,12 +55,12 @@ export function SheetSubmit({ current, scope, catalog, closed, disabled, stale, 
     <p>Hoja {current.id} · Versión {version.number} · {current.author.displayName}</p>
     <dl className="grid min-w-0 gap-3 rounded-xl border border-separator p-4">
       <div><dt className="font-semibold">Trabajo realizado</dt><dd className="whitespace-pre-wrap break-words">{version.description ?? "Sin descripción"}</dd></div>
-      <div><dt className="font-semibold">Horas trabajadas</dt><dd>{version.hours ?? "Sin informar"}</dd></div>
+      <div><dt className="font-semibold">Horas trabajadas</dt><dd>{sheetHours(version.hours)}</dd></div>
       <div><dt className="font-semibold">Tipo de servicio</dt><dd>{catalog?.serviceTypes.find(type => type.id === version.serviceTypeId)?.label ?? version.serviceTypeId ?? "Sin informar"}</dd></div>
       <div><dt className="font-semibold">Checklist guardado</dt><dd><ul>{version.answers.map(answer => <li key={answer.itemId} className="break-words">
         {catalog?.serviceTypes.find(type => type.id === version.serviceTypeId && type.checklistVersion === version.checklistVersion)?.checklist.find(item => item.id === answer.itemId)?.label ?? answer.itemId}: {answer.checked ? "Completado" : "Sin marcar"}
       </li>)}</ul></dd></div>
-      <div><dt className="font-semibold">Materiales declarados</dt><dd>{version.materials.length ? <ul>{version.materials.map(line => <li key={line.itemId}>Material {line.itemId}: {line.quantity} {line.unit}</li>)}</ul> : "Sin materiales declarados"}</dd></div>
+      <div><dt className="font-semibold">Materiales declarados</dt><dd>{version.materials.length ? <ul>{version.materials.map(line => <li key={line.itemId} className="break-words">{sheetMaterial(line, catalog)}</li>)}</ul> : "Sin materiales declarados"}</dd></div>
       <div><dt className="font-semibold">Evidencias guardadas en la hoja</dt><dd>{version.photoFileIds.length} fotos · {version.signatureFileId ? "Firma guardada" : "Sin firma"}</dd></div>
     </dl>
     <div className="flex flex-wrap gap-3" aria-label="Consultar evidencias antes de enviar">{version.photoFileIds.map(id => <Link key={id} href={`/api/files/${id}/content`} target="_blank" rel="noopener noreferrer" className="min-h-11 py-3">Foto {id}<span className="sr-only"> en otra pestaña</span></Link>)}
