@@ -7,6 +7,7 @@ import { AppError } from "../../lib/http/errors";
 import { SessionReadContext } from "../auth/session-boundary";
 import type { ItemUnit } from "../items/item";
 import { useJobRead } from "../jobs/use-job-read";
+import { formatQuantity } from "../purchase-orders/purchase-order-decimal";
 import { useSheetWrite } from "../sheets/use-sheet-write";
 import {
   loadMovementOptions, MovementFailure, prepareMovement, type MovementInput, type MovementKind, type MovementReceipt,
@@ -225,7 +226,7 @@ export function MovementForm({ actorId }: { actorId: number }) {
         <div><dt className="font-medium">Fecha del movimiento</dt><dd><time dateTime={receipt.occurredAt}>{dateTime.format(new Date(receipt.occurredAt))}</time></dd></div>
       </dl>
       <ul aria-label="Artículos confirmados" className="grid gap-1">
-        {receipt.lines.map((line, index) => <li key={line.itemId}>{context.lines[index].label} · {line.quantity} {line.unit}</li>)}
+        {receipt.lines.map((line, index) => <li key={line.itemId}>{context.lines[index].label} · {formatQuantity(line.quantity)} {line.unit}</li>)}
       </ul>
       <Button className="min-h-11 justify-self-start" type="button" onPress={reset}>Registrar otro movimiento</Button>
     </section>;

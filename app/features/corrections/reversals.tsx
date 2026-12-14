@@ -7,6 +7,7 @@ import type { RecordTableColumns } from "../../components/record-table.types";
 import { AppError } from "../../lib/http/errors";
 import { SessionReadContext } from "../auth/session-boundary";
 import { useJobRead } from "../jobs/use-job-read";
+import { formatAmount, formatQuantity } from "../purchase-orders/purchase-order-decimal";
 import { useSheetWrite } from "../sheets/use-sheet-write";
 import { CorrectionFailure, isCorrectionOutcomeUnknown } from "./correction-api";
 import { useCorrectionNavigationGuard } from "./correction-navigation";
@@ -32,11 +33,11 @@ type Props = { role: ReversalRole; actorId: number };
 type Line = Omit<ReversalMovement["lines"][number], "id"> & { id: string };
 const columns: RecordTableColumns<Line> = [
   { id: "itemId", label: "Artículo", render: row => `#${row.itemId}` },
-  { id: "quantity", label: "Cantidad", render: row => `${row.quantity} ${row.unit}` },
-  { id: "stock", label: "Cambio de stock", render: row => row.stockDelta },
-  { id: "delivered", label: "Cambio en obra", render: row => row.deliveredDelta },
+  { id: "quantity", label: "Cantidad", render: row => `${formatQuantity(row.quantity)} ${row.unit}` },
+  { id: "stock", label: "Cambio de stock", render: row => formatQuantity(row.stockDelta) },
+  { id: "delivered", label: "Cambio en obra", render: row => formatQuantity(row.deliveredDelta) },
 ];
-const unitCost: RecordTableColumns<Line> = [{ id: "cost", label: "Costo unitario", render: row => `${row.unitCost} CLP` }];
+const unitCost: RecordTableColumns<Line> = [{ id: "cost", label: "Costo unitario", render: row => row.unitCost ? formatAmount(row.unitCost) : "—" }];
 
 function inverted(delta: string) {
   if (delta === "0.000" || delta === "-0.000") return "0.000";

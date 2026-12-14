@@ -112,7 +112,7 @@ it.each([
   const { fetcher, post } = open();
   expect(screen.queryByRole("button", { name: "Autorizar conteo" })).not.toBeInTheDocument();
   await consult();
-  expect(screen.getByText("Saldo consultado: 7.000 UN")).toBeVisible();
+  expect(screen.getByText("Saldo consultado: 7 UN")).toBeVisible();
   fill("Cantidad física (UN)", quantity);
   submit();
   expect(within(await receipt()).getByRole("heading", { name: `Conteo #100 · ${outcome}` })).toBeVisible();
@@ -151,7 +151,7 @@ it("keeps a count from using a new version until Bodega explicitly checks the ne
   expect(screen.queryByRole("button", { name: "Registrar conteo" })).not.toBeInTheDocument();
   expect(fetcher.mock.calls.filter(([url]) => /\/balances/.test(String(url)))).toHaveLength(1);
   await consult("ART-002");
-  expect(screen.getByText("Saldo consultado: 8.000 UN")).toBeVisible();
+  expect(screen.getByText("Saldo consultado: 8 UN")).toBeVisible();
   expect(screen.getByLabelText("Cantidad física (UN)")).toHaveValue("4");
   submit();
   await receipt();
@@ -208,7 +208,7 @@ it("paginates pending counts without catalog fan-out and confirms the selected r
   expect(screen.queryByText(/98765\.43/)).not.toBeInTheDocument();
   await userEvent.click(screen.getByRole("button", { name: "Autorizar conteo" }));
   const dialog = within(await screen.findByRole("alertdialog", { name: "¿Autorizar el conteo #71?" }));
-  expect(dialog.getByText(/Se aplicará una diferencia de -3.000 UN y el saldo quedará en 4.000 UN/)).toBeVisible();
+  expect(dialog.getByText(/Se aplicará una diferencia de -3 UN y el saldo quedará en 4 UN\./)).toBeVisible();
   expect(dialog.getByText(`Motivo de la decisión: ${reason}`)).toBeVisible();
   expect(post).not.toHaveBeenCalled();
   await userEvent.click(dialog.getByRole("button", { name: "Confirmar autorización" }));
@@ -274,4 +274,17 @@ it("rejects a decision receipt for another count and retries only the original s
   expect(post.mock.calls.map(([url]) => new URL(String(url)).pathname)).toEqual(Array(2).fill(`${countRoute}/70/decision`));
   expect(post.mock.calls[0][1]?.body).toBe(post.mock.calls[1][1]?.body);
   expect(sentKey(post.mock.calls[0])).toBe(sentKey(post.mock.calls[1]));
+});
+
+it("shows count quantities and the signed difference in Chilean format", async () => {
+  const meters: Count = { ...existing, unit: "M", expectedQuantity: "1250.500", countedQuantity: "1248.250", difference: "-2.250" };
+  open("management", [meters]);
+  await review();
+  const section = within(screen.getByRole("region", { name: "Conteo #71" }));
+  expect(section.getByText("1.250,5 M")).toBeVisible();
+  expect(section.getByText("1.248,25 M")).toBeVisible();
+  expect(section.getByText("-2,25 M")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Autorizar conteo" }));
+  const dialog = within(await screen.findByRole("alertdialog", { name: "¿Autorizar el conteo #71?" }));
+  expect(dialog.getByText(/Se aplicará una diferencia de -2,25 M y el saldo quedará en 1\.248,25 M\./)).toBeVisible();
 });
