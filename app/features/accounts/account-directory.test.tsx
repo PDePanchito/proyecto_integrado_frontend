@@ -48,3 +48,28 @@ it("identifies accounts with the same display name and refreshes status after ea
   expect(screen.getByRole("button", { name: "Desactivar cuenta de Técnico QA (tecnico.2)" })).toBeVisible();
   expect(screen.getByText("Se reactivó la cuenta de Técnico QA (tecnico.1).")).toBeVisible();
 });
+
+it("issues the link for the selected account and opens the verified WhatsApp without adding the link to its URL", async () => {
+  const user = userEvent.setup();
+  const token = "A".repeat(43);
+  const fetcher = vi.fn(async (input: RequestInfo | URL, request?: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.pathname === "/api/auth/accounts") return Response.json({
+      items: [{ id: 2, username: "tecnico.1", displayName: "Técnico QA", role: "technician",
+        isActive: true, recoveryAvailable: true }], total: 1, limit: 20, offset: 0,
+    });
+    expect(url.pathname).toBe("/api/auth/accounts/2/password-recovery");
+    expect(request?.method).toBe("POST");
+    return Response.json({ token, workPhone: "+56955550123", expiresAt: "2030-01-01T10:00:00Z" }, { status: 201 });
+  });
+  vi.stubGlobal("fetch", fetcher);
+  render(<AccountDirectory actorId={1} />);
+  await user.click(await screen.findByRole("button", { name: "Recuperar contraseña de Técnico QA (tecnico.1)" }));
+  expect(fetcher).toHaveBeenCalledTimes(1);
+  await user.click(screen.getByRole("button", { name: "Generar enlace" }));
+  const whatsapp = await screen.findByRole("link", { name: "Abrir WhatsApp" });
+  expect(whatsapp).toHaveAttribute("href", "https://wa.me/56955550123");
+  expect(screen.getByLabelText("Enlace de un solo uso")).toHaveValue(
+    new URL(`/recuperar-contrasena#${token}`, window.location.origin).href,
+  );
+});

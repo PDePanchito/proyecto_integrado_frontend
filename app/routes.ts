@@ -1,7 +1,9 @@
 import { index, route, type RouteConfig } from "@react-router/dev/routes";
+import { passwordRecoveryPath } from "./features/auth/password-recovery-link";
 
 export default [
   index("routes/_index.tsx"),
+  route(passwordRecoveryPath.slice(1), "features/auth/reset-password-route.tsx"),
   route("clients/:clientId?/:action?", "features/clients/client-route.tsx"),
   route("suppliers/:supplierId?/:action?", "features/suppliers/supplier-route.tsx"),
   route("items/:itemId?/:action?", "features/items/item-route.tsx"),

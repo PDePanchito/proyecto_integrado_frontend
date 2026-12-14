@@ -67,6 +67,14 @@ export function LoginForm({ confirm }: { confirm: () => Promise<void> }) {
         autoComplete="current-password" isDisabled={!ready} isReadOnly={busy} value={password} onChange={setPassword} error={fields.password} />
       {message && <ActionAlert status="danger">{message}</ActionAlert>}
       <Button type="submit" className="min-h-11 w-full" isDisabled={!ready || busy}>{busy ? "Iniciando sesión…" : "Iniciar sesión"}</Button>
+      <details>
+        <summary className="flex min-h-11 cursor-pointer items-center rounded-md font-medium text-accent underline focus-visible:outline-focus">
+          ¿Olvidaste tu contraseña?
+        </summary>
+        <p className="mt-2 text-sm text-muted">
+          Contacta a Gerencia por el WhatsApp de trabajo de FYAG para verificar tu identidad y recuperar el acceso.
+        </p>
+      </details>
     </form>
   );
 }
