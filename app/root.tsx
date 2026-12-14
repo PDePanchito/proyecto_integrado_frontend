@@ -4,6 +4,7 @@ import {
   isRouteErrorResponse,
   data,
   useLoaderData,
+  useMatch,
   Link,
   Links,
   Meta,
@@ -17,6 +18,7 @@ import { I18nProvider } from "react-aria-components";
 import { DefaultLayout } from "../components/default-layout";
 
 import { SessionBoundary } from "./features/auth/session-boundary";
+import { passwordRecoveryPath } from "./features/auth/password-recovery-link";
 import { loginMode, runtimeSettingsContext } from "./features/auth/session.server";
 import "./tailwind.css";
 
@@ -24,7 +26,7 @@ export const headers = () => ({ "Cache-Control": "private, no-store" });
 
 export function loader({ request, context }: LoaderFunctionArgs) {
   const mode = loginMode(context.get(runtimeSettingsContext));
-  if (mode === "disabled" && /^\/(panel|clients|suppliers|items|search|jobs|agenda)(\/|$)/.test(new URL(request.url).pathname)) {
+  if (mode === "disabled" && /^\/(panel|clients|suppliers|items|search|jobs|agenda|recuperar-contrasena)(\/|$)/.test(new URL(request.url).pathname)) {
     throw new Response(null, { status: 404, headers: headers() });
   }
   return data(mode, { headers: headers() });
@@ -66,9 +68,10 @@ export function Layout({ children }: { children: React.ReactNode }) {
 
 export default function App() {
   const mode = useLoaderData<typeof loader>();
+  const isRecovery = useMatch(passwordRecoveryPath) !== null;
   return (
     <DefaultLayout showConnectionNotice={mode !== "enabled"}>
-      {mode === "enabled" && <SessionBoundary />}
+      {mode === "enabled" && (isRecovery ? <Outlet /> : <SessionBoundary />)}
       {mode === "disabled" && <Outlet />}
       {mode === "unavailable" && <h1>El acceso a Omega no está disponible. Contacta a la persona administradora.</h1>}
     </DefaultLayout>

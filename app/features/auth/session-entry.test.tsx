@@ -10,6 +10,16 @@ function showLogin() {
     submit: screen.getByRole("button", { name: "Iniciar sesión" }) };
 }
 
+it("shows the assisted recovery instructions without sending a login request", async () => {
+  const fetcher = vi.fn();
+  vi.stubGlobal("fetch", fetcher);
+  const { user } = showLogin();
+  const help = screen.getByText("¿Olvidaste tu contraseña?");
+  await user.click(help);
+  expect(screen.getByText(/Contacta a Gerencia por el WhatsApp de trabajo/)).toBeVisible();
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
 it("focuses the first missing field and never posts a blank username", async () => {
   const fetcher = vi.fn();
   vi.stubGlobal("fetch", fetcher);

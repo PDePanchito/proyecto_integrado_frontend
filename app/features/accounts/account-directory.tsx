@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { AppError } from "../../lib/http/errors";
 import { profiles } from "../navigation/role-navigation";
 import { accountPageSize, listAccounts, updateAccountStatus, type DirectoryAccount } from "./account-api";
+import { PasswordRecoveryDialog } from "./password-recovery-dialog";
 
 type Results =
   | { state: "loading" }
@@ -28,6 +29,7 @@ export function AccountDirectory({ actorId }: { actorId: number }) {
   const [request, setRequest] = useState({ offset: 0 });
   const [results, setResults] = useState<Results>({ state: "loading" });
   const [selected, setSelected] = useState<DirectoryAccount>();
+  const [recovery, setRecovery] = useState<DirectoryAccount>();
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ message: string; failed?: true }>();
   const mutation = useRef<AbortController | null>(null);
@@ -95,6 +97,8 @@ export function AccountDirectory({ actorId }: { actorId: number }) {
           <div className="min-w-0">
             <p className="font-medium wrap-break-word">{account.displayName}</p>
             <p className="text-sm text-muted wrap-break-word">{account.username}</p>
+            {account.id !== actorId && account.isActive && !account.recoveryAvailable &&
+              <p className="text-sm text-muted">Sin número laboral verificado para recuperación.</p>}
             <div className="mt-1 flex flex-wrap items-center gap-2 text-sm">
               <span>{profiles[account.role].label}</span>
               <Chip size="sm" variant="soft" color={account.isActive ? "success" : "default"}>
@@ -103,9 +107,14 @@ export function AccountDirectory({ actorId }: { actorId: number }) {
             </div>
           </div>
           {account.id === actorId ? <span className="text-sm text-muted">Tu cuenta</span> :
-            <Button variant="secondary" className="min-h-11"
-              aria-label={`${actionName(account)} cuenta de ${accountLabel(account)}`}
-              onPress={() => setSelected(account)}>{actionName(account)}</Button>}
+            <div className="flex flex-wrap gap-2">
+              {account.recoveryAvailable && <Button variant="secondary" className="min-h-11"
+                aria-label={`Recuperar contraseña de ${accountLabel(account)}`}
+                onPress={() => setRecovery(account)}>Recuperar contraseña</Button>}
+              <Button variant="secondary" className="min-h-11"
+                aria-label={`${actionName(account)} cuenta de ${accountLabel(account)}`}
+                onPress={() => setSelected(account)}>{actionName(account)}</Button>
+            </div>}
         </li>)}
       </ul>
       {(offset > 0 || offset + accountPageSize < results.total) &&
@@ -139,5 +148,6 @@ export function AccountDirectory({ actorId }: { actorId: number }) {
         </AlertDialog.Dialog>
       </AlertDialog.Container>
     </AlertDialog.Backdrop>
+    {recovery && <PasswordRecoveryDialog account={recovery} close={() => setRecovery(undefined)} />}
   </section>;
 }

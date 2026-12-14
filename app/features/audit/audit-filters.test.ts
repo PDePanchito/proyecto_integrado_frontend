@@ -72,7 +72,8 @@ it("lists the actions and record types of every module once", () => {
   expect(actionsFor("payables")).toEqual(["payable.create", "payable.payment"]);
   expect(actionsFor("receivables")).toEqual(["receivable.create", "receivable.payment"]);
   expect(actionsFor("purchase_orders")).toEqual(["purchase_order.create"]);
-  expect(actionsFor("all")).toHaveLength(50);
+  expect(actionsFor("auth")).toEqual(expect.arrayContaining(["auth.password_recovery_issued", "auth.password_recovery_completed"]));
+  expect(actionsFor("all")).toHaveLength(52);
   expect(entitiesFor("items")).toEqual(["item"]);
   expect(entitiesFor("suppliers")).toEqual(["supplier"]);
   expect(entitiesFor("costing")).toEqual(["job", "labor_rate"]);

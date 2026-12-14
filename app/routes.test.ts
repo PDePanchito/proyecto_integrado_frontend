@@ -12,7 +12,7 @@ it.each([
   vi.stubEnv("OMEGA_LOGIN_ENABLED", enabled);
   const { default: routes } = await import("./routes");
   expect(routes.filter(route => !route.index).map(route => route.path)).toEqual([
-    "clients/:clientId?/:action?", "suppliers/:supplierId?/:action?", "items/:itemId?/:action?", "search", "jobs/:jobId?/:action?", "agenda",
+    "recuperar-contrasena", "clients/:clientId?/:action?", "suppliers/:supplierId?/:action?", "items/:itemId?/:action?", "search", "jobs/:jobId?/:action?", "agenda",
     "panel/:section",
     ...(preview ? ["vista-previa/:role/:section?"] : []),
   ]);

@@ -64,6 +64,8 @@ export const actionLabels = {
   "auth.account_deactivate": "Cuenta desactivada",
   "auth.account_reactivate": "Cuenta reactivada",
   "auth.account_change_denied": "Cambio de cuenta rechazado",
+  "auth.password_recovery_issued": "Enlace de recuperación generado",
+  "auth.password_recovery_completed": "Contraseña restablecida",
 } as const;
 export const movementTypeLabels = {
   ingreso_compra: "Ingreso por compra",
