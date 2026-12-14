@@ -87,7 +87,7 @@ export function AccountDirectory({ actorId }: { actorId: number }) {
     </p>}
     {results.state === "error" && <div className="grid justify-items-start gap-2">
       <p role="alert">{results.message}</p>
-      <Button variant="secondary" onPress={() => load(offset)}>Volver a intentar</Button>
+      <Button variant="secondary" className="min-h-11" onPress={() => load(offset)}>Volver a intentar</Button>
     </div>}
     {results.state === "ready" && <>
       {!results.items.length && <p>No hay cuentas en esta página.</p>}
@@ -119,10 +119,10 @@ export function AccountDirectory({ actorId }: { actorId: number }) {
       </ul>
       {(offset > 0 || offset + accountPageSize < results.total) &&
         <nav className="flex flex-wrap items-center gap-2" aria-label="Páginas de cuentas">
-          <Button variant="secondary" isDisabled={offset === 0}
+          <Button variant="secondary" className="min-h-11" isDisabled={offset === 0}
             onPress={() => load(Math.max(0, offset - accountPageSize))}>Anterior</Button>
           <span>Página {Math.floor(offset / accountPageSize) + 1}</span>
-          <Button variant="secondary" isDisabled={offset + accountPageSize >= results.total}
+          <Button variant="secondary" className="min-h-11" isDisabled={offset + accountPageSize >= results.total}
             onPress={() => load(offset + accountPageSize)}>Siguiente</Button>
         </nav>}
     </>}
@@ -140,8 +140,8 @@ export function AccountDirectory({ actorId }: { actorId: number }) {
                 : "Esta cuenta podrá volver a iniciar sesión en Omega."}</p>
             </AlertDialog.Body>
             <AlertDialog.Footer>
-              <Button slot="close" variant="secondary" isDisabled={saving}>Cancelar</Button>
-              <Button variant={selected.isActive ? "danger" : "primary"} isPending={saving}
+              <Button slot="close" variant="secondary" className="min-h-11" isDisabled={saving}>Cancelar</Button>
+              <Button variant={selected.isActive ? "danger" : "primary"} className="min-h-11" isPending={saving}
                 onPress={() => void confirm()}>{actionName(selected)} cuenta</Button>
             </AlertDialog.Footer>
           </>}

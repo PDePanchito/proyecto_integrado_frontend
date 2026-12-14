@@ -4,7 +4,7 @@ import { AppError } from "../../lib/http/errors";
 import { passwordRecoveryPath } from "../auth/password-recovery-link";
 import { issuePasswordRecovery, type DirectoryAccount } from "./account-api";
 
-const hour = new Intl.DateTimeFormat("es-CL", { hour: "2-digit", minute: "2-digit" });
+const hour = new Intl.DateTimeFormat("es-CL", { timeZone: "America/Santiago", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
 type Grant = Awaited<ReturnType<typeof issuePasswordRecovery>>;
 
 export function PasswordRecoveryDialog({ account, close }: { account: DirectoryAccount; close: () => void }) {
@@ -50,7 +50,7 @@ export function PasswordRecoveryDialog({ account, close }: { account: DirectoryA
 
   return <AlertDialog.Backdrop isOpen onOpenChange={open => { if (!open && !busy) close(); }}>
     <AlertDialog.Container placement="center" className="p-4">
-      <AlertDialog.Dialog className="min-w-0 max-w-full">
+      <AlertDialog.Dialog className="min-w-0">
         <AlertDialog.Header>
           <AlertDialog.Heading>Recuperar contraseña</AlertDialog.Heading>
         </AlertDialog.Header>
@@ -63,7 +63,7 @@ export function PasswordRecoveryDialog({ account, close }: { account: DirectoryA
               <input className="min-w-0 rounded-md border border-separator p-2" readOnly value={recoveryUrl.href} />
             </label>
             <div className="flex flex-wrap items-center gap-2">
-              <Button variant="secondary" onPress={() => void copy()}>Copiar enlace</Button>
+              <Button variant="secondary" className="min-h-11" onPress={() => void copy()}>Copiar enlace</Button>
               <a className="inline-flex min-h-11 items-center text-accent underline"
                 href={`https://wa.me/${grant.workPhone.slice(1)}`} target="_blank" rel="noreferrer">Abrir WhatsApp</a>
             </div>
@@ -72,8 +72,8 @@ export function PasswordRecoveryDialog({ account, close }: { account: DirectoryA
           {error && <p role="alert">{error}</p>}
         </AlertDialog.Body>
         <AlertDialog.Footer className="flex-wrap">
-          <Button slot="close" variant="secondary" isDisabled={busy}>{grant ? "Cerrar" : "Cancelar"}</Button>
-          {!grant && <Button isPending={busy} onPress={() => void generate()}>Generar enlace</Button>}
+          <Button slot="close" variant="secondary" className="min-h-11" isDisabled={busy}>{grant ? "Cerrar" : "Cancelar"}</Button>
+          {!grant && <Button className="min-h-11" isPending={busy} onPress={() => void generate()}>Generar enlace</Button>}
         </AlertDialog.Footer>
       </AlertDialog.Dialog>
     </AlertDialog.Container>
