@@ -34,6 +34,9 @@ it("identifies accounts with the same display name and refreshes status after ea
   await user.click(deactivate);
   const confirmDeactivate = await screen.findByRole("alertdialog", { name: "Desactivar cuenta" });
   expect(within(confirmDeactivate).getByText("Técnico QA (tecnico.1)")).toBeVisible();
+  for (const name of ["Cancelar", "Desactivar cuenta"]) {
+    expect(within(confirmDeactivate).getByRole("button", { name })).toHaveClass("min-h-11");
+  }
   await user.click(within(confirmDeactivate).getByRole("button", { name: "Cancelar" }));
   expect(fetcher).toHaveBeenCalledTimes(1);
 
@@ -66,8 +69,13 @@ it("issues the link for the selected account and opens the verified WhatsApp wit
   render(<AccountDirectory actorId={1} />);
   await user.click(await screen.findByRole("button", { name: "Recuperar contraseña de Técnico QA (tecnico.1)" }));
   expect(fetcher).toHaveBeenCalledTimes(1);
+  const dialog = screen.getByRole("alertdialog", { name: "Recuperar contraseña" });
+  expect(dialog).not.toHaveClass("max-w-full");
+  for (const name of ["Cancelar", "Generar enlace"]) expect(within(dialog).getByRole("button", { name })).toHaveClass("min-h-11");
   await user.click(screen.getByRole("button", { name: "Generar enlace" }));
   const whatsapp = await screen.findByRole("link", { name: "Abrir WhatsApp" });
+  expect(within(dialog).getByText(/Vence a las/)).toHaveTextContent(/Vence a las 07:00\.$/);
+  for (const name of ["Copiar enlace", "Cerrar"]) expect(within(dialog).getByRole("button", { name })).toHaveClass("min-h-11");
   expect(whatsapp).toHaveAttribute("href", "https://wa.me/56955550123");
   expect(screen.getByLabelText("Enlace de un solo uso")).toHaveValue(
     new URL(`/recuperar-contrasena#${token}`, window.location.origin).href,
