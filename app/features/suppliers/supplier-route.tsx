@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router";
 import { CollectionFeedback } from "../../components/collection-feedback";
 import { LabeledField } from "../../components/labeled-field";
+import { LabeledSelect } from "../../components/labeled-select";
 import { RecordTable } from "../../components/record-table";
 import { AppError } from "../../lib/http/errors";
 import type { SessionView } from "../auth/session";
@@ -126,7 +127,7 @@ export default function SupplierRoute() {
       <section className="min-w-0 space-y-5 rounded-2xl border border-separator bg-surface p-4 sm:p-6">
         <h1 ref={heading} tabIndex={-1} className="rounded text-3xl font-semibold focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-focus">{title}</h1>
         {supplierId || !valid ? <Link className="inline-flex min-h-11 items-center text-accent underline" to="/suppliers">Volver a proveedores</Link> :
-          permissions.read && <Button variant="ghost" className="min-h-11" onPress={retry}>Actualizar listado</Button>}
+          permissions.read && <Button variant="secondary" className="min-h-11" onPress={retry}>Actualizar listado</Button>}
         {!supplierId && permissions.full && <Link className="ml-3 inline-flex min-h-11 items-center rounded-lg bg-accent px-4 text-accent-foreground" to="/suppliers/new">Nuevo proveedor</Link>}
         {content()}
       </section>
@@ -140,7 +141,7 @@ function SupplierSearch({ q, isActive, onApply }: { q: string; isActive?: boolea
   const [synced, setSynced] = useState(q);
   // History navigation can change the applied search while this form stays mounted.
   if (synced !== q) { setSynced(q); setText(q); setError(undefined); }
-  return <form role="search" aria-label="Buscar proveedores" className="grid gap-4 rounded-xl border border-separator p-4 sm:grid-cols-[1fr_auto_auto] sm:items-end"
+  return <form role="search" aria-label="Buscar proveedores" className="grid gap-4 rounded-xl border border-separator p-4 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:gap-y-1 sm:[&>div]:row-[1/span_3] sm:[&>div]:grid sm:[&>div]:grid-rows-subgrid sm:[&_label]:self-end"
     onSubmit={event => {
       event.preventDefault();
       const problem = validateSupplierSearch(text);
@@ -149,19 +150,16 @@ function SupplierSearch({ q, isActive, onApply }: { q: string; isActive?: boolea
     }}>
     <LabeledField name="q" label="Buscar por razón social, RUT o código" value={text} error={error} validationBehavior="aria" autoComplete="off"
       onChange={value => { setText(value); setError(undefined); }} />
-    <div className="grid gap-1">
-      <label htmlFor="suppliers-active-filter" className="text-sm font-medium">Estado</label>
-      <select id="suppliers-active-filter" value={isActive === undefined ? "all" : String(isActive)}
-        onChange={event => {
-          const value = event.currentTarget.value;
-          onApply(validateSupplierSearch(text) ? q : text.trim(), value === "all" ? undefined : value === "true");
-        }}
-        className="min-h-11 rounded-lg border border-(--field-border) bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-focus">
-        <option value="all">Todos</option>
-        <option value="true">Activos</option>
-        <option value="false">Inactivos</option>
-      </select>
-    </div>
-    <Button type="submit" variant="secondary" className="min-h-11">Buscar</Button>
+    <LabeledSelect
+      label="Estado"
+      value={isActive === undefined ? "all" : String(isActive)}
+      items={[
+        { id: "all", label: "Todos" },
+        { id: "true", label: "Activos" },
+        { id: "false", label: "Inactivos" },
+      ]}
+      onChange={value => onApply(validateSupplierSearch(text) ? q : text.trim(), value === "all" ? undefined : value === "true")}
+    />
+    <Button type="submit" variant="secondary" className="min-h-11 w-full sm:w-auto sm:col-start-3 sm:row-start-2">Buscar</Button>
   </form>;
 }

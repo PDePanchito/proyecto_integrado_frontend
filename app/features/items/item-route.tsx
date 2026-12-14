@@ -3,6 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent }
 import { Link, useNavigate, useOutletContext, useParams, useSearchParams } from "react-router";
 import { CollectionFeedback } from "../../components/collection-feedback";
 import { LabeledField } from "../../components/labeled-field";
+import { LabeledSelect } from "../../components/labeled-select";
 import { RecordTable } from "../../components/record-table";
 import type { RecordTableColumns } from "../../components/record-table.types";
 import type { SessionView } from "../auth/session";
@@ -313,7 +314,7 @@ export default function ItemRoute() {
 
     return (
       <>
-        <form onSubmit={applySearch} className="grid gap-4 rounded-xl border border-separator p-4 sm:grid-cols-[1fr_auto_auto] sm:items-end">
+        <form onSubmit={applySearch} className="grid gap-4 rounded-xl border border-separator p-4 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:gap-y-1 sm:[&>div]:row-[1/span_3] sm:[&>div]:grid sm:[&>div]:grid-rows-subgrid sm:[&_label]:self-end">
           <LabeledField
             name="q"
             label="Buscar por código o nombre"
@@ -326,22 +327,17 @@ export default function ItemRoute() {
             }}
             autoComplete="off"
           />
-          <div className="grid gap-1">
-            <label htmlFor="items-active-filter" className="text-sm font-medium">
-              Estado
-            </label>
-            <select
-              id="items-active-filter"
-              value={activeFilter === true ? "true" : activeFilter === false ? "false" : "all"}
-              onChange={event => applyStatusFilter(event.currentTarget.value)}
-              className="min-h-11 rounded-lg border border-(--field-border) bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-focus"
-            >
-              <option value="all">Todos</option>
-              <option value="true">Activos</option>
-              <option value="false">Inactivos</option>
-            </select>
-          </div>
-          <Button type="submit" variant="secondary" className="min-h-11">
+          <LabeledSelect
+            label="Estado"
+            value={activeFilter === undefined ? "all" : String(activeFilter)}
+            items={[
+              { id: "all", label: "Todos" },
+              { id: "true", label: "Activos" },
+              { id: "false", label: "Inactivos" },
+            ]}
+            onChange={applyStatusFilter}
+          />
+          <Button type="submit" variant="secondary" className="min-h-11 w-full sm:w-auto sm:col-start-3 sm:row-start-2">
             Buscar
           </Button>
         </form>

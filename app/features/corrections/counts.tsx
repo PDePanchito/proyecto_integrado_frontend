@@ -2,6 +2,7 @@ import { AlertDialog, Button } from "@heroui/react";
 import { useContext, useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { CollectionFeedback } from "../../components/collection-feedback";
 import { LabeledField } from "../../components/labeled-field";
+import { LabeledSelect } from "../../components/labeled-select";
 import { AppError } from "../../lib/http/errors";
 import { SessionReadContext } from "../auth/session-boundary";
 import { itemError } from "../items/item-api";
@@ -315,7 +316,6 @@ function CountDecision({ count, actorId, stale, onStale, onClose }: {
 }
 
 function CountHistory({ actorId }: { actorId: number }) {
-  const filterId = useId();
   const [status, setStatus] = useState<CountStatus | "all">("pending");
   const [offset, setOffset] = useState(0);
   const [selected, setSelected] = useState<Count>();
@@ -328,18 +328,19 @@ function CountHistory({ actorId }: { actorId: number }) {
     onClose={refresh => { setSelected(undefined); if (refresh) retry(); }} />;
 
   return <section aria-label="Historial de conteos" className="grid min-w-0 gap-4">
-    <div className="grid max-w-sm gap-1">
-      <label htmlFor={filterId} className="text-sm font-medium">Estado del conteo</label>
-      <select id={filterId} value={status} onChange={event => {
-        setStatus(event.currentTarget.value as typeof status); setOffset(0);
-      }} className="min-h-11 rounded-lg border border-(--field-border) bg-surface px-3 py-2">
-        <option value="pending">Pendientes</option>
-        <option value="all">Todos los conteos</option>
-        <option value="authorized">Autorizados</option>
-        <option value="rejected">Rechazados</option>
-        <option value="closed">Cerrados sin diferencia</option>
-      </select>
-    </div>
+    <LabeledSelect
+      className="max-w-sm"
+      label="Estado del conteo"
+      value={status}
+      items={[
+        { id: "pending", label: "Pendientes" },
+        { id: "all", label: "Todos los conteos" },
+        { id: "authorized", label: "Autorizados" },
+        { id: "rejected", label: "Rechazados" },
+        { id: "closed", label: "Cerrados sin diferencia" },
+      ]}
+      onChange={value => { setStatus(value); setOffset(0); }}
+    />
     {read.state === "loading" && <CollectionFeedback state="loading" message="Cargando conteos…" />}
     {read.state === "error" && <CollectionFeedback state="error" message={read.message} onRetry={retry} />}
     {page && <>

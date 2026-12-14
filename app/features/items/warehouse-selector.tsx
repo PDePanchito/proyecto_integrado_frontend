@@ -1,5 +1,6 @@
 import { Button } from "@heroui/react";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useState } from "react";
+import { LabeledSelect } from "../../components/labeled-select";
 import { itemError, listWarehouses } from "./item-api";
 import type { WarehouseLookup } from "./item";
 
@@ -15,7 +16,6 @@ export function WarehouseSelector({
   selectedId: number | undefined;
   onChange: (warehouseId: number | undefined) => void;
 }) {
-  const selectId = useId();
   const [attempt, setAttempt] = useState(0);
   const [state, setState] = useState<State>({ status: "loading" });
 
@@ -72,26 +72,15 @@ export function WarehouseSelector({
   }
 
   return (
-    <div className="grid max-w-sm gap-1">
-      <label htmlFor={selectId} className="text-sm font-medium">
-        Bodega para consultar existencias
-      </label>
-      <select
-        id={selectId}
-        value={selectedId ?? ""}
-        onChange={event => {
-          const raw = event.currentTarget.value;
-          onChange(raw ? Number(raw) : undefined);
-        }}
-        className="min-h-11 rounded-lg border border-(--field-border) bg-surface px-3 py-2 text-sm text-foreground focus-visible:outline-2 focus-visible:outline-focus"
-      >
-        <option value="">Selecciona una bodega</option>
-        {state.warehouses.map(warehouse => (
-          <option key={warehouse.id} value={warehouse.id}>
-            {warehouse.name}
-          </option>
-        ))}
-      </select>
-    </div>
+    <LabeledSelect
+      className="max-w-sm"
+      label="Bodega para consultar existencias"
+      value={selectedId ?? "none"}
+      items={[
+        { id: "none", label: "Selecciona una bodega" },
+        ...state.warehouses.map(warehouse => ({ id: warehouse.id, label: warehouse.name })),
+      ]}
+      onChange={id => onChange(id === "none" ? undefined : id)}
+    />
   );
 }

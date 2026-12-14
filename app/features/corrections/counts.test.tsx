@@ -216,13 +216,15 @@ it("paginates pending counts without catalog fan-out and confirms the selected r
   expect(new URL(String(post.mock.calls[0][0])).pathname).toBe(`${countRoute}/71/decision`);
   expect(JSON.parse(String(post.mock.calls[0][1]?.body))).toEqual({ action: "authorize", reason });
   await userEvent.click(screen.getByRole("button", { name: "Volver a los conteos" }));
-  await userEvent.selectOptions(screen.getByLabelText("Estado del conteo"), "closed");
+  await userEvent.click(screen.getByRole("button", { name: /Estado del conteo/ }));
+  await userEvent.click(await screen.findByRole("option", { name: "Cerrados sin diferencia" }));
   expect(await screen.findByText("Conteo #60 · Cerrado sin diferencia")).toBeVisible();
 });
 
 it("shows account IDs and Chilean times in decision history", async () => {
   open("management", [decided(existing, { action: "authorize", reason })]);
-  await userEvent.selectOptions(screen.getByLabelText("Estado del conteo"), "authorized");
+  await userEvent.click(screen.getByRole("button", { name: /Estado del conteo/ }));
+  await userEvent.click(await screen.findByRole("option", { name: "Autorizados" }));
   const row = within(await screen.findByRole("listitem"));
   expect(row.getByText(/Registrado por cuenta #12/)).toBeVisible();
   expect(row.getByText(/Decisión registrada por cuenta #23/)).toBeVisible();

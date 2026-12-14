@@ -181,15 +181,17 @@ it("discards out-of-order lookup responses and clears result when switching ware
   vi.stubGlobal("fetch", fetcher);
 
   openSearch("warehouse");
-  const select = await screen.findByLabelText("Bodega para consultar existencias");
-  await userEvent.selectOptions(select, "7");
+  const select = await screen.findByRole("button", { name: /Bodega para consultar existencias/ });
+  await userEvent.click(select);
+  await userEvent.click(await screen.findByRole("option", { name: warehouseFixture.name }));
 
   const input = screen.getByRole("textbox", { name: /Código del artículo/ });
   await userEvent.type(input, "ART-001");
   await userEvent.click(screen.getByRole("button", { name: "Buscar artículo" }));
 
   // Switch warehouse while ART-001 request is still pending.
-  await userEvent.selectOptions(select, "8");
+  await userEvent.click(select);
+  await userEvent.click(await screen.findByRole("option", { name: secondWarehouse.name }));
   expect(screen.queryByText("ART-001")).toBeNull();
 
   await userEvent.clear(input);
@@ -295,8 +297,9 @@ it("cancels active camera scan on warehouse change so it neither queries the pre
   vi.stubGlobal("fetch", fetcher);
 
   openSearch("warehouse");
-  const select = await screen.findByLabelText("Bodega para consultar existencias");
-  await userEvent.selectOptions(select, "7");
+  const select = await screen.findByRole("button", { name: /Bodega para consultar existencias/ });
+  await userEvent.click(select);
+  await userEvent.click(await screen.findByRole("option", { name: warehouseFixture.name }));
 
   await userEvent.click(screen.getByRole("button", { name: "Activar cámara" }));
   await act(async () => {
@@ -304,7 +307,8 @@ it("cancels active camera scan on warehouse change so it neither queries the pre
   });
   expect(detect).toHaveBeenCalledTimes(1);
 
-  await userEvent.selectOptions(select, "8");
+  await userEvent.click(select);
+  await userEvent.click(await screen.findByRole("option", { name: secondWarehouse.name }));
   expect(stopTrack).toHaveBeenCalledTimes(1);
 
   await userEvent.type(screen.getByRole("textbox", { name: /Código del artículo/ }), "ART-002");
